@@ -3,9 +3,12 @@ import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
 import { getScopedOnlineExportDefault } from './eventSyncScope';
 import { createRemoteSyncAdapterForConnection } from './remoteSyncAdapterFactory';
 import { loadRemoteSyncConnection } from './remoteSyncConnection';
-import { loadRemoteSyncQueue } from './remoteSyncQueue';
-import { readScopedOnlineScoutingEntries } from './scopedOnlineExportRead';
-import type { RemoteSyncClientAdapter } from './types';
+import { canonicalDocumentQueue } from './canonicalDocumentQueue';
+import {
+  readOnlineCanonicalDocuments,
+  readScopedOnlineScoutingEntries,
+} from './scopedOnlineExportRead';
+import type { CanonicalSyncDocument, RemoteSyncClientAdapter } from './types';
 
 const LOCAL_EXPORT_WARNING_STORAGE_KEY = 'maneuver.scoutingExport.localWarningAcknowledged';
 
@@ -49,6 +52,7 @@ export interface HumanReadableScoutingDataExport {
     incompleteLocalReplica: boolean;
     unsyncedLocalChanges: number;
   };
+  canonicalDocuments: CanonicalSyncDocument[];
   entries: ScoutingEntryBase<Record<string, unknown>>[];
 }
 
@@ -71,35 +75,50 @@ export async function createScoutingDataExport(
         : undefined;
 
     const adapter = options.adapter ?? createRemoteSyncAdapterForConnection(connection);
-    const requestedEventKeys = request.source === 'full-online' ? [] : scopedEventKeys;
-    const remoteRead = await readScopedOnlineScoutingEntries(adapter, requestedEventKeys);
+    let canonicalDocuments: CanonicalSyncDocument[];
+    let scope: HumanReadableScoutingDataExport['scope'];
+
+    if (request.source === 'full-online') {
+      canonicalDocuments = (await readOnlineCanonicalDocuments(adapter)).documents;
+      scope = {
+        kind: 'full-online',
+        label: SCOUTING_EXPORT_SCOPE_LABELS['full-online'],
+        completeForRequestedScope: true,
+      };
+    } else {
+      const remoteRead = await readScopedOnlineScoutingEntries(adapter, scopedEventKeys);
+      canonicalDocuments = remoteRead.documents;
+      scope = {
+        kind: 'scoped-online',
+        label: SCOUTING_EXPORT_SCOPE_LABELS['scoped-online'],
+        completeForRequestedScope: true,
+        eventKeys: remoteRead.selection.eventKeys ?? [],
+        allEvents: remoteRead.selection.eventKeys === undefined,
+      };
+    }
+
+    const entries = canonicalDocuments
+      .filter(
+        (document): document is CanonicalSyncDocument<ScoutingEntryBase<Record<string, unknown>>> =>
+          document.documentType === 'match-scouting-entry'
+      )
+      .map(document => document.payload);
 
     return {
       formatVersion: 1,
       exportedAt: new Date().toISOString(),
-      scope:
-        request.source === 'full-online'
-          ? {
-              kind: 'full-online',
-              label: SCOUTING_EXPORT_SCOPE_LABELS['full-online'],
-              completeForRequestedScope: true,
-            }
-          : {
-              kind: 'scoped-online',
-              label: SCOUTING_EXPORT_SCOPE_LABELS['scoped-online'],
-              completeForRequestedScope: true,
-              eventKeys: remoteRead.selection.eventKeys ?? [],
-              allEvents: remoteRead.selection.eventKeys === undefined,
-            },
+      scope,
       warnings: {
         incompleteLocalReplica: false,
         unsyncedLocalChanges: 0,
       },
-      entries: remoteRead.entries,
+      canonicalDocuments,
+      entries,
     };
   }
 
   const entries = (await db.scoutingData.toArray()) as ScoutingEntryBase<Record<string, unknown>>[];
+  const connection = loadRemoteSyncConnection();
 
   return {
     formatVersion: 1,
@@ -111,8 +130,13 @@ export async function createScoutingDataExport(
     },
     warnings: {
       incompleteLocalReplica: true,
-      unsyncedLocalChanges: loadRemoteSyncQueue().length,
+      unsyncedLocalChanges: canonicalDocumentQueue.list({
+        datasetId: connection?.datasetId,
+        deviceId: connection?.deviceId,
+        documentType: 'match-scouting-entry',
+      }).length,
     },
+    canonicalDocuments: [],
     entries,
   };
 }

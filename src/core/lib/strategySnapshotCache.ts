@@ -1,7 +1,6 @@
-import { calculateTeamStats } from "@/game-template/calculations";
-import type { ScoutingEntry } from "@/game-template/scoring";
 import { db } from "@/core/db/database";
 import type { ScoutingEntryBase } from "@/core/types/scouting-entry";
+import type { TeamStats } from "@/core/types/team-stats";
 import {
     STRATEGY_SNAPSHOT_CACHE_VERSION,
     STRATEGY_SNAPSHOT_METADATA_ID,
@@ -12,6 +11,25 @@ import {
 type StrategyKey = {
     teamNumber: number;
     eventKey: string;
+};
+
+export type StrategySnapshotStats = Omit<TeamStats, "teamNumber" | "eventKey">;
+export type StrategySnapshotBuilder = (entries: ScoutingEntryBase[]) => StrategySnapshotStats;
+
+let strategySnapshotBuilder: StrategySnapshotBuilder | null = null;
+
+export const configureStrategySnapshotBuilder = (builder: StrategySnapshotBuilder): void => {
+    strategySnapshotBuilder = builder;
+};
+
+const getStrategySnapshotBuilder = (): StrategySnapshotBuilder => {
+    if (!strategySnapshotBuilder) {
+        throw new Error(
+            "Configure the yearly strategy snapshot builder before using the Framework shell cache."
+        );
+    }
+
+    return strategySnapshotBuilder;
 };
 
 const toSnapshotId = (teamNumber: number, eventKey: string): string => `${teamNumber}::${eventKey}`;
@@ -46,12 +64,9 @@ const toStrategyKey = (entry: Pick<ScoutingEntryBase, "teamNumber" | "eventKey">
 const buildStrategySnapshot = (
     teamNumber: number,
     eventKey: string,
-    entries: ScoutingEntry[]
+    entries: ScoutingEntryBase[]
 ): StrategySnapshot => {
-    const stats = calculateTeamStats(entries) as Omit<
-        StrategySnapshot,
-        "id" | "teamNumber" | "eventKey" | "cacheVersion" | "updatedAt"
-    >;
+    const stats = getStrategySnapshotBuilder()(entries);
 
     return {
         ...stats,
@@ -77,7 +92,7 @@ const recomputeKey = async ({ teamNumber, eventKey }: StrategyKey): Promise<void
     const entries = await db.scoutingData
         .where("[teamNumber+eventKey]")
         .equals([teamNumber, eventKey])
-        .toArray() as ScoutingEntry[];
+        .toArray();
 
     const snapshotId = toSnapshotId(teamNumber, eventKey);
 
@@ -91,8 +106,11 @@ const recomputeKey = async ({ teamNumber, eventKey }: StrategyKey): Promise<void
 };
 
 export const rebuildStrategySnapshots = async (): Promise<void> => {
-    const entries = await db.scoutingData.toArray() as ScoutingEntry[];
-    const grouped = new Map<string, { teamNumber: number; eventKey: string; entries: ScoutingEntry[] }>();
+    const entries = await db.scoutingData.toArray();
+    const grouped = new Map<
+        string,
+        { teamNumber: number; eventKey: string; entries: ScoutingEntryBase[] }
+    >();
 
     for (const entry of entries) {
         const key = toStrategyKey(entry);

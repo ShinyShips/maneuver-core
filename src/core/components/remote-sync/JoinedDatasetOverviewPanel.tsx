@@ -1,4 +1,4 @@
-import { Activity, History, ShieldCheck } from 'lucide-react';
+import { Activity, History, ShieldCheck, UserX } from 'lucide-react';
 import { Badge } from '@/core/components/ui/badge';
 import {
   Card,
@@ -70,6 +70,29 @@ export function JoinedDatasetOverviewPanel({
             </ul>
           ) : (
             <p className="text-sm text-muted-foreground">No shared cleanup events.</p>
+          )}
+        </section>
+
+        <Separator />
+
+        <section className="space-y-3">
+          <h3 className="flex items-center gap-2 font-semibold">
+            <UserX className="size-4" />
+            Recent device revocations
+          </h3>
+          {overview.recentDeviceRevocationEvents.length > 0 ? (
+            <ul className="space-y-3">
+              {overview.recentDeviceRevocationEvents.map(event => (
+                <li key={event.eventId} className="rounded-md border border-border p-3 text-sm">
+                  <p className="font-medium">{event.targetDeviceDisplayName} was revoked</p>
+                  <p className="text-muted-foreground">
+                    By {event.actorDisplayName} at {formatTimestamp(event.occurredAt)}.
+                  </p>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-muted-foreground">No device revocation events.</p>
           )}
         </section>
 

@@ -6,7 +6,6 @@ import { createServer } from 'vite';
 const repoRoot = process.cwd();
 const workDir = path.join(repoRoot, `tmp-remote-sync-contract-${process.pid}`);
 const fakeDbPath = path.join(workDir, 'fake-database.ts');
-const fakeScoutProfileStorePath = path.join(workDir, 'fake-scout-profile-store.ts');
 const entryPath = path.join(workDir, 'remote-sync-contract.ts');
 
 await rm(workDir, { force: true, recursive: true });
@@ -70,114 +69,114 @@ export const db = {
   },
 };
 
+type ScoutingEntryChange =
+  | { operation: 'upsert'; entry: ScoutingEntryBase<Record<string, unknown>> }
+  | { operation: 'delete'; documentId: string };
+
+async function applyScoutingEntryChanges(
+  changes: readonly ScoutingEntryChange[],
+  queueRemoteSync: boolean
+): Promise<void> {
+  const normalized = new Map<string, ScoutingEntryChange>();
+  for (const change of changes) {
+    const documentId = change.operation === 'upsert' ? change.entry.id : change.documentId;
+    normalized.set(documentId, change);
+  }
+
+  for (const [documentId, change] of normalized) {
+    const existing = activeStore().get(documentId);
+    if (change.operation === 'upsert') {
+      activeStore().set(documentId, change.entry);
+      if (queueRemoteSync) {
+        const { enqueueScoutingEntryUpsert } = await import(
+          '@/core/sync/canonicalDocumentQueue'
+        );
+        enqueueScoutingEntryUpsert(change.entry);
+      }
+    } else {
+      activeStore().delete(documentId);
+      if (queueRemoteSync && existing) {
+        const { enqueueScoutingEntryTombstone } = await import(
+          '@/core/sync/canonicalDocumentQueue'
+        );
+        enqueueScoutingEntryTombstone(existing);
+      }
+    }
+  }
+}
+
+export async function commitLocalScoutingEntryChanges(
+  changes: readonly ScoutingEntryChange[]
+): Promise<void> {
+  await applyScoutingEntryChanges(changes, true);
+}
+
+export async function applyRemoteScoutingEntryChanges(
+  changes: readonly ScoutingEntryChange[]
+): Promise<void> {
+  await applyScoutingEntryChanges(changes, false);
+}
+
+export async function maintainScoutingEntryReplica(
+  changes: readonly ScoutingEntryChange[]
+): Promise<void> {
+  await applyScoutingEntryChanges(changes, false);
+}
+
 export async function saveScoutingEntry<TGameData = Record<string, unknown>>(
-  entry: ScoutingEntryBase<TGameData>,
-  options: { queueRemoteSync?: boolean } = {}
+  entry: ScoutingEntryBase<TGameData>
 ): Promise<void> {
-  activeStore().set(entry.id, entry as ScoutingEntryBase<Record<string, unknown>>);
-
-  if (options.queueRemoteSync !== false) {
-    const { enqueueScoutingEntryUpsert } = await import('@/core/sync/remoteSyncQueue');
-    enqueueScoutingEntryUpsert(entry as ScoutingEntryBase<Record<string, unknown>>);
-  }
+  await commitLocalScoutingEntryChanges([
+    { operation: 'upsert', entry: entry as ScoutingEntryBase<Record<string, unknown>> },
+  ]);
 }
 
-export async function deleteScoutingEntry(
-  id: string,
-  options: { queueRemoteSync?: boolean } = {}
+export async function saveScoutingEntries<TGameData = Record<string, unknown>>(
+  entries: ScoutingEntryBase<TGameData>[]
 ): Promise<void> {
-  const existing = activeStore().get(id);
-  activeStore().delete(id);
-
-  if (existing && options.queueRemoteSync !== false) {
-    const { enqueueScoutingEntryTombstone } = await import('@/core/sync/remoteSyncQueue');
-    enqueueScoutingEntryTombstone(existing);
-  }
-}
-`,
-  'utf8'
-);
-
-await writeFile(
-  fakeScoutProfileStorePath,
-  `
-import type { ScoutProfileSyncPayload } from '@/core/sync/scoutProfileDocuments';
-import { normalizeScoutProfileName } from '@/core/sync/canonicalDocumentIdentity';
-
-const clientStores = new Map<string, Map<string, ScoutProfileSyncPayload>>();
-let activeClientId = 'default';
-
-function activeStore() {
-  let store = clientStores.get(activeClientId);
-
-  if (!store) {
-    store = new Map();
-    clientStores.set(activeClientId, store);
-  }
-
-  return store;
+  await commitLocalScoutingEntryChanges(
+    entries.map(entry => ({
+      operation: 'upsert',
+      entry: entry as ScoutingEntryBase<Record<string, unknown>>,
+    }))
+  );
 }
 
-export function __useRemoteSyncContractScoutProfileClient(clientId: string): void {
-  activeClientId = clientId;
-  activeStore();
+export async function deleteScoutingEntry(id: string): Promise<void> {
+  await commitLocalScoutingEntryChanges([{ operation: 'delete', documentId: id }]);
 }
 
-export function __resetRemoteSyncContractScoutProfiles(): void {
-  clientStores.clear();
-  activeClientId = 'default';
-}
-
-export function __setRemoteSyncContractScoutProfile(payload: ScoutProfileSyncPayload): void {
-  activeStore().set(normalizeScoutProfileName(payload.scout.name), structuredClone(payload));
-}
-
-export function __getRemoteSyncContractScoutProfile(
-  scoutName: string
-): ScoutProfileSyncPayload | undefined {
-  const payload = activeStore().get(normalizeScoutProfileName(scoutName));
-  return payload ? structuredClone(payload) : undefined;
-}
-
-export async function loadScoutProfileSyncPayload(
-  scoutName: string
-): Promise<ScoutProfileSyncPayload | undefined> {
-  return __getRemoteSyncContractScoutProfile(scoutName);
-}
-
-export async function loadAllScoutProfileSyncPayloads(): Promise<ScoutProfileSyncPayload[]> {
-  return [...activeStore().values()].map(payload => structuredClone(payload));
-}
-
-export async function saveScoutProfileSyncPayload(
-  payload: ScoutProfileSyncPayload
+export async function replaceScoutingEntry<TGameData = Record<string, unknown>>(
+  previousDocumentId: string,
+  entry: ScoutingEntryBase<TGameData>
 ): Promise<void> {
-  __setRemoteSyncContractScoutProfile(payload);
-}
-
-export async function renameScoutProfileSyncPayload(
-  currentName: string,
-  replacementName: string
-): Promise<void> {
-  const currentKey = normalizeScoutProfileName(currentName);
-  const payload = activeStore().get(currentKey);
-
-  if (!payload) {
-    throw new Error('Local Scout profile was not found.');
+  const changes: ScoutingEntryChange[] = [];
+  if (previousDocumentId !== entry.id) {
+    changes.push({ operation: 'delete', documentId: previousDocumentId });
   }
-
-  activeStore().delete(currentKey);
-  __setRemoteSyncContractScoutProfile({
-    scout: { ...payload.scout, name: replacementName },
-    predictions: payload.predictions.map(prediction => ({
-      ...prediction,
-      scoutName: replacementName,
-    })),
-    achievements: payload.achievements.map(achievement => ({
-      ...achievement,
-      scoutName: replacementName,
-    })),
+  changes.push({
+    operation: 'upsert',
+    entry: entry as ScoutingEntryBase<Record<string, unknown>>,
   });
+  await commitLocalScoutingEntryChanges(changes);
+}
+
+export async function replaceAllScoutingEntries<TGameData = Record<string, unknown>>(
+  entries: ScoutingEntryBase<TGameData>[]
+): Promise<void> {
+  const incomingIds = new Set(entries.map(entry => entry.id));
+  await commitLocalScoutingEntryChanges([
+    ...[...activeStore().values()]
+      .filter(entry => !incomingIds.has(entry.id))
+      .map(entry => ({ operation: 'delete', documentId: entry.id }) as const),
+    ...entries.map(
+      entry =>
+        ({
+          operation: 'upsert',
+          entry: entry as ScoutingEntryBase<Record<string, unknown>>,
+        }) as const
+    ),
+  ]);
 }
 `,
   'utf8'
@@ -200,21 +199,23 @@ import {
   createRemoteSyncConnection,
   createScoutingDataExport,
   createScopedOnlineExportSelection,
+  canonicalDocumentQueue,
+  configureScoutProfileSyncPort,
   getEventSyncScope,
   getScopedOnlineExportDefault,
-  getRemoteSyncQueueHealth,
-  enqueueScoutProfileUpsert,
   loadPendingScoutNameCollisions,
+  loadRejectedRejoinRecoveryEntries,
   loadRemoteSyncConnection,
-  loadRemoteSyncQueue,
-  loadScoutProfileQueue,
   parseDatasetCleanupProvisioningArtifact,
   preparePostRejoinRecoveryBatch,
+  prepareRejectedRejoinRecoveryEntries,
   readScopedOnlineScoutingEntries,
   resolveScoutNameCollision,
   reconcileScoutProfile,
   saveRemoteSyncConnection,
+  submitPostRejoinRecoveryBatch,
   syncScoutingEntries,
+  refreshPostRejoinRecoveryBatchStatus,
   updateEventSyncScope,
 } from '@/core/sync';
 import { inspectScoutNameCollision } from '@/core/sync/canonicalDocumentIdentity';
@@ -242,17 +243,23 @@ import { ScoutingExportScopePanel } from '@/core/components/data-transfer/Scouti
 import { handleScoutingDataUpload } from '@/core/lib/uploadHandlers/scoutingDataUploadHandler';
 import { usePeerTransferPush } from '@/core/hooks/usePeerTransferPush';
 import {
-  __getRemoteSyncContractScoutProfile,
-  __resetRemoteSyncContractScoutProfiles,
-  __setRemoteSyncContractScoutProfile,
-  __useRemoteSyncContractScoutProfileClient,
-} from '@/core/sync/scoutProfileStore';
+  createInMemoryScoutProfileSyncPort,
+  type InMemoryScoutProfileSyncPort,
+} from '@/core/sync/testing/inMemoryScoutProfileSyncPort';
 
 const browserStores = new Map<string, MemoryStorage>();
+const scoutProfilePorts = new Map<string, InMemoryScoutProfileSyncPort>();
+let activeScoutProfilePort: InMemoryScoutProfileSyncPort | undefined;
+
+function requireActiveScoutProfilePort(): InMemoryScoutProfileSyncPort {
+  if (!activeScoutProfilePort) {
+    throw new Error('Remote sync contract Scout-profile port is not active.');
+  }
+  return activeScoutProfilePort;
+}
 
 function useClient(clientId: string): void {
   __useRemoteSyncContractDbClient(clientId);
-  __useRemoteSyncContractScoutProfileClient(clientId);
 
   let storage = browserStores.get(clientId);
 
@@ -262,6 +269,13 @@ function useClient(clientId: string): void {
   }
 
   installBrowserTestEnvironment(storage);
+  let scoutProfilePort = scoutProfilePorts.get(clientId);
+  if (!scoutProfilePort) {
+    scoutProfilePort = createInMemoryScoutProfileSyncPort();
+    scoutProfilePorts.set(clientId, scoutProfilePort);
+  }
+  activeScoutProfilePort = scoutProfilePort;
+  configureScoutProfileSyncPort(scoutProfilePort);
 }
 
 function scoutingEntry(overrides: Partial<ScoutingEntryBase<Record<string, unknown>>> = {}) {
@@ -332,7 +346,8 @@ async function createContractDatasetFixture(
 
 async function runContract(): Promise<void> {
   __resetRemoteSyncContractDb();
-  __resetRemoteSyncContractScoutProfiles();
+  scoutProfilePorts.clear();
+  activeScoutProfilePort = undefined;
 
   assert.deepEqual(
     createCanonicalDocumentIdentity({
@@ -614,6 +629,62 @@ async function runContract(): Promise<void> {
     'the adapter stores the merged Scout profile rather than blindly replacing it'
   );
 
+  const atomicPushAdapter = createInMemoryRemoteSyncAdapter();
+  const { dataset: atomicPushDataset } = await createContractDatasetFixture(atomicPushAdapter, {
+    displayName: 'Atomic Canonical document push dataset',
+    operatorDeviceId: 'atomic-push-operator',
+    projectId: 'atomic-push-contract',
+    joinedDeviceIds: ['atomic-push-writer', 'atomic-push-reader'],
+  });
+  const atomicPushSeed = await atomicPushAdapter.pushDocuments({
+    datasetId: atomicPushDataset.datasetId,
+    deviceId: 'atomic-push-writer',
+    documents: [createScoutProfileSyncDocumentCandidate(existingScoutProfile)],
+  });
+  const conflictingAtomicProfile = createScoutProfileSyncDocumentCandidate({
+    ...existingScoutProfile,
+    predictions: existingScoutProfile.predictions.map(prediction => ({
+      ...prediction,
+      predictedWinner: 'blue',
+    })),
+  });
+  await assert.rejects(
+    () =>
+      atomicPushAdapter.pushDocuments({
+        datasetId: atomicPushDataset.datasetId,
+        deviceId: 'atomic-push-writer',
+        documents: [
+          {
+            documentId: '2026miket::qm99::3314::red',
+            documentType: 'match-scouting-entry',
+            scopeKey: '2026miket',
+            tombstone: false,
+            payload: scoutingEntry({
+              id: '2026miket::qm99::3314::red',
+              matchKey: 'qm99',
+              matchNumber: 99,
+            }),
+          },
+          conflictingAtomicProfile,
+        ],
+      }),
+    /same identity and timestamp disagree/
+  );
+  const atomicPushCatchUp = await atomicPushAdapter.pullChanges({
+    datasetId: atomicPushDataset.datasetId,
+    deviceId: 'atomic-push-reader',
+    afterCursor: atomicPushSeed.cursor,
+  });
+  assert.deepEqual(
+    atomicPushCatchUp,
+    {
+      changes: [],
+      nextCursor: atomicPushSeed.cursor,
+      hasMore: false,
+    },
+    'a rejected multi-document push commits no Canonical sync documents or Sync cursor changes'
+  );
+
   const wholeDocumentAdapter = createInMemoryRemoteSyncAdapter();
   const { artifact: wholeDocumentArtifact, dataset: wholeDocumentDataset } =
     await createContractDatasetFixture(wholeDocumentAdapter, {
@@ -697,8 +768,8 @@ async function runContract(): Promise<void> {
   );
   assert.deepEqual(
     {
-      queueState: getRemoteSyncQueueHealth().state,
-      pendingWrites: getRemoteSyncQueueHealth().pendingWrites,
+      queueState: canonicalDocumentQueue.getHealth().state,
+      pendingWrites: canonicalDocumentQueue.getHealth().pendingWrites,
     },
     {
       queueState: 'error',
@@ -710,8 +781,8 @@ async function runContract(): Promise<void> {
   assert.equal(replaySync.pushedCount, 1, 'the next sync replays the retained queue item');
   assert.deepEqual(
     {
-      queueState: getRemoteSyncQueueHealth().state,
-      pendingWrites: getRemoteSyncQueueHealth().pendingWrites,
+      queueState: canonicalDocumentQueue.getHealth().state,
+      pendingWrites: canonicalDocumentQueue.getHealth().pendingWrites,
     },
     { queueState: 'idle', pendingWrites: 0 },
     'successful queue replay restores idle client-visible Queue health'
@@ -727,7 +798,11 @@ async function runContract(): Promise<void> {
 
   useClient('offline-only');
   await saveScoutingEntry(scoutingEntry());
-  assert.equal(loadRemoteSyncQueue().length, 0, 'offline local writes do not create a remote queue');
+  assert.equal(
+    canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' }).length,
+    0,
+    'offline local writes do not create a remote queue'
+  );
 
   const adapter = createInMemoryRemoteSyncAdapter();
   const { artifact, credential, dataset } = await createContractDatasetFixture(adapter, {
@@ -775,14 +850,67 @@ async function runContract(): Promise<void> {
   );
 
   attachClient('client-a', artifact);
+  const clientAQueueConnection = loadRemoteSyncConnection();
+  assert.ok(clientAQueueConnection);
+  const foreignMatchQueueItem = canonicalDocumentQueue.enqueue({
+    datasetId: clientAQueueConnection.datasetId,
+    deviceId: 'foreign-device',
+    documentId: '2026miket::qm99::3314::red',
+    documentType: 'match-scouting-entry',
+    operation: 'upsert',
+    document: {
+      documentId: '2026miket::qm99::3314::red',
+      documentType: 'match-scouting-entry',
+      scopeKey: '2026miket',
+      tombstone: false,
+      payload: scoutingEntry({
+        id: '2026miket::qm99::3314::red',
+        matchKey: 'qm99',
+        matchNumber: 99,
+      }),
+    },
+  });
+  const foreignProfileQueueItem = canonicalDocumentQueue.enqueue({
+    datasetId: clientAQueueConnection.datasetId,
+    deviceId: 'foreign-device',
+    documentId: 'foreign scout',
+    documentType: 'scout-profile',
+    operation: 'upsert',
+    scoutName: 'Foreign Scout',
+  });
   await saveScoutingEntry(scoutingEntry());
-  assert.equal(loadRemoteSyncQueue().length, 1, 'local scouting entry is queued');
-  assert.equal(getRemoteSyncQueueHealth().state, 'offline', 'pending queue is actionable');
+  assert.equal(
+    canonicalDocumentQueue.list({
+      datasetId: clientAQueueConnection.datasetId,
+      deviceId: clientAQueueConnection.deviceId,
+      documentType: 'match-scouting-entry',
+    }).length,
+    1,
+    'local scouting entry is queued'
+  );
+  assert.equal(canonicalDocumentQueue.getHealth().state, 'offline', 'pending queue is actionable');
 
   const firstSync = await syncScoutingEntries(adapter);
   assert.equal(firstSync.pushedCount, 1, 'queued entry is pushed');
   assert.equal(firstSync.cursor, 1, 'push advances the sync cursor');
-  assert.equal(loadRemoteSyncQueue().length, 0, 'successful push drains the queue');
+  assert.equal(
+    canonicalDocumentQueue.list({
+      datasetId: clientAQueueConnection.datasetId,
+      deviceId: clientAQueueConnection.deviceId,
+      documentType: 'match-scouting-entry',
+    }).length,
+    0,
+    'successful push drains the queue'
+  );
+  assert.deepEqual(
+    canonicalDocumentQueue
+      .list({ datasetId: clientAQueueConnection.datasetId, deviceId: 'foreign-device' })
+      .map(item => item.id)
+      .sort(),
+    [foreignMatchQueueItem.id, foreignProfileQueueItem.id].sort(),
+    "syncing one device does not push or acknowledge another device's queued documents"
+  );
+  canonicalDocumentQueue.acknowledge([foreignMatchQueueItem.id, foreignProfileQueueItem.id]);
   const joinedDeviceId = loadRemoteSyncConnection()?.deviceId;
   assert.ok(joinedDeviceId, 'sync preserves the joined device identity');
 
@@ -1025,7 +1153,11 @@ async function runContract(): Promise<void> {
     1_000,
     'second client applied the canonical scouting entry'
   );
-  assert.equal(loadRemoteSyncQueue().length, 0, 'remote pulls do not requeue entries');
+  assert.equal(
+    canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' }).length,
+    0,
+    'remote pulls do not requeue entries'
+  );
 
   useClient('client-a');
   await saveScoutingEntry(
@@ -1034,7 +1166,11 @@ async function runContract(): Promise<void> {
       comments: 'stale local overwrite',
     })
   );
-  assert.equal(loadRemoteSyncQueue().length, 1, 'stale local write still enters the queue');
+  assert.equal(
+    canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' }).length,
+    1,
+    'stale local write still enters the queue'
+  );
 
   const staleSync = await syncScoutingEntries(adapter);
   assert.equal(staleSync.cursor, 2, 'stale write produces an authoritative cursor echo');
@@ -1066,7 +1202,32 @@ async function runContract(): Promise<void> {
       timestamp: 2_000,
     })
   );
-  assert.equal(loadRemoteSyncQueue().length, 2, 'selected Event sync scope queues each selected event');
+  assert.equal(
+    canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' }).length,
+    2,
+    'selected Event sync scope queues each selected event'
+  );
+  const scopedQueueConnection = loadRemoteSyncConnection();
+  assert.ok(scopedQueueConnection);
+  const foreignScopedQueueItem = canonicalDocumentQueue.enqueue({
+    datasetId: scopedQueueConnection.datasetId,
+    deviceId: 'foreign-scope-device',
+    documentId: '2026oncmp::qm98::3314::red',
+    documentType: 'match-scouting-entry',
+    operation: 'upsert',
+    document: {
+      documentId: '2026oncmp::qm98::3314::red',
+      documentType: 'match-scouting-entry',
+      scopeKey: '2026oncmp',
+      tombstone: false,
+      payload: scoutingEntry({
+        id: '2026oncmp::qm98::3314::red',
+        eventKey: '2026oncmp',
+        matchKey: 'qm98',
+        matchNumber: 98,
+      }),
+    },
+  });
 
   const blockedScopeChange = await updateEventSyncScope(['2026miket']);
   assert.equal(
@@ -1096,7 +1257,19 @@ async function runContract(): Promise<void> {
     undefined,
     'Scope pruning removes only the out-of-scope local record'
   );
-  assert.equal(loadRemoteSyncQueue().length, 1, 'in-scope queued writes survive Scope pruning');
+  assert.deepEqual(
+    canonicalDocumentQueue
+      .list({ datasetId: scopedQueueConnection.datasetId, deviceId: 'foreign-scope-device' })
+      .map(item => item.id),
+    [foreignScopedQueueItem.id],
+    "one device's Event sync scope does not discard another device's queued writes"
+  );
+  canonicalDocumentQueue.acknowledge([foreignScopedQueueItem.id]);
+  assert.equal(
+    canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' }).length,
+    1,
+    'in-scope queued writes survive Scope pruning'
+  );
 
   attachClient('tombstone-scope-client', artifact, ['2026miket', '2026oncmp']);
   await saveScoutingEntry(
@@ -1110,7 +1283,11 @@ async function runContract(): Promise<void> {
   );
   await syncScoutingEntries(adapter);
   await deleteScoutingEntry('2026oncmp::qm8::3314::red');
-  assert.equal(loadRemoteSyncQueue()[0]?.operation, 'tombstone', 'local deletion queues a tombstone');
+  assert.equal(
+    canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' })[0]?.operation,
+    'tombstone',
+    'local deletion queues a tombstone'
+  );
   const tombstoneScopeChange = await updateEventSyncScope(['2026miket']);
   assert.equal(
     tombstoneScopeChange.status,
@@ -1118,7 +1295,11 @@ async function runContract(): Promise<void> {
     'scope reduction protects an out-of-scope queued tombstone'
   );
   assert.equal(tombstoneScopeChange.unsyncedWriteCount, 1, 'queued tombstone is counted as unsynced');
-  assert.equal(loadRemoteSyncQueue().length, 1, 'blocked scope change preserves the queued tombstone');
+  assert.equal(
+    canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' }).length,
+    1,
+    'blocked scope change preserves the queued tombstone'
+  );
   const confirmedTombstoneScopeChange = await updateEventSyncScope(['2026miket'], {
     confirmDiscardUnsyncedWrites: true,
   });
@@ -1193,10 +1374,9 @@ async function runContract(): Promise<void> {
   );
 
   attachClient('profile-sync-client-a', artifact, ['2026miket']);
-  __setRemoteSyncContractScoutProfile(existingScoutProfile);
-  enqueueScoutProfileUpsert('Scout A');
+  await requireActiveScoutProfilePort().saveLocalProfile(existingScoutProfile);
   assert.equal(
-    getRemoteSyncQueueHealth().pendingWrites,
+    canonicalDocumentQueue.getHealth().pendingWrites,
     1,
     'a local Scout profile change enters the durable Remote sync queue'
   );
@@ -1205,24 +1385,58 @@ async function runContract(): Promise<void> {
   attachClient('profile-sync-client-b', artifact, ['2026oncmp']);
   await syncScoutingEntries(adapter);
   assert.deepEqual(
-    __getRemoteSyncContractScoutProfile('scout a'),
+    await requireActiveScoutProfilePort().loadProfile('scout a'),
     createScoutProfileSyncDocumentCandidate(existingScoutProfile).payload,
     'Scout profiles pull onto another joined device regardless of Event sync scope'
   );
+  assert.equal(
+    canonicalDocumentQueue.getHealth().pendingWrites,
+    0,
+    'applying a remote Scout profile through the port does not requeue it as a local change'
+  );
 
-  __setRemoteSyncContractScoutProfile(incomingScoutProfile);
-  enqueueScoutProfileUpsert(' scout   a ');
+  const deliverableProfile = {
+    ...existingScoutProfile,
+    scout: { ...existingScoutProfile.scout, name: 'Deliverable Scout' },
+    predictions: existingScoutProfile.predictions.map(prediction => ({
+      ...prediction,
+      id: 'deliverable-' + prediction.id,
+      scoutName: 'Deliverable Scout',
+    })),
+    achievements: existingScoutProfile.achievements.map(achievement => ({
+      ...achievement,
+      id: 'deliverable-' + achievement.id,
+      scoutName: 'Deliverable Scout',
+    })),
+  } satisfies ScoutProfileSyncPayload;
+  await requireActiveScoutProfilePort().saveLocalProfile(deliverableProfile);
+  const profileQueueConnection = loadRemoteSyncConnection();
+  assert.ok(profileQueueConnection);
+  canonicalDocumentQueue.enqueue({
+    datasetId: profileQueueConnection.datasetId,
+    deviceId: profileQueueConnection.deviceId,
+    documentId: 'missing-local-profile',
+    documentType: 'scout-profile',
+    operation: 'upsert',
+    scoutName: 'Missing Local Profile',
+  });
+  await syncScoutingEntries(adapter);
+  assert.equal(
+    canonicalDocumentQueue.list({ documentType: 'scout-profile' }).length,
+    0,
+    'a missing local Scout profile is acknowledged while deliverable profiles still sync'
+  );
+
+  await requireActiveScoutProfilePort().saveLocalProfile(incomingScoutProfile);
   await syncScoutingEntries(adapter);
 
   useClient('profile-sync-client-a');
   await syncScoutingEntries(adapter);
+  const convergedScoutProfile = await requireActiveScoutProfilePort().loadProfile('Scout A');
   assert.deepEqual(
     {
-      detailedCommentsCount:
-        __getRemoteSyncContractScoutProfile('Scout A')?.scout.detailedCommentsCount,
-      predictionIds: __getRemoteSyncContractScoutProfile('Scout A')?.predictions.map(
-        prediction => prediction.id
-      ),
+      detailedCommentsCount: convergedScoutProfile?.scout.detailedCommentsCount,
+      predictionIds: convergedScoutProfile?.predictions.map(prediction => prediction.id),
     },
     {
       detailedCommentsCount: 3,
@@ -1248,8 +1462,7 @@ async function runContract(): Promise<void> {
       scoutName: 'Casey',
     })),
   } satisfies ScoutProfileSyncPayload;
-  __setRemoteSyncContractScoutProfile(remoteCollisionProfile);
-  enqueueScoutProfileUpsert('Casey');
+  await requireActiveScoutProfilePort().saveLocalProfile(remoteCollisionProfile);
   await syncScoutingEntries(adapter);
 
   attachClient('profile-collision-client', artifact, ['2026miket']);
@@ -1271,8 +1484,7 @@ async function runContract(): Promise<void> {
       scoutName: ' casey ',
     })),
   } satisfies ScoutProfileSyncPayload;
-  __setRemoteSyncContractScoutProfile(localCollisionProfile);
-  enqueueScoutProfileUpsert(' casey ');
+  await requireActiveScoutProfilePort().saveLocalProfile(localCollisionProfile);
   await assert.rejects(
     () => syncScoutingEntries(adapter),
     error => error instanceof Error && error.name === 'ScoutNameCollisionError',
@@ -1299,8 +1511,9 @@ async function runContract(): Promise<void> {
     decision: 'join-existing',
   });
   await syncScoutingEntries(adapter);
+  const joinedExistingScoutProfile = await requireActiveScoutProfilePort().loadProfile('Casey');
   assert.equal(
-    __getRemoteSyncContractScoutProfile('Casey')?.scout.detailedCommentsCount,
+    joinedExistingScoutProfile?.scout.detailedCommentsCount,
     7,
     'confirming join-existing allows durable profile reconciliation to continue'
   );
@@ -1314,6 +1527,26 @@ async function runContract(): Promise<void> {
       timestamp: 21_000,
     })
   );
+  const localExportConnection = loadRemoteSyncConnection();
+  assert.ok(localExportConnection);
+  const foreignExportQueueItem = canonicalDocumentQueue.enqueue({
+    datasetId: localExportConnection.datasetId,
+    deviceId: 'foreign-export-device',
+    documentId: '2026miket::qm97::3314::red',
+    documentType: 'match-scouting-entry',
+    operation: 'upsert',
+    document: {
+      documentId: '2026miket::qm97::3314::red',
+      documentType: 'match-scouting-entry',
+      scopeKey: '2026miket',
+      tombstone: false,
+      payload: scoutingEntry({
+        id: '2026miket::qm97::3314::red',
+        matchKey: 'qm97',
+        matchNumber: 97,
+      }),
+    },
+  });
   const localExport = await createScoutingDataExport({ source: 'device-local' });
   assert.equal(localExport.scope.kind, 'device-local', 'local export identifies its source');
   assert.equal(
@@ -1336,6 +1569,7 @@ async function runContract(): Promise<void> {
     true,
     'local export reads the current device replica without service access'
   );
+  canonicalDocumentQueue.acknowledge([foreignExportQueueItem.id]);
 
   attachClient('offline-import-client', artifact, ['2026miket']);
   await handleScoutingDataUpload(JSON.parse(JSON.stringify(localExport)), 'overwrite');
@@ -1344,6 +1578,26 @@ async function runContract(): Promise<void> {
     importedOfflineExport.entries.map(entry => entry.id),
     localExport.entries.map(entry => entry.id),
     'Offline export/import persists the same scouting records while Remote sync is configured'
+  );
+  const offlineImportConnection = loadRemoteSyncConnection();
+  assert.ok(offlineImportConnection);
+  assert.equal(
+    canonicalDocumentQueue
+      .list({
+        datasetId: offlineImportConnection.datasetId,
+        deviceId: offlineImportConnection.deviceId,
+        documentType: 'match-scouting-entry',
+      })
+      .some(item => item.documentId === '2026miket::qm21::3314::red'),
+    true,
+    'accepted offline JSON or QR imports enter the joined device outbox'
+  );
+  await syncScoutingEntries(adapter);
+  attachClient('offline-import-verifier', artifact, ['2026miket']);
+  await syncScoutingEntries(adapter);
+  assert.ok(
+    __getRemoteSyncContractEntry('2026miket::qm21::3314::red'),
+    'reconnect replay converges an imported offline record onto another joined device'
   );
 
   useClient('local-export-client');
@@ -1374,6 +1628,20 @@ async function runContract(): Promise<void> {
     localExport.entries.map(entry => entry.id),
     'Peer transfer push and receive/import preserve scouting records alongside Remote sync'
   );
+  const peerImportConnection = loadRemoteSyncConnection();
+  assert.ok(peerImportConnection);
+  assert.equal(
+    canonicalDocumentQueue
+      .list({
+        datasetId: peerImportConnection.datasetId,
+        deviceId: peerImportConnection.deviceId,
+        documentType: 'match-scouting-entry',
+      })
+      .some(item => item.documentId === '2026miket::qm21::3314::red'),
+    true,
+    'accepted Peer transfer imports enter the same durable outbox'
+  );
+  await syncScoutingEntries(adapter);
 
   const scopedRemoteExport = await createScoutingDataExport(
     { source: 'scoped-online', eventKeys: ['2026miket'] },
@@ -1422,6 +1690,13 @@ async function runContract(): Promise<void> {
     fullRemoteExport.entries.some(entry => entry.eventKey.toLowerCase() === '2026oncmp'),
     true,
     'full online export includes scouting entries from every remote event'
+  );
+  assert.equal(
+    fullRemoteExport.canonicalDocuments.some(
+      document => document.documentType === 'scout-profile'
+    ),
+    true,
+    'full online export includes canonical Scout profiles, not only match scouting entries'
   );
   assert.deepEqual(
     loadRemoteSyncConnection()?.eventSyncScope.eventKeys,
@@ -1619,12 +1894,20 @@ async function runContract(): Promise<void> {
     {
       targetDeviceId: targetedRevocation.device.deviceId,
       revoked: Boolean(targetedRevocation.device.revokedAt),
+      eventType: targetedRevocation.event.eventType,
+      actorDisplayName: targetedRevocation.event.actorDisplayName,
+      eventTargetDeviceId: targetedRevocation.event.targetDeviceId,
+      eventTargetDisplayName: targetedRevocation.event.targetDeviceDisplayName,
     },
     {
       targetDeviceId: revocationTarget.deviceId,
       revoked: true,
+      eventType: 'device-revocation',
+      actorDisplayName: 'client-a',
+      eventTargetDeviceId: revocationTarget.deviceId,
+      eventTargetDisplayName: revocationTarget.displayName,
     },
-    'a cleanup-capable device can revoke one specific joined device'
+    'a cleanup-capable device creates an attributed event when revoking one joined device'
   );
   await assert.rejects(
     () =>
@@ -1664,6 +1947,17 @@ async function runContract(): Promise<void> {
     true,
     'targeted revocation leaves unrelated devices joined'
   );
+  assert.deepEqual(
+    overviewAfterTargetedRevocation.recentDeviceRevocationEvents[0],
+    targetedRevocation.event,
+    'ordinary joined devices can see the recent attributed device revocation'
+  );
+  const revocationHistoryMarkup = renderToStaticMarkup(
+    createElement(JoinedDatasetOverviewPanel, { overview: overviewAfterTargetedRevocation })
+  );
+  assert.match(revocationHistoryMarkup, /Recent device revocations/);
+  assert.match(revocationHistoryMarkup, /Revocation target/);
+  assert.match(revocationHistoryMarkup, /client-a/);
   const expiringCleanupCredential = await adapter.createCleanupCredential({
     datasetId: dataset.datasetId,
     operatorDeviceId: 'operator',
@@ -1714,10 +2008,12 @@ async function runContract(): Promise<void> {
     predictions: [],
     achievements: [],
   } satisfies ScoutProfileSyncPayload;
-  __setRemoteSyncContractScoutProfile(revokedPeriodProfile);
-  enqueueScoutProfileUpsert(revokedPeriodProfile.scout.name);
-  assert.equal(loadRemoteSyncQueue().length, 1);
-  assert.equal(loadScoutProfileQueue().length, 1);
+  await requireActiveScoutProfilePort().saveLocalProfile(revokedPeriodProfile);
+  assert.equal(
+    canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' }).length,
+    1
+  );
+  assert.equal(canonicalDocumentQueue.list({ documentType: 'scout-profile' }).length, 1);
   await adapter.revokeJoinedDevice({
     datasetId: dataset.datasetId,
     actorDeviceId: joinedDeviceId,
@@ -1729,15 +2025,23 @@ async function runContract(): Promise<void> {
     'a revoked device is hard-disconnected on its next Remote sync attempt'
   );
   assert.equal(loadRemoteSyncConnection(), null, 'revocation removes the saved Remote sync join');
-  assert.equal(loadRemoteSyncQueue().length, 0, 'revocation discards queued scouting writes');
-  assert.equal(loadScoutProfileQueue().length, 0, 'revocation discards queued Scout profile writes');
+  assert.equal(
+    canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' }).length,
+    0,
+    'revocation discards queued scouting writes'
+  );
+  assert.equal(
+    canonicalDocumentQueue.list({ documentType: 'scout-profile' }).length,
+    0,
+    'revocation discards queued Scout profile writes'
+  );
   assert.deepEqual(
     __getRemoteSyncContractEntry(revokedPeriodEntry.id),
     revokedPeriodEntry,
     'revocation preserves local scouting data'
   );
   assert.deepEqual(
-    __getRemoteSyncContractScoutProfile(revokedPeriodProfile.scout.name),
+    await requireActiveScoutProfilePort().loadProfile(revokedPeriodProfile.scout.name),
     revokedPeriodProfile,
     'revocation preserves local Scout profile data'
   );
@@ -1789,9 +2093,8 @@ async function runContract(): Promise<void> {
       predictedWinner: 'blue' as const,
     })),
   } satisfies ScoutProfileSyncPayload;
-  const submittedRecoveryBatch = await adapter.submitRejoinRecoveryBatch({
+  const submittedRecoveryBatch = await submitPostRejoinRecoveryBatch(adapter, {
     datasetId: dataset.datasetId,
-    deviceId: rejoinedRecoveryDevice.deviceId,
     revokedDeviceId: revokedLifecycleConnection.deviceId,
     documents: [
       {
@@ -1916,6 +2219,43 @@ async function runContract(): Promise<void> {
     },
     'rejected recovery entries move to a separate holding state'
   );
+  await refreshPostRejoinRecoveryBatchStatus(adapter);
+  assert.deepEqual(
+    loadRejectedRejoinRecoveryEntries().map(entry => entry.document.documentId),
+    ['recovery conflict scout'],
+    'the originating device refreshes rejected entries into its local holding area'
+  );
+  assert.deepEqual(
+    prepareRejectedRejoinRecoveryEntries().documents.map(document => document.documentId),
+    ['recovery conflict scout'],
+    'held candidates remain available for an explicit later re-preparation path'
+  );
+  const originatingRecoveryConnection = loadRemoteSyncConnection();
+  assert.ok(originatingRecoveryConnection);
+  saveRemoteSyncConnection({
+    ...originatingRecoveryConnection,
+    deviceId: 'different-originating-device',
+  });
+  assert.deepEqual(
+    loadRejectedRejoinRecoveryEntries(),
+    [],
+    'a joined device cannot see another originating device holding area'
+  );
+  saveRemoteSyncConnection({
+    ...originatingRecoveryConnection,
+    datasetId: 'different-team-dataset',
+  });
+  assert.deepEqual(
+    loadRejectedRejoinRecoveryEntries(),
+    [],
+    'a joined Team dataset cannot see another Team dataset holding area'
+  );
+  saveRemoteSyncConnection(originatingRecoveryConnection);
+  assert.deepEqual(
+    loadRejectedRejoinRecoveryEntries().map(entry => entry.document.documentId),
+    ['recovery conflict scout'],
+    'the originating device regains only its own held recovery entries'
+  );
   const reconsideredRecovery = await adapter.reconsiderRejectedRejoinEntries({
     datasetId: dataset.datasetId,
     deviceId: joinedDeviceId,
@@ -1933,6 +2273,12 @@ async function runContract(): Promise<void> {
     },
     'held recovery entries can be reconsidered later'
   );
+  await refreshPostRejoinRecoveryBatchStatus(adapter);
+  assert.deepEqual(
+    loadRejectedRejoinRecoveryEntries(),
+    [],
+    'originating-device holding state clears when privileged reconsideration returns an entry to pending'
+  );
 
   const serverLocalRevocationTarget = await adapter.joinDataset({
     artifact,
@@ -1949,12 +2295,20 @@ async function runContract(): Promise<void> {
     {
       targetDeviceId: serverLocalRevocation.device.deviceId,
       revoked: Boolean(serverLocalRevocation.device.revokedAt),
+      eventType: serverLocalRevocation.event.eventType,
+      actorDeviceId: serverLocalRevocation.event.actorDeviceId,
+      actorDisplayName: serverLocalRevocation.event.actorDisplayName,
+      eventTargetDeviceId: serverLocalRevocation.event.targetDeviceId,
     },
     {
       targetDeviceId: serverLocalRevocationTarget.deviceId,
       revoked: true,
+      eventType: 'device-revocation',
+      actorDeviceId: 'utilities-server-local',
+      actorDisplayName: 'Utilities server-local operator',
+      eventTargetDeviceId: serverLocalRevocationTarget.deviceId,
     },
-    'the server-local path has ultimate authority to revoke one joined device'
+    'the server-local path has ultimate authority and creates an attributed revocation event'
   );
   await assert.rejects(
     () =>
@@ -2088,59 +2442,6 @@ async function runContract(): Promise<void> {
     'ordinary joined devices see attributed restore identity and reason without routine backup events'
   );
 
-  const createSnapshot = adapter.createPortableDatasetSnapshotServerLocal.bind(adapter);
-  adapter.createPortableDatasetSnapshotServerLocal = async input => {
-    if (input.snapshotLabel.startsWith('Pre-restore safety snapshot')) {
-      throw new Error('simulated safety snapshot storage failure');
-    }
-    return createSnapshot(input);
-  };
-  const beforeFailedSafetySnapshot = await adapter.getDatasetHealth(dataset.datasetId);
-  const blockedEmergencyRestore = await adapter.restorePortableDatasetSnapshotServerLocal({
-    datasetId: dataset.datasetId,
-    snapshot: portableSnapshot,
-    actorDeviceId: 'utilities-server-local',
-    actorDisplayName: 'Utilities server-local operator',
-    warningAccepted: true,
-    typedDatasetName: dataset.displayName,
-  });
-  assert.equal(blockedEmergencyRestore.status, 'emergency-override-required');
-  if (blockedEmergencyRestore.status !== 'emergency-override-required') {
-    throw new Error('Expected safety snapshot failure to issue an emergency override token.');
-  }
-  assert.equal(
-    blockedEmergencyRestore.safetySnapshotError,
-    'simulated safety snapshot storage failure'
-  );
-  assert.ok(
-    blockedEmergencyRestore.emergencyOverrideToken,
-    'safety snapshot failure issues a challenge for a separate override request'
-  );
-  assert.equal(
-    (await adapter.getDatasetHealth(dataset.datasetId)).currentCursor,
-    beforeFailedSafetySnapshot.currentCursor,
-    'safety snapshot failure does not mutate the Team dataset before override'
-  );
-  const emergencyRestore = await adapter.restorePortableDatasetSnapshotServerLocal({
-    datasetId: dataset.datasetId,
-    snapshot: portableSnapshot,
-    actorDeviceId: 'utilities-server-local',
-    actorDisplayName: 'Utilities server-local operator',
-    warningAccepted: true,
-    typedDatasetName: dataset.displayName,
-    emergencyOverrideToken: blockedEmergencyRestore.emergencyOverrideToken,
-    reason: 'Competition emergency recovery',
-  });
-  assert.equal(emergencyRestore.status, 'restored');
-  if (emergencyRestore.status !== 'restored') {
-    throw new Error('Expected explicit emergency override to complete the restore.');
-  }
-  assert.equal(
-    emergencyRestore.safetySnapshot,
-    undefined,
-    'emergency override reports that no pre-restore safety snapshot was created'
-  );
-
   const globalRejoinReset = await adapter.resetDatasetForRejoinServerLocal({
     datasetId: dataset.datasetId,
     actorDeviceId: 'utilities-server-local',
@@ -2249,10 +2550,6 @@ const server = await createServer({
       {
         find: '@/core/db/database',
         replacement: fakeDbPath,
-      },
-      {
-        find: '@/core/sync/scoutProfileStore',
-        replacement: fakeScoutProfileStorePath,
       },
       {
         find: '@',

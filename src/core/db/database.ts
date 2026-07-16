@@ -21,10 +21,11 @@ import type {
   PitScoutingStats,
 } from '../types';
 import type { StrategySnapshot, StrategySnapshotCacheMetadata } from '../types/strategy-snapshot';
-
-interface RemoteSyncQueueOptions {
-  queueRemoteSync?: boolean;
-}
+import {
+  createScoutingEntryChangeIngress,
+  type ScoutingEntryChange,
+  type ScoutingEntryRecord,
+} from './scoutingEntryChangeIngress';
 
 // ============================================================================
 // DATABASE CLASSES
@@ -99,6 +100,66 @@ pitDB.open().catch(error => {
   console.error('Failed to open PitScoutingDB:', error);
 });
 
+const scoutingEntryChangeIngress = createScoutingEntryChangeIngress({
+  store: {
+    async load(documentIds) {
+      return (await db.scoutingData.bulkGet([...documentIds])) as Array<
+        ScoutingEntryRecord | undefined
+      >;
+    },
+    async commit(changes) {
+      const documentIdsToDelete = changes.flatMap(change =>
+        change.operation === 'delete' ? [change.documentId] : []
+      );
+      const entriesToUpsert = changes.flatMap(change =>
+        change.operation === 'upsert' ? [change.entry] : []
+      );
+      await db.transaction('rw', db.scoutingData, async () => {
+        if (documentIdsToDelete.length > 0) {
+          await db.scoutingData.bulkDelete(documentIdsToDelete);
+        }
+        if (entriesToUpsert.length > 0) {
+          await db.scoutingData.bulkPut(entriesToUpsert);
+        }
+      });
+    },
+  },
+  projection: {
+    async applyUpserts(entries, previousEntries) {
+      const { applyScoutingEntriesUpsertToStrategySnapshots } =
+        await import('@/core/lib/strategySnapshotCache');
+      await applyScoutingEntriesUpsertToStrategySnapshots([...entries], [...previousEntries]);
+    },
+    async applyDeletes(entries) {
+      const { applyScoutingEntriesUpsertToStrategySnapshots } =
+        await import('@/core/lib/strategySnapshotCache');
+      await applyScoutingEntriesUpsertToStrategySnapshots([], [...entries]);
+    },
+  },
+  outbox: {
+    async enqueueUpsert(entry) {
+      const { enqueueScoutingEntryUpsert } = await import('@/core/sync/canonicalDocumentQueue');
+      enqueueScoutingEntryUpsert(entry);
+    },
+    async enqueueTombstone(entry) {
+      const { enqueueScoutingEntryTombstone } = await import('@/core/sync/canonicalDocumentQueue');
+      enqueueScoutingEntryTombstone(entry);
+    },
+  },
+});
+
+export const commitLocalScoutingEntryChanges = async (
+  changes: readonly ScoutingEntryChange[]
+): Promise<void> => scoutingEntryChangeIngress.commitLocal(changes);
+
+export const applyRemoteScoutingEntryChanges = async (
+  changes: readonly ScoutingEntryChange[]
+): Promise<void> => scoutingEntryChangeIngress.applyRemote(changes);
+
+export const maintainScoutingEntryReplica = async (
+  changes: readonly ScoutingEntryChange[]
+): Promise<void> => scoutingEntryChangeIngress.maintainReplica(changes);
+
 // ============================================================================
 // SCOUTING DATA CRUD OPERATIONS
 // ============================================================================
@@ -107,44 +168,49 @@ pitDB.open().catch(error => {
  * Save a single scouting entry
  */
 export const saveScoutingEntry = async <TGameData = Record<string, unknown>>(
-  entry: ScoutingEntryBase<TGameData>,
-  options: RemoteSyncQueueOptions = {}
+  entry: ScoutingEntryBase<TGameData>
 ): Promise<void> => {
-  const existingEntry = await db.scoutingData.get(entry.id);
-  await db.scoutingData.put(entry as ScoutingEntryBase<Record<string, unknown>>);
-  const { applyScoutingEntryUpsertToStrategySnapshots } =
-    await import('@/core/lib/strategySnapshotCache');
-  await applyScoutingEntryUpsertToStrategySnapshots(
-    entry as ScoutingEntryBase<Record<string, unknown>>,
-    existingEntry
-  );
-  if (options.queueRemoteSync !== false) {
-    const { enqueueScoutingEntryUpsert } = await import('@/core/sync/remoteSyncQueue');
-    enqueueScoutingEntryUpsert(entry as ScoutingEntryBase<Record<string, unknown>>);
-  }
+  await commitLocalScoutingEntryChanges([
+    { operation: 'upsert', entry: entry as ScoutingEntryRecord },
+  ]);
 };
 
 /**
  * Save multiple scouting entries (bulk operation)
  */
 export const saveScoutingEntries = async <TGameData = Record<string, unknown>>(
-  entries: ScoutingEntryBase<TGameData>[],
-  options: RemoteSyncQueueOptions = {}
+  entries: ScoutingEntryBase<TGameData>[]
 ): Promise<void> => {
-  const existingEntries = await db.scoutingData.bulkGet(entries.map(entry => entry.id));
-  await db.scoutingData.bulkPut(entries as ScoutingEntryBase<Record<string, unknown>>[]);
-  const { applyScoutingEntriesUpsertToStrategySnapshots } =
-    await import('@/core/lib/strategySnapshotCache');
-  await applyScoutingEntriesUpsertToStrategySnapshots(
-    entries as ScoutingEntryBase<Record<string, unknown>>[],
-    existingEntries.filter((entry): entry is ScoutingEntryBase<Record<string, unknown>> => !!entry)
+  await commitLocalScoutingEntryChanges(
+    entries.map(entry => ({ operation: 'upsert', entry: entry as ScoutingEntryRecord }))
   );
-  if (options.queueRemoteSync !== false) {
-    const { enqueueScoutingEntryUpsert } = await import('@/core/sync/remoteSyncQueue');
-    entries.forEach(entry =>
-      enqueueScoutingEntryUpsert(entry as ScoutingEntryBase<Record<string, unknown>>)
-    );
+};
+
+export const replaceScoutingEntry = async <TGameData = Record<string, unknown>>(
+  previousDocumentId: string,
+  entry: ScoutingEntryBase<TGameData>
+): Promise<void> => {
+  const changes: ScoutingEntryChange[] = [];
+  if (previousDocumentId !== entry.id) {
+    changes.push({ operation: 'delete', documentId: previousDocumentId });
   }
+  changes.push({ operation: 'upsert', entry: entry as ScoutingEntryRecord });
+  await commitLocalScoutingEntryChanges(changes);
+};
+
+export const replaceAllScoutingEntries = async <TGameData = Record<string, unknown>>(
+  entries: ScoutingEntryBase<TGameData>[]
+): Promise<void> => {
+  const existingEntries = await db.scoutingData.toArray();
+  const incomingDocumentIds = new Set(entries.map(entry => entry.id));
+  await commitLocalScoutingEntryChanges([
+    ...existingEntries
+      .filter(entry => !incomingDocumentIds.has(entry.id))
+      .map(entry => ({ operation: 'delete', documentId: entry.id }) as const),
+    ...entries.map(
+      entry => ({ operation: 'upsert', entry: entry as ScoutingEntryRecord }) as const
+    ),
+  ]);
 };
 
 /**
@@ -228,8 +294,7 @@ export const updateScoutingEntryWithCorrection = async <TGameData = Record<strin
   id: string,
   newData: ScoutingEntryBase<TGameData>,
   correctionNotes: string,
-  correctedBy: string,
-  options: RemoteSyncQueueOptions = {}
+  correctedBy: string
 ): Promise<void> => {
   const existing = await db.scoutingData.get(id);
   if (!existing) {
@@ -246,73 +311,33 @@ export const updateScoutingEntryWithCorrection = async <TGameData = Record<strin
     correctionNotes: correctionNotes,
   };
 
-  await db.scoutingData.put(updatedEntry as ScoutingEntryBase<Record<string, unknown>>);
-  const { applyScoutingEntryUpsertToStrategySnapshots } =
-    await import('@/core/lib/strategySnapshotCache');
-  await applyScoutingEntryUpsertToStrategySnapshots(
-    updatedEntry as ScoutingEntryBase<Record<string, unknown>>,
-    existing
-  );
-  if (options.queueRemoteSync !== false) {
-    const { enqueueScoutingEntryUpsert } = await import('@/core/sync/remoteSyncQueue');
-    enqueueScoutingEntryUpsert(updatedEntry as ScoutingEntryBase<Record<string, unknown>>);
-  }
+  await replaceScoutingEntry(id, updatedEntry as ScoutingEntryRecord);
 };
 
 /**
  * Delete a single scouting entry
  */
-export const deleteScoutingEntry = async (
-  id: string,
-  options: RemoteSyncQueueOptions = {}
-): Promise<void> => {
-  const existing = await db.scoutingData.get(id);
-  await db.scoutingData.delete(id);
-  if (existing) {
-    const { applyScoutingEntryDeleteToStrategySnapshots } =
-      await import('@/core/lib/strategySnapshotCache');
-    await applyScoutingEntryDeleteToStrategySnapshots(existing);
-    if (options.queueRemoteSync !== false) {
-      const { enqueueScoutingEntryTombstone } = await import('@/core/sync/remoteSyncQueue');
-      enqueueScoutingEntryTombstone(existing);
-    }
-  }
-};
+export const deleteScoutingEntry = async (id: string): Promise<void> =>
+  commitLocalScoutingEntryChanges([{ operation: 'delete', documentId: id }]);
 
 /**
  * Toggle whether a scouting entry should be excluded from aggregate stats.
  */
 export const updateScoutingEntryIgnoreForStats = async (
   id: string,
-  ignoreForStats: boolean,
-  options: RemoteSyncQueueOptions = {}
+  ignoreForStats: boolean
 ): Promise<void> => {
   const existing = await db.scoutingData.get(id);
   if (!existing) {
     throw new Error(`Scouting entry not found: ${id}`);
   }
 
-  const updatedCount = await db.scoutingData.update(id, { ignoreForStats });
-  if (updatedCount === 0) {
-    throw new Error(`Scouting entry not found: ${id}`);
-  }
-
-  const { applyScoutingEntryUpsertToStrategySnapshots } =
-    await import('@/core/lib/strategySnapshotCache');
-  await applyScoutingEntryUpsertToStrategySnapshots(
+  await commitLocalScoutingEntryChanges([
     {
-      ...existing,
-      ignoreForStats,
+      operation: 'upsert',
+      entry: { ...existing, ignoreForStats },
     },
-    existing
-  );
-  if (options.queueRemoteSync !== false) {
-    const { enqueueScoutingEntryUpsert } = await import('@/core/sync/remoteSyncQueue');
-    enqueueScoutingEntryUpsert({
-      ...existing,
-      ignoreForStats,
-    });
-  }
+  ]);
 };
 
 /**
@@ -443,23 +468,13 @@ export const importScoutingData = async <TGameData = Record<string, unknown>>(
 ): Promise<ImportResult> => {
   try {
     if (mode === 'overwrite') {
-      await clearAllScoutingData();
-      await db.scoutingData.bulkPut(
-        importData.entries as ScoutingEntryBase<Record<string, unknown>>[]
-      );
-      const { rebuildStrategySnapshots } = await import('@/core/lib/strategySnapshotCache');
-      await rebuildStrategySnapshots();
+      await replaceAllScoutingEntries(importData.entries);
       return { success: true, importedCount: importData.entries.length };
     } else {
       const existingIds = await db.scoutingData.orderBy('id').keys();
       const existingIdSet = new Set(existingIds);
       const newEntries = importData.entries.filter(entry => !existingIdSet.has(entry.id));
-      await db.scoutingData.bulkPut(newEntries as ScoutingEntryBase<Record<string, unknown>>[]);
-      const { applyScoutingEntriesUpsertToStrategySnapshots } =
-        await import('@/core/lib/strategySnapshotCache');
-      await applyScoutingEntriesUpsertToStrategySnapshots(
-        newEntries as ScoutingEntryBase<Record<string, unknown>>[]
-      );
+      await saveScoutingEntries(newEntries);
       return {
         success: true,
         importedCount: newEntries.length,

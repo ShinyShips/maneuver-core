@@ -43,6 +43,7 @@ export {
     getScoutAchievements,
     hasAchievement,
 } from './database';
+export { createScoutProfileSyncAdapter } from './scoutProfileSyncAdapter';
 
 // Utilities
 export {

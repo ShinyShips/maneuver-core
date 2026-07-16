@@ -17,7 +17,7 @@ That means:
 
 ## Current runtime model
 
-The app entrypoint renders `FrameworkShell`, and `FrameworkShell` creates the shared router, wraps it in `GameProvider`, and injects the current game bindings.
+The app entrypoint renders `FrameworkShell` with the current game bindings. `FrameworkShell` creates the shared router and wraps it in `GameProvider`.
 
 ```tsx
 <GameProvider
@@ -154,6 +154,7 @@ The current shell owns these routes and should remain year-agnostic:
 - home
 - scouting workflow pages
 - JSON, QR, and peer transfer pages
+- `/remote-sync` for optional Remote sync discovery, joining, and joined-device operations
 - team stats
 - strategy overview
 - match strategy

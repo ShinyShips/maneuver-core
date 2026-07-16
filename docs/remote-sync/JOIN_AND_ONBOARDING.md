@@ -4,11 +4,11 @@ This guide is for an ordinary scouting device. Obtain a join artifact from the t
 
 ## Artifact-first join
 
-1. Paste the artifact JSON into **Join artifact** or import the downloaded JSON file. The current Remote sync page does not scan the artifact QR directly.
-2. Select **Review artifact**. Review happens before the app saves a connection.
-3. Confirm the Team dataset name, backend identity, and recommended Event scope are the ones you expect.
+1. Scan the artifact QR. If camera access is unavailable, import the downloaded JSON file or expand the paste fallback and paste the artifact JSON.
+2. Review the artifact. Review happens before the app saves a connection or changes local Event scope.
+3. Confirm the Team dataset name and recommended Event scope are the ones you expect.
 4. Give the device a recognizable display name.
-5. Review the device-local Event sync scope and confirm the join.
+5. Review the device-local Event sync scope and confirm the join. The app validates remote admission before committing the local connection and scope change.
 
 The artifact contains a Dataset join credential. It is reusable until rotation or revocation, so handle the file or QR like a team access token.
 
@@ -20,7 +20,9 @@ After joining:
 
 - scouting stays local-first;
 - in-scope local changes enter the durable Remote sync queue;
-- a successful sync drains committed writes and advances the device Sync cursor;
+- while the app is open, its Remote sync runtime attempts an initial catch-up and reacts to queued writes, reconnects, connection changes, and returning to the foreground;
+- **Sync now** remains available for an explicit immediate attempt;
+- a successful run drains committed writes and advances the device Sync cursor;
 - pulled Remote sync changes are applied without being requeued;
 - Scout profiles remain season-wide rather than Event-scoped.
 

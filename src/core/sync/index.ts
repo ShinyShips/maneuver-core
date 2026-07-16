@@ -8,6 +8,7 @@ export type {
   CleanupCanonicalDocumentsInput,
   CleanupCanonicalDocumentsResult,
   CleanupDatasetEventRecord,
+  DeviceRevocationDatasetEventRecord,
   CreatePortableDatasetSnapshotServerLocalInput,
   CreateCleanupCredentialInput,
   CreateDatasetInput,
@@ -28,6 +29,7 @@ export type {
   JoinedDeviceSummary,
   JoinedDatasetOverview,
   GetJoinedDatasetOverviewInput,
+  GetSubmittedRejoinRecoveryBatchInput,
   CleanupCapableDeviceSummary,
   GlobalRejoinResetResult,
   PullChangesInput,
@@ -79,7 +81,7 @@ export {
   inspectScoutNameCollision,
   normalizeScoutProfileName,
 } from './canonicalDocumentIdentity';
-export { ServerLocalRestoreFailedError } from './portableDatasetRestore';
+export { ServerLocalRestoreFailedError } from './portableDatasetRecoveryProtocol';
 export {
   clearRemoteSyncConnection,
   createRemoteSyncConnection,
@@ -93,24 +95,25 @@ export {
   parseDatasetCleanupProvisioningArtifact,
 } from './remoteSyncCleanup';
 export {
-  getRemoteSyncQueueHealth,
-  loadRemoteSyncQueue,
-  loadRemoteSyncQueueForDataset,
-} from './remoteSyncQueue';
-export {
+  canonicalDocumentQueue,
+  createCanonicalDocumentQueue,
+  enqueueScoutingEntryTombstone,
+  enqueueScoutingEntryUpsert,
   enqueueScoutProfileUpsert,
-  loadScoutProfileQueue,
-  loadScoutProfileQueueForDataset,
-} from './scoutProfileQueue';
+} from './canonicalDocumentQueue';
 export {
   loadPendingScoutNameCollisions,
   resolveScoutNameCollision,
   ScoutNameCollisionError,
 } from './scoutNameCollision';
 export { readJoinedDatasetOverview, syncScoutingEntries } from './remoteSyncEngine';
+export { configureScoutProfileSyncPort } from './scoutProfileSyncPort';
 export {
+  loadRejectedRejoinRecoveryEntries,
   loadRejoinRecoveryContext,
   preparePostRejoinRecoveryBatch,
+  prepareRejectedRejoinRecoveryEntries,
+  refreshPostRejoinRecoveryBatchStatus,
   submitPostRejoinRecoveryBatch,
 } from './rejoinRecoveryPreparation';
 export {
@@ -145,15 +148,21 @@ export type {
   RemoteSyncDeviceDefaults,
 } from './remoteSyncConnection';
 export type { ParseCleanupProvisioningArtifactResult } from './remoteSyncCleanup';
-export type { RemoteSyncQueueItem, RemoteSyncQueueOperation } from './remoteSyncQueue';
-export type { ScoutProfileQueueItem } from './scoutProfileQueue';
+export type {
+  CanonicalDocumentQueue,
+  CanonicalDocumentQueueItem,
+  MatchScoutingQueueItem,
+  ScoutProfileQueueItem,
+} from './canonicalDocumentQueue';
 export type {
   PendingScoutNameCollision,
   ResolveScoutNameCollisionInput,
 } from './scoutNameCollision';
 export type { RemoteSyncRunResult } from './remoteSyncEngine';
 export type {
+  LocalRejoinRecoverySubmission,
   PreparedPostRejoinRecoveryBatch,
+  RejectedRejoinRecoveryEntry,
   RevokedDeviceRecoveryContext,
 } from './rejoinRecoveryPreparation';
 export { RemoteSyncDeviceNotJoinedError, RemoteSyncDeviceRevokedError } from './remoteSyncErrors';
@@ -162,6 +171,7 @@ export type {
   ScoutProfileSyncDocument,
   ScoutProfileSyncPayload,
 } from './scoutProfileDocuments';
+export type { ScoutProfileSyncPort } from './scoutProfileSyncPort';
 export type { ScopedOnlineScoutingEntriesRead } from './scopedOnlineExportRead';
 export type {
   HumanReadableScoutingDataExport,

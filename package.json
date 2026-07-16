@@ -17,7 +17,8 @@
     "test:pr": "npm run test:core-regression && npm run test:remote-sync",
     "test:heavy": "npm run test:pr && npm run smoke:remote-sync:emulator",
     "test:core-regression": "node scripts/remote-sync-transfer-regression.mjs",
-    "test:remote-sync": "node scripts/remote-sync-contract.mjs",
+    "test:remote-sync": "node scripts/remote-sync-contract.mjs && npm run test:remote-sync:focused",
+    "test:remote-sync:focused": "node scripts/framework-boundary-contract.mjs && node scripts/canonical-document-queue-contract.mjs && node scripts/local-scouting-change-ingress-contract.mjs && node scripts/remote-sync-membership-contract.mjs && node scripts/remote-sync-cleanup-protocol-contract.mjs && node scripts/remote-sync-rejoin-protocol-contract.mjs && node scripts/remote-sync-portable-recovery-protocol-contract.mjs && node scripts/remote-sync-onboarding-contract.mjs && node scripts/remote-sync-runtime-contract.mjs",
     "firebase:emulators": "node scripts/start-firestore-emulator.mjs",
     "smoke:remote-sync": "node scripts/remote-sync-smoke.mjs",
     "smoke:remote-sync:emulator": "node scripts/remote-sync-smoke.mjs --emulator"

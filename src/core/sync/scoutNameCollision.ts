@@ -1,10 +1,7 @@
 import { normalizeScoutProfileName } from './canonicalDocumentIdentity';
-import {
-  enqueueScoutProfileUpsert,
-  loadScoutProfileQueueForDataset,
-  removeScoutProfileQueueItems,
-} from './scoutProfileQueue';
-import { renameScoutProfileSyncPayload } from '@/core/sync/scoutProfileStore';
+import { canonicalDocumentQueue, enqueueScoutProfileUpsert } from './canonicalDocumentQueue';
+import { getScoutProfileSyncPort } from './scoutProfileSyncPort';
+import { loadRemoteSyncConnection } from './remoteSyncConnection';
 
 const IDENTITY_BINDINGS_STORAGE_KEY = 'maneuver.remoteSync.scoutProfileBindings';
 const PENDING_COLLISIONS_STORAGE_KEY = 'maneuver.remoteSync.scoutNameCollisions';
@@ -73,9 +70,7 @@ export function recordScoutNameCollision(input: {
   return collision;
 }
 
-export function loadPendingScoutNameCollisions(
-  datasetId?: string
-): PendingScoutNameCollision[] {
+export function loadPendingScoutNameCollisions(datasetId?: string): PendingScoutNameCollision[] {
   const pending = readJsonArray<PendingScoutNameCollision>(PENDING_COLLISIONS_STORAGE_KEY).filter(
     isPendingScoutNameCollision
   );
@@ -103,11 +98,17 @@ export async function resolveScoutNameCollision(
       throw new Error('Choose a Scout name with a different normalized identity.');
     }
 
-    const oldQueueItemIds = loadScoutProfileQueueForDataset(input.datasetId)
+    const connection = loadRemoteSyncConnection();
+    const oldQueueItemIds = canonicalDocumentQueue
+      .list({
+        datasetId: input.datasetId,
+        deviceId: connection?.datasetId === input.datasetId ? connection.deviceId : undefined,
+        documentType: 'scout-profile',
+      })
       .filter(item => item.documentId === input.documentId)
       .map(item => item.id);
-    removeScoutProfileQueueItems(oldQueueItemIds);
-    await renameScoutProfileSyncPayload(collision.localName, input.replacementName);
+    canonicalDocumentQueue.acknowledge(oldQueueItemIds);
+    await getScoutProfileSyncPort().renameProfile(collision.localName, input.replacementName);
     enqueueScoutProfileUpsert(input.replacementName);
   }
 

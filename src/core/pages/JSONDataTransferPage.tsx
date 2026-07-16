@@ -31,7 +31,7 @@ import {
   getScopedOnlineExportDefault,
   isLocalScoutingExportWarningAcknowledged,
   loadRemoteSyncConnection,
-  loadRemoteSyncQueue,
+  canonicalDocumentQueue,
   SCOUTING_EXPORT_SCOPE_LABELS,
   type ScoutingDataExportRequest,
 } from '@/core/sync';
@@ -374,7 +374,10 @@ const JSONDataTransferPage = () => {
               : { source: selectedScoutingSource };
           const scoutingExport = await createScoutingDataExport(request);
 
-          if (scoutingExport.entries.length === 0) {
+          if (
+            scoutingExport.entries.length === 0 &&
+            scoutingExport.canonicalDocuments.length === 0
+          ) {
             alert('No scouting data found.');
             return;
           }
@@ -523,7 +526,9 @@ const JSONDataTransferPage = () => {
               connected={remoteConnection !== null}
               source={scoutingExportSource}
               eventKeysText={scopedEventKeysText}
-              pendingUnsyncedChanges={loadRemoteSyncQueue().length}
+              pendingUnsyncedChanges={
+                canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' }).length
+              }
               localWarningConfirmationRequired={localWarningConfirmationRequired}
               remoteFailure={remoteExportFailure}
               onSourceChange={source => {

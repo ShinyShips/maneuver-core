@@ -1,6 +1,5 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { assertPortableDatasetSnapshotMatchesDataset } from '../portableDatasetRestore';
 import type { PortableDatasetSnapshot } from '../types';
 import type { ServerLocalSnapshotStore } from './serverLocalSnapshotStore';
 
@@ -22,12 +21,19 @@ export function createFileServerLocalSnapshotStore(
         toSafeSegment(datasetId),
         `${toSafeSegment(snapshotId)}.json`
       );
-      const snapshot = JSON.parse(await readFile(snapshotPath, 'utf8')) as PortableDatasetSnapshot;
-      assertPortableDatasetSnapshotMatchesDataset(snapshot, datasetId);
-      if (snapshot.snapshotId !== snapshotId) {
-        throw new Error(`Portable dataset snapshot identity does not match ${snapshotId}.`);
+      try {
+        return JSON.parse(await readFile(snapshotPath, 'utf8')) as PortableDatasetSnapshot;
+      } catch (error) {
+        if (
+          typeof error === 'object' &&
+          error !== null &&
+          'code' in error &&
+          (error as { code?: unknown }).code === 'ENOENT'
+        ) {
+          return undefined;
+        }
+        throw error;
       }
-      return snapshot;
     },
   };
 }

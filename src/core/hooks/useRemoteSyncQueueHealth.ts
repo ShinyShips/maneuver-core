@@ -1,20 +1,20 @@
 import { useEffect, useState } from 'react';
-import { getRemoteSyncQueueHealth } from '@/core/sync/remoteSyncQueue';
+import { canonicalDocumentQueue } from '@/core/sync/canonicalDocumentQueue';
 
 export function useRemoteSyncQueueHealth() {
-  const [queueHealth, setQueueHealth] = useState(() => getRemoteSyncQueueHealth());
+  const [queueHealth, setQueueHealth] = useState(() => canonicalDocumentQueue.getHealth());
 
   useEffect(() => {
     const handleQueueChanged = () => {
-      setQueueHealth(getRemoteSyncQueueHealth());
+      setQueueHealth(canonicalDocumentQueue.getHealth());
     };
 
-    window.addEventListener('remoteSyncQueueChanged', handleQueueChanged);
+    const unsubscribeQueue = canonicalDocumentQueue.subscribe(handleQueueChanged);
     window.addEventListener('remoteSyncConnectionChanged', handleQueueChanged);
     window.addEventListener('storage', handleQueueChanged);
 
     return () => {
-      window.removeEventListener('remoteSyncQueueChanged', handleQueueChanged);
+      unsubscribeQueue();
       window.removeEventListener('remoteSyncConnectionChanged', handleQueueChanged);
       window.removeEventListener('storage', handleQueueChanged);
     };

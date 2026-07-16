@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { createServer } from 'vite';
+
+const repoRoot = process.cwd();
+const workDir = path.join(repoRoot, `tmp-canonical-queue-contract-${process.pid}`);
+const entryPath = path.join(workDir, 'canonical-document-queue-contract.ts');
+
+await rm(workDir, { force: true, recursive: true });
+await mkdir(workDir, { recursive: true });
+await writeFile(
+  entryPath,
+  `
+import assert from 'node:assert/strict';
+import { MemoryStorage } from '/scripts/remote-sync-test-browser-env.mjs';
+import {
+  CANONICAL_DOCUMENT_QUEUE_STORAGE_KEY,
+  createCanonicalDocumentQueue,
+} from '@/core/sync/canonicalDocumentQueue';
+
+const storage = new MemoryStorage();
+const matchCandidate = {
+  documentId: '2026miket::qm1::3314::red',
+  documentType: 'match-scouting-entry' as const,
+  scopeKey: '2026miket',
+  tombstone: false,
+  payload: { id: '2026miket::qm1::3314::red', eventKey: '2026miket' },
+};
+storage.setItem('maneuver.remoteSync.scoutingQueue', JSON.stringify([
+  {
+    id: 'legacy-upsert', datasetId: 'dataset-a', deviceId: 'device-a',
+    documentId: matchCandidate.documentId, operation: 'upsert', queuedAt: 10, attempts: 1,
+    document: matchCandidate,
+  },
+  {
+    id: 'legacy-tombstone', datasetId: 'dataset-a', deviceId: 'device-a',
+    documentId: matchCandidate.documentId, operation: 'tombstone', queuedAt: 20, attempts: 2,
+    document: { ...matchCandidate, tombstone: true },
+  },
+]));
+storage.setItem('maneuver.remoteSync.scoutProfileQueue', JSON.stringify([
+  {
+    id: 'legacy-profile', datasetId: 'dataset-a', deviceId: 'device-a',
+    documentId: 'scout a', scoutName: 'Scout A', queuedAt: 15, attempts: 3,
+  },
+]));
+storage.setItem('maneuver.remoteSync.queueHealth', JSON.stringify({
+  state: 'offline', pendingWrites: 99, blockedReason: 'legacy',
+}));
+
+let now = 100;
+let changeCount = 0;
+let workAvailableCount = 0;
+const queue = createCanonicalDocumentQueue({
+  storage,
+  now: () => ++now,
+  publishChange: () => { changeCount += 1; },
+  publishWorkAvailable: () => { workAvailableCount += 1; },
+});
+
+assert.deepEqual(
+  queue.list().map(item => ({
+    type: item.documentType,
+    deviceId: item.deviceId,
+    operation: item.operation,
+    attempts: item.attempts,
+  })),
+  [
+    { type: 'scout-profile', deviceId: 'device-a', operation: 'upsert', attempts: 3 },
+    { type: 'match-scouting-entry', deviceId: 'device-a', operation: 'tombstone', attempts: 2 },
+  ],
+  'both legacy queues migrate without loss and duplicate Canonical documents resolve to the latest intent'
+);
+assert.deepEqual(queue.getHealth(), {
+  state: 'offline', pendingWrites: 2, blockedReason: 'legacy',
+});
+assert.deepEqual(
+  [...storage.values.keys()],
+  [CANONICAL_DOCUMENT_QUEUE_STORAGE_KEY],
+  'migration leaves one durable queue/health storage key'
+);
+
+queue.enqueue({
+  datasetId: 'dataset-a', deviceId: 'device-b', documentType: 'match-scouting-entry',
+  documentId: matchCandidate.documentId, operation: 'upsert', document: matchCandidate,
+});
+queue.enqueue({
+  datasetId: 'dataset-a', deviceId: 'device-a', documentType: 'match-scouting-entry',
+  documentId: matchCandidate.documentId, operation: 'upsert', document: matchCandidate,
+});
+assert.equal(queue.list().length, 3, 'dedupe includes device identity');
+assert.equal(
+  queue.list({ datasetId: 'dataset-a', documentType: 'match-scouting-entry' })
+    .find(item => item.deviceId === 'device-a')?.operation,
+  'upsert',
+  'a new intent deterministically replaces the prior intent for one Canonical document'
+);
+
+const deviceB = queue.list().find(item => item.deviceId === 'device-b');
+assert.ok(deviceB);
+queue.markAttempted([deviceB.id]);
+assert.equal(queue.list().find(item => item.id === deviceB.id)?.attempts, 1);
+queue.acknowledge([deviceB.id]);
+assert.equal(queue.getHealth().pendingWrites, 2);
+const retainedDeviceBProfile = queue.enqueue({
+  datasetId: 'dataset-a', deviceId: 'device-b', documentType: 'scout-profile',
+  documentId: 'scout b', operation: 'upsert', scoutName: 'Scout B',
+});
+queue.discardDevice('dataset-a', 'device-a');
+assert.deepEqual(
+  queue.list().map(item => ({ id: item.id, deviceId: item.deviceId })),
+  [{ id: retainedDeviceBProfile.id, deviceId: 'device-b' }],
+  'revocation discard removes every document type for only the selected device'
+);
+queue.acknowledge([retainedDeviceBProfile.id]);
+assert.equal(queue.getHealth().pendingWrites, 0);
+assert.ok(changeCount >= 4, 'one lifecycle publishes coherent queue change notifications');
+assert.equal(
+  workAvailableCount,
+  3,
+  'only new intents notify the runtime that Remote sync work is available'
+);
+
+const sameTickQueue = createCanonicalDocumentQueue({
+  storage: new MemoryStorage(),
+  now: () => 500,
+});
+sameTickQueue.enqueue({
+  datasetId: 'dataset-a', deviceId: 'device-a', documentType: 'match-scouting-entry',
+  documentId: matchCandidate.documentId, operation: 'upsert',
+  document: { ...matchCandidate, payload: { ...matchCandidate.payload, marker: 'z-old' } },
+});
+sameTickQueue.enqueue({
+  datasetId: 'dataset-a', deviceId: 'device-a', documentType: 'match-scouting-entry',
+  documentId: matchCandidate.documentId, operation: 'upsert',
+  document: { ...matchCandidate, payload: { ...matchCandidate.payload, marker: 'a-new' } },
+});
+assert.equal(
+  sameTickQueue.list()[0]?.documentType === 'match-scouting-entry'
+    ? sameTickQueue.list()[0].document.payload.marker
+    : undefined,
+  'a-new',
+  'the later enqueue wins even when two local writes share one clock tick'
+);
+const attemptedSameTickItem = sameTickQueue.list()[0];
+assert.ok(attemptedSameTickItem);
+sameTickQueue.markAttempted([attemptedSameTickItem.id]);
+sameTickQueue.enqueue({
+  datasetId: 'dataset-a', deviceId: 'device-a', documentType: 'match-scouting-entry',
+  documentId: matchCandidate.documentId, operation: 'tombstone',
+  document: { ...matchCandidate, tombstone: true },
+});
+assert.deepEqual(
+  {
+    operation: sameTickQueue.list()[0]?.operation,
+    attempts: sameTickQueue.list()[0]?.attempts,
+  },
+  { operation: 'tombstone', attempts: 0 },
+  'a later same-tick intent replaces attempted lifecycle state'
+);
+const attemptedTombstone = sameTickQueue.list()[0];
+assert.ok(attemptedTombstone);
+sameTickQueue.markAttempted([attemptedTombstone.id]);
+sameTickQueue.enqueue({
+  datasetId: 'dataset-a', deviceId: 'device-a', documentType: 'match-scouting-entry',
+  documentId: matchCandidate.documentId, operation: 'upsert',
+  document: { ...matchCandidate, payload: { ...matchCandidate.payload, marker: 'recreated' } },
+});
+assert.equal(
+  sameTickQueue.list()[0]?.operation,
+  'upsert',
+  'a later same-tick recreation is not shadowed by an attempted tombstone'
+);
+
+console.log('Canonical document queue contract passed.');
+`,
+  'utf8'
+);
+
+const server = await createServer({
+  appType: 'custom',
+  configFile: false,
+  logLevel: 'error',
+  root: repoRoot,
+  resolve: { alias: { '@': path.join(repoRoot, 'src') } },
+  server: { middlewareMode: true },
+});
+
+try {
+  await server.ssrLoadModule(`/${path.relative(repoRoot, entryPath).split(path.sep).join('/')}`);
+} finally {
+  await server.close();
+  await rm(workDir, { force: true, recursive: true });
+}

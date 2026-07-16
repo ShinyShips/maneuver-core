@@ -22,11 +22,24 @@ export function installBrowserTestEnvironment(
   localStorage,
   { onLine = true, platform = 'RemoteSyncContract' } = {}
 ) {
+  const eventListeners = new Map();
   const windowLike = {
     localStorage,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    dispatchEvent: () => true,
+    addEventListener(type, listener) {
+      const listeners = eventListeners.get(type) ?? new Set();
+      listeners.add(listener);
+      eventListeners.set(type, listeners);
+    },
+    removeEventListener(type, listener) {
+      eventListeners.get(type)?.delete(listener);
+    },
+    dispatchEvent(event) {
+      for (const listener of eventListeners.get(event.type) ?? []) {
+        if (typeof listener === 'function') listener(event);
+        else listener.handleEvent(event);
+      }
+      return !event.defaultPrevented;
+    },
     matchMedia: () => ({ matches: true }),
   };
 

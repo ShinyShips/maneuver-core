@@ -228,6 +228,7 @@ if (useEmulator) {
       datasetId: dataset.datasetId,
       deviceId: 'restore-smoke-client',
       afterCursor: cursorBeforeRestore,
+      pageSize: 300,
     });
     const restoredDocument = replay.changes.find(
       change => change.documentId === 'restore-smoke-entry-0'
@@ -238,6 +239,151 @@ if (useEmulator) {
     if (restore.restoredDocuments.length !== 260) {
       throw new Error('Firebase server-local restore did not replace the full large dataset.');
     }
+    if (
+      replay.changes.length !== 260 ||
+      replay.changes.some((change, index) => change.cursor !== cursorBeforeRestore + index + 1)
+    ) {
+      throw new Error(
+        'Firebase chunked restore did not publish one contiguous Canonical change sequence.'
+      );
+    }
+    const healthAfterRestore = await browserAdapter.getDatasetHealth(dataset.datasetId);
+    if (
+      healthAfterRestore.currentCursor !== restore.cursor ||
+      restore.cursor !== cursorBeforeRestore + 260
+    ) {
+      throw new Error('Firebase restore did not publish its final cursor after document chunks.');
+    }
+    const overviewAfterRestore = await browserAdapter.getJoinedDatasetOverview({
+      datasetId: dataset.datasetId,
+      deviceId: 'restore-smoke-client',
+    });
+    if (overviewAfterRestore.recentRestoreEvents[0]?.eventId !== restore.event.eventId) {
+      throw new Error('Firebase restore did not publish its shared attributed Restore event.');
+    }
+    const lockInspectionApp = initializeApp(
+      config.firebase,
+      `restore-lock-inspection-${Date.now()}`
+    );
+    const lockInspectionFirestore = getFirestore(lockInspectionApp);
+    connectFirestoreEmulator(lockInspectionFirestore, emulatorHost, emulatorPort);
+    const completedRestoreLock = await getDoc(
+      doc(lockInspectionFirestore, 'datasets', dataset.datasetId, 'metadata', 'restore_lock')
+    );
+    if (completedRestoreLock.exists()) {
+      throw new Error('Firebase restore left its operation lock behind after final publication.');
+    }
+    const partialDocument = restore.restoredDocuments.find(
+      document => document.documentId === 'restore-smoke-entry-0'
+    );
+    if (!partialDocument) {
+      throw new Error('Firebase restore lock regression could not find its partial document.');
+    }
+    const partialCursor = restore.cursor + 1;
+    const partiallyPublishedDocument = {
+      ...partialDocument,
+      revision: partialDocument.revision + 1,
+      updatedAt: Date.now(),
+      updatedByDeviceId: 'failed-restore-smoke',
+      payload: { comments: 'partially published failed restore' },
+    };
+    await setDoc(
+      doc(
+        lockInspectionFirestore,
+        'datasets',
+        dataset.datasetId,
+        'documents',
+        `${partiallyPublishedDocument.documentType}_${partiallyPublishedDocument.documentId}`
+      ),
+      partiallyPublishedDocument
+    );
+    await setDoc(
+      doc(
+        lockInspectionFirestore,
+        'datasets',
+        dataset.datasetId,
+        'document_changes',
+        partialCursor.toString().padStart(16, '0')
+      ),
+      {
+        datasetId: dataset.datasetId,
+        cursor: partialCursor,
+        documentId: partiallyPublishedDocument.documentId,
+        documentType: partiallyPublishedDocument.documentType,
+        revision: partiallyPublishedDocument.revision,
+        changedAt: partiallyPublishedDocument.updatedAt,
+        operation: 'upsert',
+        document: partiallyPublishedDocument,
+      }
+    );
+    const failedRestoreLockRef = doc(
+      lockInspectionFirestore,
+      'datasets',
+      dataset.datasetId,
+      'metadata',
+      'restore_lock'
+    );
+    await setDoc(failedRestoreLockRef, {
+      operationId: 'simulated-partial-restore',
+      acquiredAt: Date.now(),
+      status: 'failed',
+      failedAt: Date.now(),
+    });
+    const unconfirmedRepair = await serverAdapter.restorePortableDatasetSnapshotServerLocal({
+      datasetId: dataset.datasetId,
+      snapshot: portableSnapshot,
+      actorDeviceId: 'server-local-smoke',
+      actorDisplayName: 'Server-local smoke',
+      warningAccepted: false,
+      typedDatasetName: dataset.displayName,
+    });
+    if (
+      unconfirmedRepair.status !== 'confirmation-required' ||
+      (await getDoc(failedRestoreLockRef)).data()?.status !== 'failed'
+    ) {
+      throw new Error('An incomplete recovery Restore cleared the failed operation lock.');
+    }
+    await assertRejects(
+      () =>
+        serverAdapter.createPortableDatasetSnapshotServerLocal({
+          datasetId: dataset.datasetId,
+          actorDeviceId: 'server-local-smoke',
+          actorDisplayName: 'Server-local smoke',
+          snapshotLabel: 'Must not clear failed restore lock',
+        }),
+      /failed recovery action requiring restore/
+    );
+    if ((await getDoc(failedRestoreLockRef)).data()?.status !== 'failed') {
+      throw new Error('Routine snapshot creation cleared a failed Restore lock.');
+    }
+    await assertRejects(
+      () =>
+        browserAdapter.pushDocuments({
+          datasetId: dataset.datasetId,
+          deviceId: 'restore-smoke-client',
+          documents: [],
+        }),
+      /recovery action/
+    );
+    const repairRestore = await serverAdapter.restorePortableDatasetSnapshotServerLocal({
+      datasetId: dataset.datasetId,
+      snapshot: portableSnapshot,
+      actorDeviceId: 'server-local-smoke',
+      actorDisplayName: 'Server-local smoke',
+      warningAccepted: true,
+      typedDatasetName: dataset.displayName,
+      reason: 'Recover simulated partial Restore publication',
+    });
+    if (repairRestore.status !== 'restored' || (await getDoc(failedRestoreLockRef)).exists()) {
+      throw new Error('A successful recovery Restore did not clear the failed operation lock.');
+    }
+    await browserAdapter.pushDocuments({
+      datasetId: dataset.datasetId,
+      deviceId: 'restore-smoke-client',
+      documents: [],
+    });
+    await terminate(lockInspectionFirestore);
+    await deleteApp(lockInspectionApp);
 
     const cleanupCredential = await serverAdapter.createCleanupCredential({
       datasetId: dataset.datasetId,

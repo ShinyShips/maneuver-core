@@ -1,4 +1,4 @@
-import { db, deleteScoutingEntry } from '@/core/db/database';
+import { db, maintainScoutingEntryReplica } from '@/core/db/database';
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
 import {
   loadRemoteSyncConnection,
@@ -11,10 +11,10 @@ import {
   isRemoteSyncDocumentKnownSynced,
 } from './remoteSyncDocumentStatus';
 import {
+  canonicalDocumentQueue,
   enqueueScoutingEntryUpsert,
-  loadRemoteSyncQueueForDataset,
-  removeRemoteSyncQueueItems,
-} from './remoteSyncQueue';
+  type MatchScoutingQueueItem,
+} from './canonicalDocumentQueue';
 import {
   createEventSyncScope,
   eventSyncScopeIncludes,
@@ -39,6 +39,17 @@ export interface EventSyncScopeChangeResult {
   discardedQueueCount: number;
 }
 
+export interface EventSyncScopeChangePlan {
+  connection: RemoteSyncConnection;
+  previousScope: EventSyncScope;
+  nextScope: EventSyncScope;
+  localEntries: ScoutingEntryBase<Record<string, unknown>>[];
+  prunableEntries: ScoutingEntryBase<Record<string, unknown>>[];
+  discardedQueueItemIds: string[];
+  unsyncedWriteCount: number;
+  scopeWasWidened: boolean;
+}
+
 export interface ScopedOnlineExportSelection {
   eventKeys?: string[];
 }
@@ -53,8 +64,24 @@ export async function updateEventSyncScope(
   eventKeys: readonly string[] | undefined,
   options: EventSyncScopeChangeOptions = {}
 ): Promise<EventSyncScopeChangeResult> {
-  const connection = options.connection ?? loadRemoteSyncConnection();
+  const plan = await planEventSyncScopeChange(eventKeys, options.connection);
 
+  if (plan.unsyncedWriteCount > 0 && !options.confirmDiscardUnsyncedWrites) {
+    return {
+      status: 'confirmation-required',
+      ...createEventSyncScopeChangeResultBase(plan),
+      prunedRecordCount: 0,
+      discardedQueueCount: 0,
+    };
+  }
+
+  return applyEventSyncScopeChangePlan(plan);
+}
+
+export async function planEventSyncScopeChange(
+  eventKeys: readonly string[] | undefined,
+  connection: RemoteSyncConnection | null = loadRemoteSyncConnection()
+): Promise<EventSyncScopeChangePlan> {
   if (!connection) {
     throw new Error('Join a Team dataset before editing Event sync scope.');
   }
@@ -67,7 +94,11 @@ export async function updateEventSyncScope(
   const prunableEntries = localEntries.filter(
     entry => !eventSyncScopeIncludes(nextScope, entry.eventKey)
   );
-  const queuedItems = loadRemoteSyncQueueForDataset(connection.datasetId);
+  const queuedItems = canonicalDocumentQueue.list({
+    datasetId: connection.datasetId,
+    deviceId: connection.deviceId,
+    documentType: 'match-scouting-entry',
+  }) as MatchScoutingQueueItem[];
   const discardedQueueItems = queuedItems.filter(item => {
     const scopeKey = item.document.scopeKey ?? item.document.payload.eventKey;
     return !scopeKey || !eventSyncScopeIncludes(nextScope, scopeKey);
@@ -79,47 +110,46 @@ export async function updateEventSyncScope(
     }
   });
 
-  const resultBase = {
+  return {
+    connection,
     previousScope,
     nextScope,
-    prunableRecordCount: prunableEntries.length,
+    localEntries,
+    prunableEntries,
+    discardedQueueItemIds: discardedQueueItems.map(item => item.id),
     unsyncedWriteCount: unsyncedDocumentIds.size,
+    scopeWasWidened: isScopeWider(previousScope, nextScope),
   };
+}
 
-  if (unsyncedDocumentIds.size > 0 && !options.confirmDiscardUnsyncedWrites) {
-    return {
-      status: 'confirmation-required',
-      ...resultBase,
-      prunedRecordCount: 0,
-      discardedQueueCount: 0,
-    };
+export async function applyEventSyncScopeChangePlan(
+  plan: EventSyncScopeChangePlan,
+  connection: RemoteSyncConnection = plan.connection
+): Promise<EventSyncScopeChangeResult> {
+  if (plan.discardedQueueItemIds.length > 0) {
+    canonicalDocumentQueue.acknowledge(plan.discardedQueueItemIds);
   }
 
-  if (discardedQueueItems.length > 0) {
-    removeRemoteSyncQueueItems(discardedQueueItems.map(item => item.id));
-  }
-
-  for (const entry of prunableEntries) {
-    await deleteScoutingEntry(entry.id, { queueRemoteSync: false });
-  }
+  await maintainScoutingEntryReplica(
+    plan.prunableEntries.map(entry => ({ operation: 'delete', documentId: entry.id }))
+  );
   forgetRemoteSyncDocuments(
     connection.datasetId,
-    prunableEntries.map(entry => entry.id)
+    plan.prunableEntries.map(entry => entry.id)
   );
 
-  const scopeWasWidened = isScopeWider(previousScope, nextScope);
   saveRemoteSyncConnection({
     ...connection,
-    eventSyncScope: nextScope,
+    eventSyncScope: plan.nextScope,
   });
 
-  if (scopeWasWidened) {
+  if (plan.scopeWasWidened) {
     resetSyncCursor(connection.datasetId);
 
-    for (const entry of localEntries) {
+    for (const entry of plan.localEntries) {
       if (
-        !eventSyncScopeIncludes(previousScope, entry.eventKey) &&
-        eventSyncScopeIncludes(nextScope, entry.eventKey)
+        !eventSyncScopeIncludes(plan.previousScope, entry.eventKey) &&
+        eventSyncScopeIncludes(plan.nextScope, entry.eventKey)
       ) {
         enqueueScoutingEntryUpsert(entry);
       }
@@ -128,9 +158,9 @@ export async function updateEventSyncScope(
 
   return {
     status: 'applied',
-    ...resultBase,
-    prunedRecordCount: prunableEntries.length,
-    discardedQueueCount: discardedQueueItems.length,
+    ...createEventSyncScopeChangeResultBase(plan),
+    prunedRecordCount: plan.prunableEntries.length,
+    discardedQueueCount: plan.discardedQueueItemIds.length,
   };
 }
 
@@ -158,4 +188,13 @@ function isScopeWider(previousScope: EventSyncScope, nextScope: EventSyncScope):
   }
 
   return nextScope.eventKeys.some(eventKey => !previousScope.eventKeys.includes(eventKey));
+}
+
+function createEventSyncScopeChangeResultBase(plan: EventSyncScopeChangePlan) {
+  return {
+    previousScope: plan.previousScope,
+    nextScope: plan.nextScope,
+    prunableRecordCount: plan.prunableEntries.length,
+    unsyncedWriteCount: plan.unsyncedWriteCount,
+  };
 }

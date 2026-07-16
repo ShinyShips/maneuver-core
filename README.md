@@ -47,11 +47,11 @@ The app entrypoint is intentionally thin:
 import { FrameworkShell } from '@/core/app/frameworkShell';
 
 function App() {
-  return <FrameworkShell />;
+  return <FrameworkShell gameBindings={gameBindings} logo={logo} />;
 }
 ```
 
-`FrameworkShell` owns the shared routes and wraps them in `GameProvider`. By default it wires the starter implementation from `src\game-template\`, but yearly repos can replace those bindings while keeping the shell and inherited routes intact.
+`FrameworkShell` owns the shared routes and wraps them in `GameProvider`. The thin entrypoint supplies the current `src\game-template\` bindings, so yearly repos can replace those bindings while keeping the shell and inherited routes intact.
 
 ### Shared routes in the framework shell
 
@@ -69,6 +69,7 @@ The shell currently provides these routes out of the box:
 - `/json-transfer`
 - `/peer-transfer`
 - `/qr-transfer`
+- `/remote-sync`
 - `/team-stats`
 - `/strategy-overview`
 - `/match-strategy`

@@ -23,6 +23,18 @@ service cloud.firestore {
         && cleanupCredentialIsActive(datasetId, getAfter(claimPath).data);
     }
 
+    function hadCleanupAuthority(datasetId, deviceId) {
+      let claimPath = /databases/$(database)/documents/datasets/$(datasetId)/cleanup_authority_claims/$(deviceId);
+      return get(claimPath).data != null
+        && get(claimPath).data.deviceId == deviceId
+        && cleanupCredentialIsActive(datasetId, get(claimPath).data);
+    }
+
+    function hasDestructiveEventAuthority(datasetId, actorDeviceId) {
+      let devicePath = /databases/$(database)/documents/datasets/$(datasetId)/devices/$(actorDeviceId);
+      return hadCleanupAuthority(datasetId, actorDeviceId) || !exists(devicePath);
+    }
+
     // Local/dev Remote sync harness rules. Public joined-device data remains
     // readable for the unauthenticated adapter path, while cleanup secrets and
     // privileged operational history are never client-readable.
@@ -82,7 +94,15 @@ service cloud.firestore {
     match /datasets/{datasetId}/shared_cleanup_events/{eventId} {
       allow read: if true;
       allow create: if request.resource.data.eventId == eventId
-        && hasCleanupAuthority(datasetId, request.resource.data.actorDeviceId);
+        && hasDestructiveEventAuthority(datasetId, request.resource.data.actorDeviceId);
+      allow update, delete: if false;
+    }
+
+    match /datasets/{datasetId}/shared_device_revocation_events/{eventId} {
+      allow read: if true;
+      allow create: if request.resource.data.eventId == eventId
+        && request.resource.data.eventType == 'device-revocation'
+        && hasDestructiveEventAuthority(datasetId, request.resource.data.actorDeviceId);
       allow update, delete: if false;
     }
 
@@ -110,9 +130,12 @@ service cloud.firestore {
 
     match /datasets/{datasetId}/dataset_events/{eventId} {
       allow read: if false;
-      allow create: if request.resource.data.eventType != 'cleanup'
-        || hasCleanupAuthority(datasetId, request.resource.data.actorDeviceId);
-      allow update, delete: if resource.data.eventType != 'cleanup';
+      allow create: if (
+          request.resource.data.eventType != 'cleanup'
+          && request.resource.data.eventType != 'device-revocation'
+        ) || hasDestructiveEventAuthority(datasetId, request.resource.data.actorDeviceId);
+      allow update, delete: if resource.data.eventType != 'cleanup'
+        && resource.data.eventType != 'device-revocation';
     }
   }
 }

@@ -1,4 +1,5 @@
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
+import { createCanonicalDocumentKey } from './canonicalDocumentIdentity';
 import { createEventSyncScope, eventSyncScopeIncludes } from './eventSyncScopeModel';
 import {
   createScopedOnlineExportSelection,
@@ -8,14 +9,20 @@ import {
 import {
   createJoinDatasetInputFromConnection,
   loadRemoteSyncConnection,
+  type RemoteSyncConnection,
 } from './remoteSyncConnection';
-import type { RemoteSyncClientAdapter } from './types';
+import type { CanonicalSyncDocument, RemoteSyncClientAdapter } from './types';
 import { disconnectRemoteSyncDeviceIfRevoked } from './remoteSyncRevocation';
 import { RemoteSyncDeviceNotJoinedError } from './remoteSyncErrors';
 
 export interface ScopedOnlineScoutingEntriesRead {
   selection: ScopedOnlineExportSelection;
+  documents: CanonicalSyncDocument<ScoutingEntryBase<Record<string, unknown>>>[];
   entries: ScoutingEntryBase<Record<string, unknown>>[];
+}
+
+export interface OnlineCanonicalDocumentsRead {
+  documents: CanonicalSyncDocument[];
 }
 
 export async function readScopedOnlineScoutingEntries(
@@ -32,14 +39,44 @@ export async function readScopedOnlineScoutingEntries(
     ? createScopedOnlineExportSelection(requestedEventKeys)
     : getScopedOnlineExportDefault(connection);
   const exportScope = createEventSyncScope(selection.eventKeys);
-  const entriesById = new Map<string, ScoutingEntryBase<Record<string, unknown>>>();
+  const remoteRead = await readOnlineCanonicalDocumentsForConnection(adapter, connection);
+  const documents = remoteRead.documents.filter(
+    (document): document is CanonicalSyncDocument<ScoutingEntryBase<Record<string, unknown>>> =>
+      document.documentType === 'match-scouting-entry' &&
+      eventSyncScopeIncludes(exportScope, document.scopeKey ?? '')
+  );
+
+  return {
+    selection,
+    documents,
+    entries: documents.map(document => document.payload),
+  };
+}
+
+export async function readOnlineCanonicalDocuments(
+  adapter: RemoteSyncClientAdapter
+): Promise<OnlineCanonicalDocumentsRead> {
+  const connection = loadRemoteSyncConnection();
+
+  if (!connection) {
+    throw new Error('Join a Team dataset before reading an online dataset export.');
+  }
+
+  return readOnlineCanonicalDocumentsForConnection(adapter, connection);
+}
+
+async function readOnlineCanonicalDocumentsForConnection(
+  adapter: RemoteSyncClientAdapter,
+  connection: RemoteSyncConnection
+): Promise<OnlineCanonicalDocumentsRead> {
+  const documentsByKey = new Map<string, CanonicalSyncDocument>();
   let cursor = 0;
   let hasMore = true;
   let initialJoinAttempted = false;
 
   while (hasMore) {
     try {
-      const result = await adapter.pullChanges<ScoutingEntryBase<Record<string, unknown>>>({
+      const result = await adapter.pullChanges({
         datasetId: connection.datasetId,
         deviceId: connection.deviceId,
         afterCursor: cursor,
@@ -48,18 +85,12 @@ export async function readScopedOnlineScoutingEntries(
 
       for (const change of result.changes) {
         cursor = Math.max(cursor, change.cursor);
-
-        if (
-          change.documentType !== 'match-scouting-entry' ||
-          !eventSyncScopeIncludes(exportScope, change.document.scopeKey ?? '')
-        ) {
-          continue;
-        }
+        const documentKey = createCanonicalDocumentKey(change.documentType, change.documentId);
 
         if (change.document.tombstone) {
-          entriesById.delete(change.documentId);
+          documentsByKey.delete(documentKey);
         } else {
-          entriesById.set(change.documentId, change.document.payload);
+          documentsByKey.set(documentKey, change.document);
         }
       }
 
@@ -76,7 +107,10 @@ export async function readScopedOnlineScoutingEntries(
   }
 
   return {
-    selection,
-    entries: [...entriesById.values()],
+    documents: [...documentsByKey.values()].sort((left, right) =>
+      createCanonicalDocumentKey(left.documentType, left.documentId).localeCompare(
+        createCanonicalDocumentKey(right.documentType, right.documentId)
+      )
+    ),
   };
 }

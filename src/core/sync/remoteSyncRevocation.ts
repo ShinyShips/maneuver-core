@@ -1,8 +1,7 @@
 import type { RemoteSyncConnection } from './remoteSyncConnection';
 import { clearRemoteSyncConnection, loadRemoteSyncConnection } from './remoteSyncConnection';
 import { RemoteSyncDeviceRevokedError } from './remoteSyncErrors';
-import { discardRemoteSyncQueueForDevice } from './remoteSyncQueue';
-import { discardScoutProfileQueueForDevice } from './scoutProfileQueue';
+import { canonicalDocumentQueue } from './canonicalDocumentQueue';
 import { captureRejoinRecoveryContext } from './rejoinRecoveryPreparation';
 
 export function disconnectRemoteSyncDeviceIfRevoked(
@@ -14,8 +13,7 @@ export function disconnectRemoteSyncDeviceIfRevoked(
   }
 
   captureRejoinRecoveryContext(connection);
-  discardRemoteSyncQueueForDevice(connection.datasetId, connection.deviceId);
-  discardScoutProfileQueueForDevice(connection.datasetId, connection.deviceId);
+  canonicalDocumentQueue.discardDevice(connection.datasetId, connection.deviceId);
   const currentConnection = loadRemoteSyncConnection();
   if (
     currentConnection?.datasetId === connection.datasetId &&

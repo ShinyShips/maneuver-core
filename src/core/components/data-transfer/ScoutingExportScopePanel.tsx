@@ -41,7 +41,8 @@ const choices: Array<{
   {
     source: 'full-online',
     label: SCOUTING_EXPORT_SCOPE_LABELS['full-online'],
-    description: 'Reads scouting data for every event in the connected Team dataset.',
+    description:
+      'Reads every current canonical record in the Team dataset, including scouting records and Scout profiles.',
     remote: true,
   },
 ];

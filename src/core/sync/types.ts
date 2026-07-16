@@ -171,6 +171,12 @@ export interface CleanupDatasetEventRecord extends DatasetEventRecordBase {
   reason?: string;
 }
 
+export interface DeviceRevocationDatasetEventRecord extends DatasetEventRecordBase {
+  eventType: 'device-revocation';
+  targetDeviceId: string;
+  targetDeviceDisplayName: string;
+}
+
 interface DatasetEventRecordBase extends DatasetActorIdentity {
   datasetId: string;
   eventId: string;
@@ -190,6 +196,7 @@ export interface RestoreDatasetEventRecord extends DatasetEventRecordBase, Share
 export type DatasetEventRecord =
   | BackupDatasetEventRecord
   | CleanupDatasetEventRecord
+  | DeviceRevocationDatasetEventRecord
   | RestoreDatasetEventRecord;
 
 export interface JoinedDatasetOverview {
@@ -198,6 +205,7 @@ export interface JoinedDatasetOverview {
   joinedDevices: JoinedDeviceSummary[];
   cleanupCapableDevices: CleanupCapableDeviceSummary[];
   recentCleanupEvents: CleanupDatasetEventRecord[];
+  recentDeviceRevocationEvents: DeviceRevocationDatasetEventRecord[];
   recentRestoreEvents: SharedRestoreEvent[];
   checkedAt: number;
 }
@@ -242,6 +250,7 @@ export interface RevokeJoinedDeviceInput {
 
 export interface RevokeJoinedDeviceResult {
   device: JoinedDeviceIdentity;
+  event: DeviceRevocationDatasetEventRecord;
 }
 
 export interface ServerLocalRevokeJoinedDeviceInput extends DatasetActorIdentity {
@@ -403,6 +412,12 @@ export interface SubmitRejoinRecoveryBatchInput<TPayload = unknown> {
   documents: RejoinRecoveryDocumentCandidate<TPayload>[];
 }
 
+export interface GetSubmittedRejoinRecoveryBatchInput {
+  datasetId: string;
+  deviceId: string;
+  batchId: string;
+}
+
 export interface ListRejoinRecoveryBatchesInput {
   datasetId: string;
   deviceId: string;
@@ -480,6 +495,9 @@ export interface RemoteSyncClientAdapter {
   pullChanges<TPayload = unknown>(input: PullChangesInput): Promise<PullChangesResult<TPayload>>;
   submitRejoinRecoveryBatch<TPayload = unknown>(
     input: SubmitRejoinRecoveryBatchInput<TPayload>
+  ): Promise<RejoinRecoveryBatch<TPayload>>;
+  getSubmittedRejoinRecoveryBatch<TPayload = unknown>(
+    input: GetSubmittedRejoinRecoveryBatchInput
   ): Promise<RejoinRecoveryBatch<TPayload>>;
   listRejoinRecoveryBatches(
     input: ListRejoinRecoveryBatchesInput

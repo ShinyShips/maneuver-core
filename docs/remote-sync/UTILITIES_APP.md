@@ -24,7 +24,7 @@ Download the join and recovery artifacts immediately. Store the recovery artifac
 
 ## Distribute the join artifact
 
-The app shows the join artifact as QR, copyable JSON, and a downloadable JSON file. These are three representations of the same reusable credential. The current Remote sync onboarding page accepts pasted JSON or the downloaded file; use the QR only with a compatible artifact-scanning workflow.
+The app shows the join artifact as QR, copyable JSON, and a downloadable JSON file. These are three representations of the same reusable credential. The Remote sync onboarding page scans the QR directly; importing the downloaded JSON file or pasting the JSON remain available when camera access is unavailable.
 
 - Share it only with the team members who should join this Team dataset.
 - A copied artifact remains valid until its credential is rotated or revoked.

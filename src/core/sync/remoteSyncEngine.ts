@@ -1,5 +1,5 @@
 import type { CanonicalSyncChange, JoinedDatasetOverview, RemoteSyncClientAdapter } from './types';
-import { db, deleteScoutingEntry, saveScoutingEntry } from '@/core/db/database';
+import { applyRemoteScoutingEntryChanges, db } from '@/core/db/database';
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
 import {
   createJoinDatasetInputFromConnection,
@@ -7,12 +7,10 @@ import {
   type RemoteSyncConnection,
 } from './remoteSyncConnection';
 import {
-  getRemoteSyncQueueHealth,
-  loadRemoteSyncQueueForDataset,
-  markRemoteSyncQueueItemsAttempted,
-  removeRemoteSyncQueueItems,
-  setRemoteSyncQueueHealth,
-} from './remoteSyncQueue';
+  canonicalDocumentQueue,
+  type MatchScoutingQueueItem,
+  type ScoutProfileQueueItem,
+} from './canonicalDocumentQueue';
 import {
   shouldApplyRemoteScoutingEntry,
   shouldQueueScoutingEntryForConnection,
@@ -21,11 +19,6 @@ import {
 import { loadSyncCursor, saveSyncCursor } from './remoteSyncCursor';
 import { markRemoteSyncDocumentsSynced } from './remoteSyncDocumentStatus';
 import { createRemoteSyncAdapterForConnection } from './remoteSyncAdapterFactory';
-import {
-  loadScoutProfileQueueForDataset,
-  markScoutProfileQueueItemsAttempted,
-  removeScoutProfileQueueItems,
-} from './scoutProfileQueue';
 import { RemoteSyncDeviceRevokedError } from './remoteSyncErrors';
 import { disconnectRemoteSyncDeviceIfRevoked } from './remoteSyncRevocation';
 import {
@@ -34,10 +27,7 @@ import {
   type ScoutProfileSyncDocument,
   type ScoutProfileSyncPayload,
 } from './scoutProfileDocuments';
-import {
-  loadScoutProfileSyncPayload,
-  saveScoutProfileSyncPayload,
-} from '@/core/sync/scoutProfileStore';
+import { getScoutProfileSyncPort } from './scoutProfileSyncPort';
 import {
   isScoutProfileIdentityBound,
   markScoutProfileIdentityBound,
@@ -89,8 +79,8 @@ export async function syncScoutingEntries(
     const initialPullResult = await pullRemoteChanges(connection, adapter);
     const pushedScoutProfileCount = await pushQueuedScoutProfiles(connection, adapter);
     const finalPullResult = await pullRemoteChanges(connection, adapter);
-    const queueHealth = getRemoteSyncQueueHealth();
-    setRemoteSyncQueueHealth({
+    const queueHealth = canonicalDocumentQueue.getHealth();
+    canonicalDocumentQueue.setHealth({
       state: queueHealth.pendingWrites > 0 ? 'healthy' : 'idle',
       pendingWrites: queueHealth.pendingWrites,
       lastSuccessfulSyncAt: Date.now(),
@@ -103,8 +93,8 @@ export async function syncScoutingEntries(
     };
   } catch (error) {
     disconnectRemoteSyncDeviceIfRevoked(error, connection);
-    setRemoteSyncQueueHealth({
-      ...getRemoteSyncQueueHealth(),
+    canonicalDocumentQueue.setHealth({
+      ...canonicalDocumentQueue.getHealth(),
       state:
         error instanceof RemoteSyncDeviceRevokedError || error instanceof ScoutNameCollisionError
           ? 'blocked'
@@ -128,13 +118,17 @@ async function pushQueuedScoutingEntries(
   connection: RemoteSyncConnection,
   adapter: RemoteSyncClientAdapter
 ): Promise<number> {
-  const queueItems = loadRemoteSyncQueueForDataset(connection.datasetId);
+  const queueItems = canonicalDocumentQueue.list({
+    datasetId: connection.datasetId,
+    deviceId: connection.deviceId,
+    documentType: 'match-scouting-entry',
+  }) as MatchScoutingQueueItem[];
 
   if (queueItems.length === 0) {
     return 0;
   }
 
-  markRemoteSyncQueueItemsAttempted(queueItems.map(item => item.id));
+  canonicalDocumentQueue.markAttempted(queueItems.map(item => item.id));
   await adapter.pushDocuments({
     datasetId: connection.datasetId,
     deviceId: connection.deviceId,
@@ -144,7 +138,7 @@ async function pushQueuedScoutingEntries(
     connection.datasetId,
     queueItems.map(item => item.documentId)
   );
-  removeRemoteSyncQueueItems(queueItems.map(item => item.id));
+  canonicalDocumentQueue.acknowledge(queueItems.map(item => item.id));
 
   return queueItems.length;
 }
@@ -153,7 +147,12 @@ async function pushQueuedScoutProfiles(
   connection: RemoteSyncConnection,
   adapter: RemoteSyncClientAdapter
 ): Promise<number> {
-  const queueItems = loadScoutProfileQueueForDataset(connection.datasetId);
+  const scoutProfiles = getScoutProfileSyncPort();
+  const queueItems = canonicalDocumentQueue.list({
+    datasetId: connection.datasetId,
+    deviceId: connection.deviceId,
+    documentType: 'scout-profile',
+  }) as ScoutProfileQueueItem[];
 
   if (queueItems.length === 0) {
     return 0;
@@ -163,7 +162,7 @@ async function pushQueuedScoutProfiles(
     await Promise.all(
       queueItems.map(async item => ({
         item,
-        payload: await loadScoutProfileSyncPayload(item.scoutName),
+        payload: await scoutProfiles.loadProfile(item.scoutName),
       }))
     )
   ).filter(
@@ -171,12 +170,16 @@ async function pushQueuedScoutProfiles(
       queued.payload !== undefined
   );
 
+  const queuedProfileIds = new Set(queuedProfiles.map(({ item }) => item.id));
+  canonicalDocumentQueue.acknowledge(
+    queueItems.filter(item => !queuedProfileIds.has(item.id)).map(item => item.id)
+  );
+
   if (queuedProfiles.length === 0) {
-    removeScoutProfileQueueItems(queueItems.map(item => item.id));
     return 0;
   }
 
-  markScoutProfileQueueItemsAttempted(queuedProfiles.map(({ item }) => item.id));
+  canonicalDocumentQueue.markAttempted(queuedProfiles.map(({ item }) => item.id));
   const result = await adapter.pushDocuments<ScoutProfileSyncPayload>({
     datasetId: connection.datasetId,
     deviceId: connection.deviceId,
@@ -187,7 +190,7 @@ async function pushQueuedScoutProfiles(
 
   for (const document of result.committed) {
     if (document.documentType === 'scout-profile' && !document.tombstone) {
-      await saveScoutProfileSyncPayload(document.payload);
+      await scoutProfiles.applyRemoteProfile(document.payload);
       markScoutProfileIdentityBound(connection.datasetId, document.documentId);
     }
   }
@@ -196,7 +199,7 @@ async function pushQueuedScoutProfiles(
     connection.datasetId,
     queuedProfiles.map(({ item }) => `scout-profile:${item.documentId}`)
   );
-  removeScoutProfileQueueItems(queuedProfiles.map(({ item }) => item.id));
+  canonicalDocumentQueue.acknowledge(queuedProfiles.map(({ item }) => item.id));
 
   return queuedProfiles.length;
 }
@@ -273,7 +276,9 @@ async function applyRemoteScoutingEntryChange(
 
   if (document.tombstone) {
     if (!localEntry || shouldApplyRemoteScoutingEntry(localEntry, document.payload)) {
-      await deleteScoutingEntry(document.documentId, { queueRemoteSync: false });
+      await applyRemoteScoutingEntryChanges([
+        { operation: 'delete', documentId: document.documentId },
+      ]);
       markRemoteSyncDocumentsSynced(connection.datasetId, [document.documentId]);
       return true;
     }
@@ -281,7 +286,7 @@ async function applyRemoteScoutingEntryChange(
   }
 
   if (shouldApplyRemoteScoutingEntry(localEntry, document.payload)) {
-    await saveScoutingEntry(document.payload, { queueRemoteSync: false });
+    await applyRemoteScoutingEntryChanges([{ operation: 'upsert', entry: document.payload }]);
     markRemoteSyncDocumentsSynced(connection.datasetId, [document.documentId]);
     return true;
   }
@@ -293,13 +298,14 @@ async function applyRemoteScoutProfileChange(
   connection: RemoteSyncConnection,
   change: CanonicalSyncChange<ScoutProfileSyncPayload>
 ): Promise<boolean> {
+  const scoutProfiles = getScoutProfileSyncPort();
   const document = change.document as ScoutProfileSyncDocument;
 
   if (document.updatedByDeviceId === connection.deviceId || document.tombstone) {
     return false;
   }
 
-  const localProfile = await loadScoutProfileSyncPayload(document.payload.scout.name);
+  const localProfile = await scoutProfiles.loadProfile(document.payload.scout.name);
 
   if (localProfile && !isScoutProfileIdentityBound(connection.datasetId, document.documentId)) {
     const collision = recordScoutNameCollision({
@@ -311,9 +317,13 @@ async function applyRemoteScoutProfileChange(
     throw new ScoutNameCollisionError(collision);
   }
 
-  const hasQueuedLocalProfile = loadScoutProfileQueueForDataset(connection.datasetId).some(
-    item => item.documentId === document.documentId
-  );
+  const hasQueuedLocalProfile = canonicalDocumentQueue
+    .list({
+      datasetId: connection.datasetId,
+      deviceId: connection.deviceId,
+      documentType: 'scout-profile',
+    })
+    .some(item => item.documentId === document.documentId);
 
   if (localProfile && hasQueuedLocalProfile) {
     const reconciliation = reconcileScoutProfile(document.payload, localProfile);
@@ -322,12 +332,12 @@ async function applyRemoteScoutProfileChange(
       throw new Error(reconciliation.conflict.message);
     }
 
-    await saveScoutProfileSyncPayload(reconciliation.payload);
+    await scoutProfiles.applyRemoteProfile(reconciliation.payload);
     markScoutProfileIdentityBound(connection.datasetId, document.documentId);
     return true;
   }
 
-  await saveScoutProfileSyncPayload(document.payload);
+  await scoutProfiles.applyRemoteProfile(document.payload);
   markScoutProfileIdentityBound(connection.datasetId, document.documentId);
   markRemoteSyncDocumentsSynced(connection.datasetId, [`scout-profile:${document.documentId}`]);
   return true;

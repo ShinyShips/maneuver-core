@@ -1,15 +1,12 @@
-import type { Scout, MatchPrediction, ScoutAchievement } from '@/game-template/gamification';
+import type { MatchPrediction, Scout, ScoutAchievement } from '@/core/types/gamification';
 import {
   createCanonicalDocumentIdentity,
   normalizeScoutProfileName,
 } from './canonicalDocumentIdentity';
 import type { CanonicalSyncDocument } from './types';
+import type { ScoutProfileSyncPayload } from './scoutProfileSyncPort';
 
-export interface ScoutProfileSyncPayload {
-  scout: Scout;
-  predictions: MatchPrediction[];
-  achievements: ScoutAchievement[];
-}
+export type { ScoutProfileSyncPayload } from './scoutProfileSyncPort';
 
 export type ScoutProfileReconciliation =
   | {

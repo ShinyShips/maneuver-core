@@ -1,6 +1,7 @@
 import type {
   CleanupCapableDeviceSummary,
   CleanupDatasetEventRecord,
+  DeviceRevocationDatasetEventRecord,
   JoinedDeviceIdentity,
   RestoreDatasetEventRecord,
   SharedRestoreEvent,
@@ -20,14 +21,17 @@ export function selectCleanupCapableDevices(
     cleanupCapabilities
       .filter(
         capability =>
-          !capability.revokedAt &&
-          (!capability.expiresAt || capability.expiresAt > Date.now())
+          capability.revokedAt === undefined &&
+          (capability.expiresAt === undefined || capability.expiresAt > Date.now())
       )
       .map(capability => capability.deviceId)
   );
 
   return devices
-    .filter(identity => !identity.revokedAt && provisionedDeviceIds.has(identity.deviceId))
+    .filter(
+      identity =>
+        identity.revokedAt === undefined && provisionedDeviceIds.has(identity.deviceId)
+    )
     .map(identity => ({
       deviceId: identity.deviceId,
       displayName: identity.displayName,
@@ -45,6 +49,16 @@ export function selectRecentRestoreEvents(events: SharedRestoreEvent[]): SharedR
 export function selectRecentCleanupEvents(
   events: CleanupDatasetEventRecord[]
 ): CleanupDatasetEventRecord[] {
+  return events
+    .slice()
+    .sort((left, right) => right.occurredAt - left.occurredAt)
+    .slice(0, 10)
+    .map(event => structuredClone(event));
+}
+
+export function selectRecentDeviceRevocationEvents(
+  events: DeviceRevocationDatasetEventRecord[]
+): DeviceRevocationDatasetEventRecord[] {
   return events
     .slice()
     .sort((left, right) => right.occurredAt - left.occurredAt)

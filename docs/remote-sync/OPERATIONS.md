@@ -8,7 +8,7 @@ This guide summarizes high-impact operations. Keep a current operator recovery a
 | --------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------ |
 | Current device local replica      | Any device; works offline      | Only records currently on that device; may be incomplete and labels known unsynced changes |
 | Selected events from Team dataset | Ordinary joined device; online | Reads the requested remote events without widening local retention                         |
-| Full Team dataset                 | Ordinary joined device; online | Human-readable dataset-wide export                                                         |
+| Full Team dataset                 | Ordinary joined device; online | Every current Canonical sync document, including scouting records and Scout profiles       |
 | Portable dataset snapshot         | Server-local only              | Restore-grade dataset identity, current Canonical sync documents, and cursor identity      |
 
 If an online export fails, explicitly choose whether to fall back to the local replica. Never label a local fallback as dataset-complete.

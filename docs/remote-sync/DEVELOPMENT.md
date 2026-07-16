@@ -12,6 +12,8 @@ Keep backend-native calls inside [`src/core/sync/firebase/`](../../src/core/sync
 
 Canonical documents are whole-document upserts. Correctness comes from cursor catch-up over the append-only change log; websocket or provider notifications may prompt a pull but must not become the source of truth.
 
+The app mounts one Remote sync runtime above routing. It coalesces concurrent triggers, retries bounded failures, and uses periodic cursor catch-up while the app is visible. Page components request an immediate run through that runtime; they do not own reconnect or queue replay orchestration.
+
 ## Firebase composition
 
 `getFirebaseRemoteSyncConfigFromEnv` reads the `VITE_FIREBASE_*` variables. `createFirebaseRemoteSyncAdapter` is the browser/client composition. Server-local snapshot and restore workflows require `createFirebaseRemoteSyncServerLocalAdapter` with a `ServerLocalSnapshotStore`; the file-backed store is used by the emulator smoke lane.
