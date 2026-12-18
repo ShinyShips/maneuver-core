@@ -6,7 +6,10 @@ import { fileURLToPath } from 'node:url';
 export function createFirebaseEmulatorRuntime() {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const localJavaRoot = join(repoRoot, '.local-tools', 'temurin21-jre');
-  const javaExecutable = findFile(localJavaRoot, platform() === 'win32' ? 'java.exe' : 'java');
+  const javaName = platform() === 'win32' ? 'java.exe' : 'java';
+  const installedJava = process.env.JAVA_HOME && join(process.env.JAVA_HOME, 'bin', javaName);
+  const javaExecutable = findFile(localJavaRoot, javaName) ??
+    (installedJava && existsSync(installedJava) ? installedJava : undefined);
 
   if (!javaExecutable) {
     throw new Error(

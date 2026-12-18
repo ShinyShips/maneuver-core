@@ -1,4 +1,4 @@
-import { FrameworkShell, type FrameworkShellGameBindings } from '@/core/app/frameworkShell';
+import { FrameworkShell, type FrameworkGameBindings } from '@/core/app/frameworkShell';
 import { configureStrategySnapshotBuilder } from '@/core/lib/strategySnapshotCache';
 import { configureScoutProfileSyncPort } from '@/core/sync';
 import { strategyAnalysis } from '@/game-template/analysis';
@@ -83,7 +83,7 @@ const gameBindings = {
     PitScoutingQuestions: GameSpecificQuestions,
     ScoutOptionsContent: GameSpecificScoutOptions,
   },
-} as FrameworkShellGameBindings<ScoutingEntry>;
+} as FrameworkGameBindings<ScoutingEntry>;
 
 function App() {
   return <FrameworkShell gameBindings={gameBindings} logo={logo} />;

@@ -129,7 +129,8 @@ Hosted recovery uses ADC to mint and exchange a custom token inside the Node pro
 
 ## Verification lanes
 
-The PR lane covers core transfer regression and the in-memory Official sync contracts:
+The PR lane runs unit tests, Chromium browser tests, core transfer regression and the
+in-memory Official sync contracts. Install Chromium with `npx playwright install chromium`.
 
 ```bash
 npm test
@@ -182,7 +183,9 @@ npm run test:remote-sync:firebase-locks
 npm run smoke:remote-sync:emulator
 ```
 
-`npm run test:heavy` runs the PR lane followed by the fresh emulator suite.
+`npm run test:heavy` expands browser coverage to the heavy Chromium and WebKit suites
+and runs the fresh emulator suite. Install both browsers with `npm run test:e2e:install`.
+Set `JAVA_HOME` to Java 21 or place the portable JRE under `.local-tools/temurin21-jre`.
 
 The in-memory lane covers cursor catch-up, replacement semantics, durable queue replay,
 reconciliation, scope, membership/authority, exports, cleanup, revocation, restore, and Post-rejoin
