@@ -1,4 +1,4 @@
-import { db, pitDB } from '@/db';
+import { clearAllScoutingData, maintainScoutingEntryReplica, pitDB } from '@/core/db/database';
 import type { PitScoutingEntryBase } from '@/core/types/pit-scouting';
 import type { ScoutingEntryBase, ScoutingDataExport } from '@/core/types/scouting-entry';
 import type { Scout } from '@/core/types/gamification';
@@ -166,7 +166,7 @@ export async function resetTestHarnessState(): Promise<void> {
   window.sessionStorage.clear();
 
   await Promise.all([
-    db.scoutingData.clear(),
+    clearAllScoutingData(),
     pitDB.pitScoutingData.clear(),
     gamificationDB.scouts.clear(),
     gamificationDB.predictions.clear(),
@@ -184,7 +184,7 @@ export async function loadTestHarnessFixture(fixture: TestHarnessFixture = empty
   const scoutingEntries = fixture.scoutingEntries ?? fixture.scoutingExport?.entries ?? [];
 
   await Promise.all([
-    scoutingEntries.length > 0 ? db.scoutingData.bulkPut(scoutingEntries) : Promise.resolve(),
+    maintainScoutingEntryReplica(scoutingEntries.map(entry => ({ operation: 'upsert', entry }))),
     fixture.pitScoutingEntries?.length
       ? pitDB.pitScoutingData.bulkPut(fixture.pitScoutingEntries)
       : Promise.resolve(),

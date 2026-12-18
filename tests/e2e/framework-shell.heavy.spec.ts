@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 
 async function loadBrowserFixture(
@@ -47,11 +48,18 @@ test.describe('framework shell heavy lane', () => {
     await loadBrowserFixture(page, 'persistedOfflineDataFixture');
     await page.goto('/json-transfer');
 
+    await page.getByRole('button', { name: "Download current device's local replica as JSON" }).click();
     const downloadPromise = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Download Scouting Data as JSON' }).click();
+    await page.getByRole('button', { name: 'Continue with local export' }).click();
 
     const download = await downloadPromise;
-    expect(download.suggestedFilename()).toContain('ManeuverScoutingData-');
+    expect(download.suggestedFilename()).toMatch(/^ManeuverScoutingData-device-local-/);
+    const data = JSON.parse(await readFile(await download.path(), 'utf8'));
+    expect(data.scope.kind).toBe('device-local');
+    expect(data.entries.map((entry: { id: string }) => entry.id).sort()).toEqual([
+      'fixture-entry-1',
+      'fixture-entry-2',
+    ]);
     await page.goto('/');
   });
 

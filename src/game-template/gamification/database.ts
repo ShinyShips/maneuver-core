@@ -242,6 +242,7 @@ export class ScoutGamificationDB extends Dexie {
                 }
             }
         });
+
     }
 }
 

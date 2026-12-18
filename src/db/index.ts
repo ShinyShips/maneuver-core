@@ -15,6 +15,8 @@ export {
 export {
   saveScoutingEntry,
   saveScoutingEntries,
+  replaceScoutingEntry,
+  replaceAllScoutingEntries,
   loadAllScoutingEntries,
   loadScoutingEntriesByTeam,
   loadScoutingEntriesByMatch,
