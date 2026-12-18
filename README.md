@@ -196,6 +196,7 @@ The schema is a starter pattern, not the framework contract. The actual framewor
 | Framework contract | [docs/FRAMEWORK_DESIGN.md](docs/FRAMEWORK_DESIGN.md) |
 | Architecture strategy | [docs/ARCHITECTURE_STRATEGY.md](docs/ARCHITECTURE_STRATEGY.md) |
 | Game compatibility suite | [docs/GAME_COMPATIBILITY_SUITE.md](docs/GAME_COMPATIBILITY_SUITE.md) |
+| Remote sync setup and operations | [docs/remote-sync/README.md](docs/remote-sync/README.md) |
 
 ## Syncing updates into a yearly repo
 

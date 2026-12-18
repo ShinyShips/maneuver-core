@@ -22,6 +22,11 @@ export interface CanonicalSyncChange<TPayload = unknown> {
   revision: number;
   changedAt: number;
   operation: CanonicalChangeOperation;
+  cleanupEventId?: string;
+  /** Privileged replacement provenance; bypasses ordinary local merge arbitration. */
+  authoritativeReplacement?:
+    | { kind: 'restore'; sourceId: string }
+    | { kind: 'rejoin-review'; sourceId: string; entryId: string };
   document: CanonicalSyncDocument<TPayload>;
 }
 
@@ -52,52 +57,6 @@ export interface DatasetCleanupCredential {
   createdAt: number;
   expiresAt?: number;
   revokedAt?: number;
-}
-
-export interface RemoteSyncFirebaseProjectConfig {
-  apiKey?: string;
-  authDomain?: string;
-  projectId: string;
-  storageBucket?: string;
-  messagingSenderId?: string;
-  appId?: string;
-}
-
-export interface DatasetJoinArtifact {
-  protocolVersion: 1;
-  backend: 'firebase';
-  datasetId: string;
-  datasetName: string;
-  credentialId: string;
-  credentialSecret: string;
-  firebase: RemoteSyncFirebaseProjectConfig;
-  firestoreEmulator?: {
-    host: string;
-    port: number;
-  };
-  recommendedDefaults?: {
-    scopeKey?: string;
-    queueMode: 'local-first';
-  };
-}
-
-export interface DatasetOperatorRecoveryArtifact {
-  protocolVersion: 1;
-  backend: 'firebase';
-  datasetId: string;
-  datasetName: string;
-  cleanupCredentialId: string;
-  cleanupCredentialSecret: string;
-  cleanupCredentialExpiresAt?: number;
-  firebase: RemoteSyncFirebaseProjectConfig;
-  firestoreEmulator?: {
-    host: string;
-    port: number;
-  };
-}
-
-export interface DatasetCleanupProvisioningArtifact extends DatasetOperatorRecoveryArtifact {
-  provisionedDeviceId: string;
 }
 
 export interface JoinedDeviceIdentity {
@@ -193,10 +152,18 @@ export interface RestoreDatasetEventRecord extends DatasetEventRecordBase, Share
   eventType: 'restore';
 }
 
+export interface GlobalRejoinResetDatasetEventRecord extends DatasetEventRecordBase {
+  eventType: 'global-rejoin-reset';
+  revokedDeviceCount: number;
+  revokedJoinCredentialCount: number;
+  replacementJoinCredentialId: string;
+}
+
 export type DatasetEventRecord =
   | BackupDatasetEventRecord
   | CleanupDatasetEventRecord
   | DeviceRevocationDatasetEventRecord
+  | GlobalRejoinResetDatasetEventRecord
   | RestoreDatasetEventRecord;
 
 export interface JoinedDatasetOverview {
@@ -260,6 +227,7 @@ export interface ServerLocalRevokeJoinedDeviceInput extends DatasetActorIdentity
 
 export interface ResetDatasetForRejoinServerLocalInput extends DatasetActorIdentity {
   datasetId: string;
+  typedDatasetName: string;
 }
 
 export interface GlobalRejoinResetResult {
@@ -267,6 +235,7 @@ export interface GlobalRejoinResetResult {
   revokedDeviceIds: string[];
   revokedJoinCredentialIds: string[];
   replacementJoinCredential: DatasetJoinCredential;
+  event: GlobalRejoinResetDatasetEventRecord;
 }
 
 export interface CleanupAuthorityGrant {
@@ -307,6 +276,17 @@ export interface PortableDatasetSnapshot {
   documents: CanonicalSyncDocument[];
 }
 
+export interface PortableDatasetSnapshotSummary {
+  snapshotId: string;
+  snapshotLabel: string;
+  createdAt: number;
+  createdBy: DatasetActorIdentity;
+  datasetId: string;
+  datasetDisplayName: string;
+  cursor: number;
+  documentCount: number;
+}
+
 export interface CreatePortableDatasetSnapshotServerLocalInput extends DatasetActorIdentity {
   datasetId: string;
   snapshotLabel: string;
@@ -338,6 +318,7 @@ export type ServerLocalRestoreResult =
       status: 'emergency-override-required';
       safetySnapshotError: string;
       emergencyOverrideToken: string;
+      emergencyOverrideExpiresAt: number;
     }
   | RestorePortableDatasetSnapshotResult;
 
@@ -346,7 +327,9 @@ export interface RotateJoinCredentialInput extends CreateJoinCredentialInput {
 }
 
 export interface JoinDatasetInput {
-  artifact: DatasetJoinArtifact;
+  datasetId: string;
+  credentialId: string;
+  credentialSecret: string;
   deviceId: string;
   deviceDisplayName: string;
 }
@@ -354,6 +337,8 @@ export interface JoinDatasetInput {
 export interface PushDocumentsInput<TPayload = unknown> {
   datasetId: string;
   deviceId: string;
+  /** First-use identities must be claimed atomically before merging with another device's profile. */
+  unboundScoutProfileIds?: string[];
   documents: Array<
     Omit<
       CanonicalSyncDocument<TPayload>,
@@ -406,6 +391,8 @@ export interface RejoinRecoveryBatch<TPayload = unknown> {
 }
 
 export interface SubmitRejoinRecoveryBatchInput<TPayload = unknown> {
+  /** Stable retry identity for one immutable submission chunk. */
+  submissionId?: string;
   datasetId: string;
   deviceId: string;
   revokedDeviceId: string;
@@ -466,29 +453,23 @@ export interface ListRejoinRecoveryBatchesServerLocalInput extends DatasetActorI
   datasetId: string;
 }
 
-export interface PreviewRejoinRecoveryBatchServerLocalInput
-  extends ListRejoinRecoveryBatchesServerLocalInput {
+export interface PreviewRejoinRecoveryBatchServerLocalInput extends ListRejoinRecoveryBatchesServerLocalInput {
   batchId: string;
 }
 
-export interface ReviewRejoinRecoveryBatchServerLocalInput
-  extends PreviewRejoinRecoveryBatchServerLocalInput {
+export interface ReviewRejoinRecoveryBatchServerLocalInput extends PreviewRejoinRecoveryBatchServerLocalInput {
   decisions: RejoinRecoveryDecision[];
 }
 
-export interface ReconsiderRejectedRejoinEntriesServerLocalInput
-  extends PreviewRejoinRecoveryBatchServerLocalInput {
+export interface ReconsiderRejectedRejoinEntriesServerLocalInput extends PreviewRejoinRecoveryBatchServerLocalInput {
   entryIds: string[];
 }
 
-export interface RemoteSyncClientAdapter {
+export interface DatasetAdmissionClient {
   joinDataset(input: JoinDatasetInput): Promise<JoinedDeviceIdentity>;
-  provisionCleanupAuthority(input: ProvisionCleanupAuthorityInput): Promise<CleanupAuthorityGrant>;
-  deprovisionCleanupAuthority(input: DeprovisionCleanupAuthorityInput): Promise<void>;
-  revokeJoinedDevice(input: RevokeJoinedDeviceInput): Promise<RevokeJoinedDeviceResult>;
-  cleanupCanonicalDocuments(
-    input: CleanupCanonicalDocumentsInput
-  ): Promise<CleanupCanonicalDocumentsResult>;
+}
+
+export interface JoinedDatasetClient {
   pushDocuments<TPayload = unknown>(
     input: PushDocumentsInput<TPayload>
   ): Promise<PushDocumentsResult<TPayload>>;
@@ -499,28 +480,40 @@ export interface RemoteSyncClientAdapter {
   getSubmittedRejoinRecoveryBatch<TPayload = unknown>(
     input: GetSubmittedRejoinRecoveryBatchInput
   ): Promise<RejoinRecoveryBatch<TPayload>>;
-  listRejoinRecoveryBatches(
-    input: ListRejoinRecoveryBatchesInput
-  ): Promise<RejoinRecoveryBatch[]>;
-  previewRejoinRecoveryBatch<TPayload = unknown>(
-    input: PreviewRejoinRecoveryBatchInput
-  ): Promise<RejoinRecoveryPreview<TPayload>>;
-  reviewRejoinRecoveryBatch(
-    input: ReviewRejoinRecoveryBatchInput
-  ): Promise<RejoinRecoveryBatch>;
-  reconsiderRejectedRejoinEntries(
-    input: ReconsiderRejectedRejoinEntriesInput
-  ): Promise<RejoinRecoveryBatch>;
   getDatasetHealth(datasetId: string): Promise<DatasetHealth>;
   getJoinedDatasetOverview(input: GetJoinedDatasetOverviewInput): Promise<JoinedDatasetOverview>;
 }
 
-export interface RemoteSyncAdminAdapter {
+export interface CleanupDeviceClient {
+  provisionCleanupAuthority(input: ProvisionCleanupAuthorityInput): Promise<CleanupAuthorityGrant>;
+  deprovisionCleanupAuthority(input: DeprovisionCleanupAuthorityInput): Promise<void>;
+  revokeJoinedDevice(input: RevokeJoinedDeviceInput): Promise<RevokeJoinedDeviceResult>;
+  cleanupCanonicalDocuments(
+    input: CleanupCanonicalDocumentsInput
+  ): Promise<CleanupCanonicalDocumentsResult>;
+  listRejoinRecoveryBatches(input: ListRejoinRecoveryBatchesInput): Promise<RejoinRecoveryBatch[]>;
+  previewRejoinRecoveryBatch<TPayload = unknown>(
+    input: PreviewRejoinRecoveryBatchInput
+  ): Promise<RejoinRecoveryPreview<TPayload>>;
+  reviewRejoinRecoveryBatch(input: ReviewRejoinRecoveryBatchInput): Promise<RejoinRecoveryBatch>;
+  reconsiderRejectedRejoinEntries(
+    input: ReconsiderRejectedRejoinEntriesInput
+  ): Promise<RejoinRecoveryBatch>;
+}
+
+export interface ScoutRemoteSyncClient
+  extends DatasetAdmissionClient, JoinedDatasetClient, CleanupDeviceClient {}
+
+export interface DatasetOperatorClient {
   createDataset(input: CreateDatasetInput): Promise<TeamDataset>;
   createJoinCredential(input: CreateJoinCredentialInput): Promise<DatasetJoinCredential>;
   createCleanupCredential(input: CreateCleanupCredentialInput): Promise<DatasetCleanupCredential>;
   rotateJoinCredential(input: RotateJoinCredentialInput): Promise<DatasetJoinCredential>;
   recordDatasetEvent(input: DatasetEventRecord): Promise<DatasetEventRecord>;
+  getDatasetHealth(datasetId: string): Promise<DatasetHealth>;
+}
+
+export interface ServerLocalRecoveryClient {
   cleanupCanonicalDocumentsServerLocal(
     input: ServerLocalCleanupCanonicalDocumentsInput
   ): Promise<CleanupCanonicalDocumentsResult>;
@@ -545,6 +538,9 @@ export interface RemoteSyncAdminAdapter {
   createPortableDatasetSnapshotServerLocal(
     input: CreatePortableDatasetSnapshotServerLocalInput
   ): Promise<PortableDatasetSnapshot>;
+  listPortableDatasetSnapshotsServerLocal(
+    datasetId: string
+  ): Promise<PortableDatasetSnapshotSummary[]>;
   getPortableDatasetSnapshotServerLocal(
     datasetId: string,
     snapshotId: string
@@ -554,5 +550,3 @@ export interface RemoteSyncAdminAdapter {
   ): Promise<ServerLocalRestoreResult>;
   getDatasetHealth(datasetId: string): Promise<DatasetHealth>;
 }
-
-export interface RemoteSyncAdapter extends RemoteSyncClientAdapter, RemoteSyncAdminAdapter {}

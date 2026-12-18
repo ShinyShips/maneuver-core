@@ -86,7 +86,7 @@ export default function RemoteSyncOnboarding() {
           deviceDisplayName: deviceDisplayName.trim() || defaultDeviceName(),
           eventKeys: parseEventKeys(eventSyncScopeText),
         },
-        confirmScopeDiscard,
+        confirmation: confirmScopeDiscard ? scopeChange?.confirmation : undefined,
       });
       setScopeChange(result.scopeChange);
     } catch (error) {
@@ -253,6 +253,9 @@ export default function RemoteSyncOnboarding() {
                     <Alert variant="destructive">
                       <AlertTitle>Local records need confirmation</AlertTitle>
                       <AlertDescription className="space-y-3">
+                        {scopeChange.reviewChanged && (
+                          <p>Local data changed since your last review. Check the impact again.</p>
+                        )}
                         <p>
                           This Event sync scope would discard {scopeChange.unsyncedWriteCount}{' '}
                           unsynced local write{scopeChange.unsyncedWriteCount === 1 ? '' : 's'} and

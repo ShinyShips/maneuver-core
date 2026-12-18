@@ -175,32 +175,23 @@ export const applyScoutingEntryUpsertToStrategySnapshots = async (
     entry: ScoutingEntryBase,
     previousEntry?: ScoutingEntryBase
 ): Promise<void> => {
-    const keys = uniqueStrategyKeys(
-        [entry, previousEntry]
-            .filter((candidate): candidate is ScoutingEntryBase => !!candidate)
-            .map(candidate => toStrategyKey(candidate))
-            .filter((candidate): candidate is StrategyKey => !!candidate)
-    );
-
-    if (keys.length === 0) {
-        return;
-    }
-
-    await db.transaction("rw", db.strategySnapshots, db.strategyCacheMetadata, async () => {
-        for (const key of keys) {
-            await recomputeKey(key);
-        }
-
-        await putMetadata();
-    });
+    await recomputeAffectedStrategySnapshots(previousEntry ? [entry, previousEntry] : [entry]);
 };
 
 export const applyScoutingEntriesUpsertToStrategySnapshots = async (
     entries: ScoutingEntryBase[],
     previousEntries: ScoutingEntryBase[] = []
 ): Promise<void> => {
+    await recomputeAffectedStrategySnapshots([...entries, ...previousEntries]);
+};
+
+export const applyScoutingEntryDeleteToStrategySnapshots = async (entry: ScoutingEntryBase): Promise<void> => {
+    await recomputeAffectedStrategySnapshots([entry]);
+};
+
+const recomputeAffectedStrategySnapshots = async (entries: ScoutingEntryBase[]): Promise<void> => {
     const keys = uniqueStrategyKeys(
-        [...entries, ...previousEntries]
+        entries
             .map(entry => toStrategyKey(entry))
             .filter((candidate): candidate is StrategyKey => !!candidate)
     );
@@ -209,23 +200,11 @@ export const applyScoutingEntriesUpsertToStrategySnapshots = async (
         return;
     }
 
-    await db.transaction("rw", db.strategySnapshots, db.strategyCacheMetadata, async () => {
+    await db.transaction("rw", db.scoutingData, db.strategySnapshots, db.strategyCacheMetadata, async () => {
         for (const key of keys) {
             await recomputeKey(key);
         }
 
-        await putMetadata();
-    });
-};
-
-export const applyScoutingEntryDeleteToStrategySnapshots = async (entry: ScoutingEntryBase): Promise<void> => {
-    const key = toStrategyKey(entry);
-    if (!key) {
-        return;
-    }
-
-    await db.transaction("rw", db.strategySnapshots, db.strategyCacheMetadata, async () => {
-        await recomputeKey(key);
         await putMetadata();
     });
 };

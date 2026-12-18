@@ -11,7 +11,7 @@ import type {
   RejoinRecoverySubmissionSnapshot,
   RejoinRecoverySubmittedBatchRequest,
   RejoinRecoverySubmittedBatchSnapshot,
-} from '../officialSyncProtocol';
+} from '../rejoinRecoveryProtocol';
 import type {
   CanonicalSyncChange,
   CanonicalSyncDocument,
@@ -37,12 +37,13 @@ export class InMemoryRejoinRecoveryProtocolStore implements RejoinRecoveryProtoc
 
   async withSubmissionTransaction<TResult>(
     request: RejoinRecoverySubmissionRequest,
-    decide: (
-      snapshot: RejoinRecoverySubmissionSnapshot
-    ) => RejoinRecoveryProtocolMutation<TResult>
+    decide: (snapshot: RejoinRecoverySubmissionSnapshot) => RejoinRecoveryProtocolMutation<TResult>
   ): Promise<TResult> {
     const dataset = this.requireDataset(request.datasetId);
     const plan = decide({
+      ...(request.batchId === undefined
+        ? {}
+        : { existingBatch: dataset.rejoinRecoveryBatches.get(request.batchId) }),
       submittingDevice: dataset.devices.get(request.submittingDeviceId),
       revokedDevice: dataset.devices.get(request.revokedDeviceId),
     });
@@ -60,9 +61,7 @@ export class InMemoryRejoinRecoveryProtocolStore implements RejoinRecoveryProtoc
     authorize(authorization);
     return {
       ...authorization,
-      batches: [...dataset.rejoinRecoveryBatches.values()].map(batch =>
-        structuredClone(batch)
-      ),
+      batches: [...dataset.rejoinRecoveryBatches.values()].map(batch => structuredClone(batch)),
     };
   }
 
@@ -85,9 +84,7 @@ export class InMemoryRejoinRecoveryProtocolStore implements RejoinRecoveryProtoc
     return {
       ...(dataset.devices.has(request.submittingDeviceId)
         ? {
-            submittingDevice: structuredClone(
-              dataset.devices.get(request.submittingDeviceId)!
-            ),
+            submittingDevice: structuredClone(dataset.devices.get(request.submittingDeviceId)!),
           }
         : {}),
       ...(batch === undefined ? {} : { batch: structuredClone(batch) }),
@@ -97,9 +94,7 @@ export class InMemoryRejoinRecoveryProtocolStore implements RejoinRecoveryProtoc
   async withBatchTransaction<TResult>(
     request: RejoinRecoveryBatchRequest,
     authorize: RejoinRecoveryAuthorizer,
-    decide: (
-      snapshot: RejoinRecoveryBatchSnapshot
-    ) => RejoinRecoveryProtocolMutation<TResult>
+    decide: (snapshot: RejoinRecoveryBatchSnapshot) => RejoinRecoveryProtocolMutation<TResult>
   ): Promise<TResult> {
     const dataset = this.requireDataset(request.datasetId);
     authorize(authorizationSnapshot(dataset, request.authorizationDeviceId));
@@ -137,19 +132,21 @@ function createBatchSnapshot<TPayload = unknown>(
   const batch = dataset.rejoinRecoveryBatches.get(request.batchId) as
     | RejoinRecoveryBatch<TPayload>
     | undefined;
+  const canonicalReadEntryIds = new Set(
+    request.canonicalReadEntryIds ?? batch?.entries.map(entry => entry.entryId) ?? []
+  );
   return {
     ...authorizationSnapshot(dataset, request.authorizationDeviceId),
     ...(batch === undefined ? {} : { batch: structuredClone(batch) }),
     existingDocuments:
       batch?.entries.map(entry =>
-        structuredClone(
-          dataset.currentDocuments.get(
-            createCanonicalDocumentKey(
-              entry.document.documentType,
-              entry.document.documentId
+        canonicalReadEntryIds.has(entry.entryId)
+          ? structuredClone(
+              dataset.currentDocuments.get(
+                createCanonicalDocumentKey(entry.document.documentType, entry.document.documentId)
+              ) as CanonicalSyncDocument<TPayload> | undefined
             )
-          ) as CanonicalSyncDocument<TPayload> | undefined
-        )
+          : undefined
       ) ?? [],
     currentCursor: dataset.cursor,
   };

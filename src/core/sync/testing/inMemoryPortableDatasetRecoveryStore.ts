@@ -12,6 +12,7 @@ import type {
   SharedRestoreEvent,
   TeamDataset,
 } from '../types';
+import { summarizePortableDatasetSnapshot } from '../portableDatasetSnapshot';
 
 export interface InMemoryPortableDatasetRecoveryState {
   dataset: TeamDataset;
@@ -102,5 +103,11 @@ export class InMemoryPortableDatasetRecoveryStore implements PortableDatasetReco
   ): Promise<PortableDatasetSnapshot | undefined> {
     const snapshot = this.options.loadDataset(datasetId)?.snapshots.get(snapshotId);
     return snapshot ? structuredClone(snapshot) : undefined;
+  }
+
+  async listSnapshots(datasetId: string) {
+    return [...(this.options.loadDataset(datasetId)?.snapshots.values() ?? [])].map(snapshot =>
+      summarizePortableDatasetSnapshot(snapshot)
+    );
   }
 }

@@ -1,8 +1,7 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
+import { connectAuthEmulator, getAuth, signOut, type Auth } from 'firebase/auth';
 import {
-  collection,
   connectFirestoreEmulator,
-  doc,
   getCountFromServer,
   getDoc,
   getDocs,
@@ -20,12 +19,14 @@ import type {
   CleanupAuthorityGrant,
   CleanupCanonicalDocumentsInput,
   CleanupCanonicalDocumentsResult,
+  CleanupDeviceClient,
   CleanupDatasetEventRecord,
   CreatePortableDatasetSnapshotServerLocalInput,
   CreateCleanupCredentialInput,
   CreateDatasetInput,
   CreateJoinCredentialInput,
   DatasetCleanupCredential,
+  DatasetOperatorClient,
   DeprovisionCleanupAuthorityInput,
   DatasetHealth,
   DatasetEventRecord,
@@ -42,13 +43,14 @@ import type {
   PullChangesInput,
   PullChangesResult,
   PortableDatasetSnapshot,
+  PortableDatasetSnapshotSummary,
   PreviewRejoinRecoveryBatchInput,
   PreviewRejoinRecoveryBatchServerLocalInput,
   PushDocumentsInput,
   PushDocumentsResult,
   ProvisionCleanupAuthorityInput,
-  RemoteSyncAdminAdapter,
-  RemoteSyncAdapter,
+  ScoutRemoteSyncClient,
+  ServerLocalRecoveryClient,
   RejoinRecoveryBatch,
   RejoinRecoveryPreview,
   ReconsiderRejectedRejoinEntriesInput,
@@ -69,10 +71,7 @@ import type {
 } from '../types';
 import {
   createSharedRestoreEvent,
-  selectCleanupCapableDevices,
-  selectRecentCleanupEvents,
-  selectRecentDeviceRevocationEvents,
-  selectRecentRestoreEvents,
+  projectJoinedDatasetOverview,
   type CleanupCapabilityProjection,
 } from '../datasetOverview';
 import { RemoteSyncDeviceNotJoinedError, RemoteSyncDeviceRevokedError } from '../remoteSyncErrors';
@@ -84,54 +83,186 @@ import { FirestorePortableDatasetRecoveryStore } from './firestorePortableDatase
 import { FirestoreTeamDatasetMembershipStore } from './firestoreTeamDatasetMembershipStore';
 import type { FirebaseRemoteSyncConfig } from './remoteSyncFirebaseConfig';
 import type { ServerLocalSnapshotStore } from './serverLocalSnapshotStore';
+import { FirebaseAuthenticatedAccess, isPermissionDenied } from './firebaseAuthenticatedAccess';
+import {
+  canonicalDocumentsCollection,
+  changesCollection,
+  cursorRef,
+  datasetEventRef,
+  datasetRef,
+  deviceRef,
+  devicesCollection,
+  fromFirestoreCanonicalChange,
+  publicCleanupDevicesCollection,
+  sharedCleanupEventRef,
+  sharedCleanupEventsCollection,
+  sharedDeviceRevocationEventRef,
+  sharedDeviceRevocationEventsCollection,
+  sharedRestoreEventRef,
+  sharedRestoreEventsCollection,
+  type FirestoreCursorMetadata,
+} from './firestoreDatasetContext';
 
-interface FirestoreCursorMetadata {
-  currentCursor?: number;
-}
-
-const DATASETS = 'datasets';
-const DOCUMENTS = 'documents';
-const CHANGES = 'document_changes';
-const DEVICES = 'devices';
-const EVENTS = 'dataset_events';
-const PUBLIC_CLEANUP_DEVICES = 'public_cleanup_devices';
-const SHARED_RESTORE_EVENTS = 'shared_restore_events';
-const SHARED_CLEANUP_EVENTS = 'shared_cleanup_events';
-const SHARED_DEVICE_REVOCATION_EVENTS = 'shared_device_revocation_events';
-const METADATA = 'metadata';
-const CURSOR = 'cursor';
 const connectedEmulators = new Set<string>();
+const connectedAuthEmulators = new Set<string>();
+const JOINED_FIRESTORE_DESTRUCTIVE_ITEM_LIMIT = 5;
+const SERVER_LOCAL_FIRESTORE_DESTRUCTIVE_ITEM_LIMIT = 200;
 
-export function createFirebaseRemoteSyncAdapter(
+export function createFirebaseScoutRemoteSyncClient(
   config: FirebaseRemoteSyncConfig
-): RemoteSyncAdapter {
-  return new FirebaseRemoteSyncAdapter(config);
+): ScoutRemoteSyncClient {
+  return createScoutRemoteSyncClientFacade(new FirebaseRemoteSyncAdapter(config, 'scout'));
 }
 
-export function createFirebaseRemoteSyncServerLocalAdapter(
+export function createFirebaseCleanupDeviceClient(
+  config: FirebaseRemoteSyncConfig
+): CleanupDeviceClient {
+  return createCleanupDeviceClientFacade(new FirebaseRemoteSyncAdapter(config, 'scout'));
+}
+
+export async function disconnectFirebaseScoutRemoteSyncSession(
+  config: FirebaseRemoteSyncConfig
+): Promise<void> {
+  const appName = config.appName ?? `maneuver-remote-sync-scout-${config.firebase.projectId}`;
+  const app = getApps().find(candidate => candidate.name === appName);
+  if (!app) return;
+
+  await signOut(getAuth(app));
+}
+
+export function createFirebaseDatasetOperatorClient(
+  config: FirebaseRemoteSyncConfig
+): DatasetOperatorClient {
+  return createDatasetOperatorClientFacade(new FirebaseRemoteSyncAdapter(config, 'operator'));
+}
+
+export function createFirebaseServerLocalRecoveryClient(
   config: FirebaseRemoteSyncConfig,
   capability: FirebaseServerLocalCapability
-): RemoteSyncAdminAdapter {
-  return new FirebaseRemoteSyncAdapter(config, capability);
+): ServerLocalRecoveryClient {
+  return createServerLocalRecoveryClientFacade(
+    new FirebaseRemoteSyncAdapter(config, 'server-local', capability)
+  );
 }
 
 export interface FirebaseServerLocalCapability {
   snapshotStore: ServerLocalSnapshotStore;
+  /** Existing Firebase Auth UID that owns a dataset restored into an absent target. */
+  restoreOwnerUid?: string;
 }
 
-class FirebaseRemoteSyncAdapter implements RemoteSyncAdapter {
+function createScoutRemoteSyncClientFacade(
+  implementation: FirebaseRemoteSyncAdapter
+): ScoutRemoteSyncClient {
+  return {
+    joinDataset: input => implementation.joinDataset(input),
+    pushDocuments: input => implementation.pushDocuments(input),
+    pullChanges: input => implementation.pullChanges(input),
+    submitRejoinRecoveryBatch: input => implementation.submitRejoinRecoveryBatch(input),
+    getSubmittedRejoinRecoveryBatch: input => implementation.getSubmittedRejoinRecoveryBatch(input),
+    getDatasetHealth: datasetId => implementation.getDatasetHealth(datasetId),
+    getJoinedDatasetOverview: input => implementation.getJoinedDatasetOverview(input),
+    provisionCleanupAuthority: input => implementation.provisionCleanupAuthority(input),
+    deprovisionCleanupAuthority: input => implementation.deprovisionCleanupAuthority(input),
+    revokeJoinedDevice: input => implementation.revokeJoinedDevice(input),
+    cleanupCanonicalDocuments: input => implementation.cleanupCanonicalDocuments(input),
+    listRejoinRecoveryBatches: input => implementation.listRejoinRecoveryBatches(input),
+    previewRejoinRecoveryBatch: input => implementation.previewRejoinRecoveryBatch(input),
+    reviewRejoinRecoveryBatch: input => implementation.reviewRejoinRecoveryBatch(input),
+    reconsiderRejectedRejoinEntries: input => implementation.reconsiderRejectedRejoinEntries(input),
+  };
+}
+
+function createCleanupDeviceClientFacade(
+  implementation: FirebaseRemoteSyncAdapter
+): CleanupDeviceClient {
+  return {
+    provisionCleanupAuthority: input => implementation.provisionCleanupAuthority(input),
+    deprovisionCleanupAuthority: input => implementation.deprovisionCleanupAuthority(input),
+    revokeJoinedDevice: input => implementation.revokeJoinedDevice(input),
+    cleanupCanonicalDocuments: input => implementation.cleanupCanonicalDocuments(input),
+    listRejoinRecoveryBatches: input => implementation.listRejoinRecoveryBatches(input),
+    previewRejoinRecoveryBatch: input => implementation.previewRejoinRecoveryBatch(input),
+    reviewRejoinRecoveryBatch: input => implementation.reviewRejoinRecoveryBatch(input),
+    reconsiderRejectedRejoinEntries: input => implementation.reconsiderRejectedRejoinEntries(input),
+  };
+}
+
+function createDatasetOperatorClientFacade(
+  implementation: FirebaseRemoteSyncAdapter
+): DatasetOperatorClient {
+  return {
+    createDataset: input => implementation.createDataset(input),
+    createJoinCredential: input => implementation.createJoinCredential(input),
+    createCleanupCredential: input => implementation.createCleanupCredential(input),
+    rotateJoinCredential: input => implementation.rotateJoinCredential(input),
+    recordDatasetEvent: input => implementation.recordDatasetEvent(input),
+    getDatasetHealth: datasetId => implementation.getDatasetHealth(datasetId),
+  };
+}
+
+function createServerLocalRecoveryClientFacade(
+  implementation: FirebaseRemoteSyncAdapter
+): ServerLocalRecoveryClient {
+  return {
+    cleanupCanonicalDocumentsServerLocal: input =>
+      implementation.cleanupCanonicalDocumentsServerLocal(input),
+    revokeJoinedDeviceServerLocal: input => implementation.revokeJoinedDeviceServerLocal(input),
+    resetDatasetForRejoinServerLocal: input =>
+      implementation.resetDatasetForRejoinServerLocal(input),
+    listRejoinRecoveryBatchesServerLocal: input =>
+      implementation.listRejoinRecoveryBatchesServerLocal(input),
+    previewRejoinRecoveryBatchServerLocal: input =>
+      implementation.previewRejoinRecoveryBatchServerLocal(input),
+    reviewRejoinRecoveryBatchServerLocal: input =>
+      implementation.reviewRejoinRecoveryBatchServerLocal(input),
+    reconsiderRejectedRejoinEntriesServerLocal: input =>
+      implementation.reconsiderRejectedRejoinEntriesServerLocal(input),
+    createPortableDatasetSnapshotServerLocal: input =>
+      implementation.createPortableDatasetSnapshotServerLocal(input),
+    listPortableDatasetSnapshotsServerLocal: datasetId =>
+      implementation.listPortableDatasetSnapshotsServerLocal(datasetId),
+    getPortableDatasetSnapshotServerLocal: (datasetId, snapshotId) =>
+      implementation.getPortableDatasetSnapshotServerLocal(datasetId, snapshotId),
+    restorePortableDatasetSnapshotServerLocal: input =>
+      implementation.restorePortableDatasetSnapshotServerLocal(input),
+    getDatasetHealth: datasetId => implementation.getDatasetHealth(datasetId),
+  };
+}
+
+class FirebaseRemoteSyncAdapter
+  implements ScoutRemoteSyncClient, DatasetOperatorClient, ServerLocalRecoveryClient
+{
   private readonly app: FirebaseApp;
+  private readonly auth: Auth;
   private readonly firestore: Firestore;
+  private readonly authenticatedAccess: FirebaseAuthenticatedAccess;
   private readonly officialSyncProtocol: OfficialSyncProtocol;
 
   constructor(
     config: FirebaseRemoteSyncConfig,
+    clientKind: 'scout' | 'operator' | 'server-local',
     private readonly serverLocalCapability?: FirebaseServerLocalCapability
   ) {
+    const appName =
+      config.appName ?? `maneuver-remote-sync-${clientKind}-${config.firebase.projectId}`;
     this.app =
-      getApps().find(app => app.options.projectId === config.firebase.projectId) ??
-      initializeApp(config.firebase, `maneuver-remote-sync-${config.firebase.projectId}`);
+      getApps().find(app => app.name === appName) ?? initializeApp(config.firebase, appName);
+    this.auth = getAuth(this.app);
     this.firestore = getFirestore(this.app);
+
+    if (config.authEmulator) {
+      const emulatorKey = `${this.app.name}:${config.authEmulator.host}:${config.authEmulator.port}`;
+
+      if (!connectedAuthEmulators.has(emulatorKey)) {
+        connectAuthEmulator(
+          this.auth,
+          `http://${config.authEmulator.host}:${config.authEmulator.port}`,
+          { disableWarnings: true }
+        );
+        connectedAuthEmulators.add(emulatorKey);
+      }
+    }
 
     if (config.firestoreEmulator) {
       const emulatorKey = `${this.app.name}:${config.firestoreEmulator.host}:${config.firestoreEmulator.port}`;
@@ -146,17 +277,20 @@ class FirebaseRemoteSyncAdapter implements RemoteSyncAdapter {
       }
     }
 
+    this.authenticatedAccess = new FirebaseAuthenticatedAccess(this.auth, this.firestore);
+
     this.officialSyncProtocol = new OfficialSyncProtocol(
       new FirestoreCanonicalDocumentCommitStore(this.firestore),
       new FirestoreTeamDatasetMembershipStore(this.firestore),
-      new FirestoreCleanupProtocolStore(this.firestore),
+      new FirestoreCleanupProtocolStore(this.firestore, this.auth),
       new FirestoreRejoinRecoveryProtocolStore(this.firestore),
       {
         ...(this.serverLocalCapability
           ? {
               portableDatasetRecoveryStore: new FirestorePortableDatasetRecoveryStore(
                 this.firestore,
-                this.serverLocalCapability.snapshotStore
+                this.serverLocalCapability.snapshotStore,
+                this.serverLocalCapability.restoreOwnerUid
               ),
             }
           : {}),
@@ -165,27 +299,27 @@ class FirebaseRemoteSyncAdapter implements RemoteSyncAdapter {
   }
 
   async createDataset(input: CreateDatasetInput): Promise<TeamDataset> {
-    return this.officialSyncProtocol.createDataset(input);
+    return this.authenticatedAccess.createDataset(input);
   }
 
   async createJoinCredential(input: CreateJoinCredentialInput): Promise<DatasetJoinCredential> {
-    return this.officialSyncProtocol.createJoinCredential(input);
+    return this.authenticatedAccess.createJoinCredential(input);
   }
 
   async createCleanupCredential(
     input: CreateCleanupCredentialInput
   ): Promise<DatasetCleanupCredential> {
-    return this.officialSyncProtocol.createCleanupCredential(input);
+    return this.authenticatedAccess.createCleanupCredential(input);
   }
 
   async provisionCleanupAuthority(
     input: ProvisionCleanupAuthorityInput
   ): Promise<CleanupAuthorityGrant> {
-    return this.officialSyncProtocol.provisionCleanupAuthority(input);
+    return this.authenticatedAccess.provisionCleanupAuthority(input);
   }
 
   async deprovisionCleanupAuthority(input: DeprovisionCleanupAuthorityInput): Promise<void> {
-    return this.officialSyncProtocol.deprovisionCleanupAuthority(input);
+    return this.authenticatedAccess.deprovisionCleanupAuthority(input);
   }
 
   async revokeJoinedDevice(input: RevokeJoinedDeviceInput): Promise<RevokeJoinedDeviceResult> {
@@ -195,6 +329,11 @@ class FirebaseRemoteSyncAdapter implements RemoteSyncAdapter {
   async cleanupCanonicalDocuments(
     input: CleanupCanonicalDocumentsInput
   ): Promise<CleanupCanonicalDocumentsResult> {
+    assertDestructiveItemLimit(
+      input.targets.length,
+      JOINED_FIRESTORE_DESTRUCTIVE_ITEM_LIMIT,
+      'Joined-device Firebase cleanup targets'
+    );
     return this.officialSyncProtocol.cleanupCanonicalDocuments(input);
   }
 
@@ -202,6 +341,11 @@ class FirebaseRemoteSyncAdapter implements RemoteSyncAdapter {
     input: ServerLocalCleanupCanonicalDocumentsInput
   ): Promise<CleanupCanonicalDocumentsResult> {
     this.requireServerLocalCapability('Server-local cleanup');
+    assertDestructiveItemLimit(
+      input.targets.length,
+      SERVER_LOCAL_FIRESTORE_DESTRUCTIVE_ITEM_LIMIT,
+      'Server-local Firebase cleanup targets'
+    );
     return this.officialSyncProtocol.cleanupCanonicalDocumentsServerLocal(input);
   }
 
@@ -234,6 +378,13 @@ class FirebaseRemoteSyncAdapter implements RemoteSyncAdapter {
     return this.officialSyncProtocol.getPortableDatasetSnapshotServerLocal(datasetId, snapshotId);
   }
 
+  async listPortableDatasetSnapshotsServerLocal(
+    datasetId: string
+  ): Promise<PortableDatasetSnapshotSummary[]> {
+    this.requireServerLocalCapability('Portable dataset snapshot listing');
+    return this.officialSyncProtocol.listPortableDatasetSnapshotsServerLocal(datasetId);
+  }
+
   async restorePortableDatasetSnapshotServerLocal(
     input: RestorePortableDatasetSnapshotServerLocalInput
   ): Promise<ServerLocalRestoreResult> {
@@ -255,10 +406,14 @@ class FirebaseRemoteSyncAdapter implements RemoteSyncAdapter {
   }
 
   async rotateJoinCredential(input: RotateJoinCredentialInput): Promise<DatasetJoinCredential> {
-    return this.officialSyncProtocol.rotateJoinCredential(input);
+    return this.authenticatedAccess.rotateJoinCredential(input);
   }
 
   async recordDatasetEvent(input: DatasetEventRecord): Promise<DatasetEventRecord> {
+    await this.authenticatedAccess.assertDatasetOperator(
+      input.datasetId,
+      'Dataset event recording'
+    );
     await assertDatasetExists(this.firestore, input.datasetId);
     const event = structuredClone(input);
     const batch = writeBatch(this.firestore);
@@ -281,18 +436,68 @@ class FirebaseRemoteSyncAdapter implements RemoteSyncAdapter {
   }
 
   async joinDataset(input: JoinDatasetInput): Promise<JoinedDeviceIdentity> {
-    return this.officialSyncProtocol.joinDataset(input);
+    return this.authenticatedAccess.joinDataset(input);
   }
 
   async pushDocuments<TPayload = unknown>(
     input: PushDocumentsInput<TPayload>
   ): Promise<PushDocumentsResult<TPayload>> {
-    return this.officialSyncProtocol.pushDocuments(input);
+    // Keep revoked-device behavior deterministic even though Firestore correctly blocks the
+    // revoked member from reading the cursor and Canonical collections used by the transaction.
+    // The transaction still performs its own authoritative membership check after this UX
+    // preflight, so a concurrent revocation cannot authorize a write.
+    await assertJoinedDevice(this.firestore, input.datasetId, input.deviceId);
+
+    if (input.documents.length === 0) {
+      return this.officialSyncProtocol.pushDocuments(input);
+    }
+
+    const documentKeys = new Set<string>();
+    for (const document of input.documents) {
+      const documentKey = `${document.documentType}:${document.documentId}`;
+      if (documentKeys.has(documentKey)) {
+        throw new Error(
+          `Push request contains duplicate Canonical document target ${documentKey}.`
+        );
+      }
+      documentKeys.add(documentKey);
+    }
+
+    const committed: PushDocumentsResult<TPayload>['committed'] = [];
+    let cursor = 0;
+    for (const document of input.documents) {
+      const request = {
+        datasetId: input.datasetId,
+        deviceId: input.deviceId,
+        documents: [document],
+        unboundScoutProfileIds: input.unboundScoutProfileIds,
+      };
+      const result = await this.officialSyncProtocol.pushDocuments<TPayload>(request).catch(error => {
+        // Rules can reject a stale cursor/change write before Firestore reports
+        // contention. Re-read once under the same authority and claim guard so
+        // the protocol can identify the winner. A genuine denial still fails.
+        if (
+          document.documentType !== 'scout-profile' ||
+          !input.unboundScoutProfileIds?.includes(document.documentId) ||
+          !isPermissionDenied(error)
+        ) throw error;
+        return this.officialSyncProtocol.pushDocuments<TPayload>(request);
+      });
+      committed.push(...result.committed);
+      cursor = result.cursor;
+    }
+
+    return { committed, cursor };
   }
 
   async submitRejoinRecoveryBatch<TPayload = unknown>(
     input: SubmitRejoinRecoveryBatchInput<TPayload>
   ): Promise<RejoinRecoveryBatch<TPayload>> {
+    assertDestructiveItemLimit(
+      input.documents.length,
+      JOINED_FIRESTORE_DESTRUCTIVE_ITEM_LIMIT,
+      'Joined-device Firebase rejoin submissions'
+    );
     return this.officialSyncProtocol.submitRejoinRecoveryBatch(input);
   }
 
@@ -317,12 +522,22 @@ class FirebaseRemoteSyncAdapter implements RemoteSyncAdapter {
   async reviewRejoinRecoveryBatch(
     input: ReviewRejoinRecoveryBatchInput
   ): Promise<RejoinRecoveryBatch> {
+    assertDestructiveItemLimit(
+      input.decisions.length,
+      JOINED_FIRESTORE_DESTRUCTIVE_ITEM_LIMIT,
+      'Joined-device Firebase rejoin decisions'
+    );
     return this.officialSyncProtocol.reviewRejoinRecoveryBatch(input);
   }
 
   async reconsiderRejectedRejoinEntries(
     input: ReconsiderRejectedRejoinEntriesInput
   ): Promise<RejoinRecoveryBatch> {
+    assertDestructiveItemLimit(
+      input.entryIds.length,
+      JOINED_FIRESTORE_DESTRUCTIVE_ITEM_LIMIT,
+      'Joined-device Firebase rejoin reconsiderations'
+    );
     return this.officialSyncProtocol.reconsiderRejectedRejoinEntries(input);
   }
 
@@ -344,6 +559,11 @@ class FirebaseRemoteSyncAdapter implements RemoteSyncAdapter {
     input: ReviewRejoinRecoveryBatchServerLocalInput
   ): Promise<RejoinRecoveryBatch> {
     this.requireServerLocalCapability('Server-local rejoin recovery review');
+    assertDestructiveItemLimit(
+      input.decisions.length,
+      SERVER_LOCAL_FIRESTORE_DESTRUCTIVE_ITEM_LIMIT,
+      'Server-local Firebase rejoin decisions'
+    );
     return this.officialSyncProtocol.reviewRejoinRecoveryBatchServerLocal(input);
   }
 
@@ -351,6 +571,11 @@ class FirebaseRemoteSyncAdapter implements RemoteSyncAdapter {
     input: ReconsiderRejectedRejoinEntriesServerLocalInput
   ): Promise<RejoinRecoveryBatch> {
     this.requireServerLocalCapability('Server-local rejoin recovery review');
+    assertDestructiveItemLimit(
+      input.entryIds.length,
+      SERVER_LOCAL_FIRESTORE_DESTRUCTIVE_ITEM_LIMIT,
+      'Server-local Firebase rejoin reconsiderations'
+    );
     return this.officialSyncProtocol.reconsiderRejectedRejoinEntriesServerLocal(input);
   }
 
@@ -370,7 +595,7 @@ class FirebaseRemoteSyncAdapter implements RemoteSyncAdapter {
       };
     }
     const changesQuery = query(
-      collection(datasetRef(this.firestore, input.datasetId), CHANGES),
+      changesCollection(this.firestore, input.datasetId),
       where('cursor', '>', input.afterCursor),
       where('cursor', '<=', publishedCursor),
       orderBy('cursor', 'asc'),
@@ -379,7 +604,9 @@ class FirebaseRemoteSyncAdapter implements RemoteSyncAdapter {
     const snapshot = await getDocs(changesQuery);
     const changes = snapshot.docs
       .slice(0, pageSize)
-      .map(changeDocument => changeDocument.data() as CanonicalSyncChange<TPayload>);
+      .map(changeDocument =>
+        fromFirestoreCanonicalChange(changeDocument.data() as CanonicalSyncChange<TPayload>)
+      );
     const lastChange = changes.at(-1);
 
     return {
@@ -393,8 +620,8 @@ class FirebaseRemoteSyncAdapter implements RemoteSyncAdapter {
     await assertDatasetExists(this.firestore, datasetId);
 
     const [documentCount, deviceCount, cursorSnapshot] = await Promise.all([
-      getCountFromServer(collection(datasetRef(this.firestore, datasetId), DOCUMENTS)),
-      getCountFromServer(collection(datasetRef(this.firestore, datasetId), DEVICES)),
+      getCountFromServer(canonicalDocumentsCollection(this.firestore, datasetId)),
+      getCountFromServer(devicesCollection(this.firestore, datasetId)),
       getDoc(cursorRef(this.firestore, datasetId)),
     ]);
     const cursorMetadata = cursorSnapshot.data() as FirestoreCursorMetadata | undefined;
@@ -429,96 +656,55 @@ class FirebaseRemoteSyncAdapter implements RemoteSyncAdapter {
       sharedRestoreEventSnapshots,
     ] = await Promise.all([
       getDoc(datasetRef(this.firestore, input.datasetId)),
-      getCountFromServer(collection(datasetRef(this.firestore, input.datasetId), DOCUMENTS)),
+      getCountFromServer(canonicalDocumentsCollection(this.firestore, input.datasetId)),
       getDoc(cursorRef(this.firestore, input.datasetId)),
       getDocs(
         query(
-          collection(datasetRef(this.firestore, input.datasetId), CHANGES),
+          changesCollection(this.firestore, input.datasetId),
           orderBy('cursor', 'desc'),
           limit(1)
         )
       ),
-      getDocs(collection(datasetRef(this.firestore, input.datasetId), DEVICES)),
-      getDocs(collection(datasetRef(this.firestore, input.datasetId), PUBLIC_CLEANUP_DEVICES)),
-      getDocs(collection(datasetRef(this.firestore, input.datasetId), SHARED_CLEANUP_EVENTS)),
-      getDocs(
-        collection(datasetRef(this.firestore, input.datasetId), SHARED_DEVICE_REVOCATION_EVENTS)
-      ),
-      getDocs(collection(datasetRef(this.firestore, input.datasetId), SHARED_RESTORE_EVENTS)),
+      getDocs(devicesCollection(this.firestore, input.datasetId)),
+      getDocs(publicCleanupDevicesCollection(this.firestore, input.datasetId)),
+      getDocs(sharedCleanupEventsCollection(this.firestore, input.datasetId)),
+      getDocs(sharedDeviceRevocationEventsCollection(this.firestore, input.datasetId)),
+      getDocs(sharedRestoreEventsCollection(this.firestore, input.datasetId)),
     ]);
     const dataset = datasetSnapshot.data() as TeamDataset;
     const cursorMetadata = cursorSnapshot.data() as FirestoreCursorMetadata | undefined;
-    const latestChange = latestChanges.docs[0]?.data() as CanonicalSyncChange | undefined;
-    const cleanupCapableDevices = selectCleanupCapableDevices(
-      deviceSnapshots.docs.map(snapshot => snapshot.data() as JoinedDeviceIdentity),
-      cleanupCapabilitySnapshots.docs.map(
-        snapshot => snapshot.data() as CleanupCapabilityProjection
-      )
-    );
-    const recentRestoreEvents = selectRecentRestoreEvents(
-      sharedRestoreEventSnapshots.docs.map(snapshot => snapshot.data() as SharedRestoreEvent)
-    );
-    const recentCleanupEvents = selectRecentCleanupEvents(
-      sharedCleanupEventSnapshots.docs.map(snapshot => snapshot.data() as CleanupDatasetEventRecord)
-    );
-    const recentDeviceRevocationEvents = selectRecentDeviceRevocationEvents(
-      sharedDeviceRevocationEventSnapshots.docs.map(
-        snapshot => snapshot.data() as DeviceRevocationDatasetEventRecord
-      )
-    );
-    const joinedDeviceCount = deviceSnapshots.docs
-      .map(snapshot => snapshot.data() as JoinedDeviceIdentity)
-      .filter(identity => identity.revokedAt === undefined).length;
 
-    return {
-      datasetId: input.datasetId,
-      summary: {
-        documentCount: documentCount.data().count,
-        joinedDeviceCount,
-        currentCursor: cursorMetadata?.currentCursor ?? 0,
-        createdAt: dataset.createdAt,
-        lastChangedAt: latestChange?.changedAt,
-      },
-      joinedDevices: deviceSnapshots.docs
-        .map(snapshot => snapshot.data() as JoinedDeviceIdentity)
-        .filter(identity => identity.revokedAt === undefined)
-        .map(identity => ({ deviceId: identity.deviceId, displayName: identity.displayName }))
-        .sort((left, right) => left.displayName.localeCompare(right.displayName)),
-      cleanupCapableDevices,
-      recentCleanupEvents,
-      recentDeviceRevocationEvents,
-      recentRestoreEvents,
+    return projectJoinedDatasetOverview({
+      dataset,
+      documentCount: documentCount.data().count,
+      currentCursor: cursorMetadata?.currentCursor ?? 0,
+      devices: deviceSnapshots.docs.map(snapshot => snapshot.data() as JoinedDeviceIdentity),
+      cleanupCapabilities: cleanupCapabilitySnapshots.docs.map(
+        snapshot => snapshot.data() as CleanupCapabilityProjection
+      ),
+      changes: latestChanges.docs.map(snapshot =>
+        fromFirestoreCanonicalChange(snapshot.data() as CanonicalSyncChange)
+      ),
+      sharedCleanupEvents: sharedCleanupEventSnapshots.docs.map(
+        snapshot => snapshot.data() as CleanupDatasetEventRecord
+      ),
+      sharedDeviceRevocationEvents: sharedDeviceRevocationEventSnapshots.docs.map(
+        snapshot => snapshot.data() as DeviceRevocationDatasetEventRecord
+      ),
+      sharedRestoreEvents: sharedRestoreEventSnapshots.docs.map(
+        snapshot => snapshot.data() as SharedRestoreEvent
+      ),
       checkedAt: Date.now(),
-    };
+    });
   }
 }
 
-function datasetRef(firestore: Firestore, datasetId: string) {
-  return doc(firestore, DATASETS, datasetId);
-}
-
-function cursorRef(firestore: Firestore, datasetId: string) {
-  return doc(datasetRef(firestore, datasetId), METADATA, CURSOR);
-}
-
-function deviceRef(firestore: Firestore, datasetId: string, deviceId: string) {
-  return doc(datasetRef(firestore, datasetId), DEVICES, deviceId);
-}
-
-function datasetEventRef(firestore: Firestore, datasetId: string, eventId: string) {
-  return doc(datasetRef(firestore, datasetId), EVENTS, eventId);
-}
-
-function sharedRestoreEventRef(firestore: Firestore, datasetId: string, eventId: string) {
-  return doc(datasetRef(firestore, datasetId), SHARED_RESTORE_EVENTS, eventId);
-}
-
-function sharedCleanupEventRef(firestore: Firestore, datasetId: string, eventId: string) {
-  return doc(datasetRef(firestore, datasetId), SHARED_CLEANUP_EVENTS, eventId);
-}
-
-function sharedDeviceRevocationEventRef(firestore: Firestore, datasetId: string, eventId: string) {
-  return doc(datasetRef(firestore, datasetId), SHARED_DEVICE_REVOCATION_EVENTS, eventId);
+function assertDestructiveItemLimit(count: number, maximum: number, label: string): void {
+  if (count > maximum) {
+    throw new Error(
+      `${label} are limited to ${maximum} per operation so Firestore can authorize and commit the write atomically.`
+    );
+  }
 }
 
 async function assertDatasetExists(firestore: Firestore, datasetId: string): Promise<void> {

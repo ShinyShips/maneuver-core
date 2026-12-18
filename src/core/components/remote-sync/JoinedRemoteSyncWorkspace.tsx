@@ -4,7 +4,6 @@ import { Badge } from '@/core/components/ui/badge';
 import { Button } from '@/core/components/ui/button';
 import { useJoinedDatasetOverview } from '@/core/hooks/useJoinedDatasetOverview';
 import { useRemoteSyncConnection } from '@/core/hooks/useRemoteSyncConnection';
-import { CleanupAuthorityWorkspace } from './CleanupAuthorityWorkspace';
 import { JoinedDatasetOverviewPanel } from './JoinedDatasetOverviewPanel';
 import { JoinedDatasetSessionWorkspace } from './JoinedDatasetSessionWorkspace';
 import { RejoinRecoveryWorkspace } from './RejoinRecoveryWorkspace';
@@ -16,12 +15,6 @@ export default function JoinedRemoteSyncWorkspace() {
   if (!connection) {
     return null;
   }
-
-  const cleanupCapable = Boolean(
-    datasetOverview.overview?.cleanupCapableDevices.some(
-      device => device.deviceId === connection.deviceId
-    )
-  );
 
   return (
     <main className="min-h-screen w-full bg-background p-4 text-foreground md:p-6">
@@ -66,13 +59,7 @@ export default function JoinedRemoteSyncWorkspace() {
           <JoinedDatasetOverviewPanel overview={datasetOverview.overview} />
         )}
 
-        <CleanupAuthorityWorkspace
-          connection={connection}
-          datasetOverview={datasetOverview.overview}
-          cleanupCapable={cleanupCapable}
-          onDatasetChanged={datasetOverview.refresh}
-        />
-        <RejoinRecoveryWorkspace connection={connection} cleanupCapable={cleanupCapable} />
+        <RejoinRecoveryWorkspace connection={connection} />
       </div>
     </main>
   );

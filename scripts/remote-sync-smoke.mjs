@@ -1,7 +1,14 @@
-import { deleteApp, initializeApp } from 'firebase/app';
+import { deleteApp, getApp, getApps, initializeApp } from 'firebase/app';
+import { matchScoutingPayload } from './remote-sync-document-fixtures.mjs';
+import {
+  initializeApp as initializeAdminApp,
+  deleteApp as deleteAdminApp,
+} from 'firebase-admin/app';
+import { getAuth as getAdminAuth } from 'firebase-admin/auth';
+import { getFirestore as getAdminFirestore } from 'firebase-admin/firestore';
+import { createUserWithEmailAndPassword, getAuth, signInWithEmailAndPassword } from 'firebase/auth';
 import {
   connectFirestoreEmulator,
-  deleteDoc,
   doc,
   getDoc,
   getFirestore,
@@ -11,6 +18,7 @@ import {
 import { createServer } from 'vite';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { writeFileSync } from 'node:fs';
 
 const useEmulator = process.argv.includes('--emulator');
 const projectId =
@@ -26,6 +34,9 @@ const emulatorPort = Number(
     process.env.FIRESTORE_EMULATOR_HOST?.split(':')[1] ||
     8080
 );
+const authEmulatorHost =
+  process.env.VITE_FIREBASE_AUTH_EMULATOR_HOST || (useEmulator ? '127.0.0.1' : undefined);
+const authEmulatorPort = Number(process.env.VITE_FIREBASE_AUTH_EMULATOR_PORT || 9099);
 
 if (!projectId) {
   throw new Error(
@@ -33,40 +44,16 @@ if (!projectId) {
   );
 }
 
-const app = initializeApp({
-  projectId,
-  apiKey: process.env.VITE_FIREBASE_API_KEY || 'local-dev-api-key',
-  appId: process.env.VITE_FIREBASE_APP_ID || `maneuver-${projectId}`,
-});
-const firestore = getFirestore(app);
-
-if (emulatorHost) {
-  connectFirestoreEmulator(firestore, emulatorHost, emulatorPort);
+if (!useEmulator) {
+  await runHostedAuthenticatedSmoke();
 }
-
-const smokeId = `remote-sync-smoke-${Date.now()}`;
-const smokeRef = doc(firestore, 'datasets', smokeId);
-
-await setDoc(smokeRef, {
-  datasetId: smokeId,
-  displayName: 'Remote sync smoke dataset',
-  createdAt: Date.now(),
-  createdByDeviceId: 'smoke-script',
-});
-
-const snapshot = await getDoc(smokeRef);
-
-if (!snapshot.exists()) {
-  throw new Error('Remote sync smoke write did not round-trip through Firestore.');
-}
-
-await deleteDoc(smokeRef);
-await terminate(firestore);
-await deleteApp(app);
-
-console.log(`Remote sync Firebase smoke check passed for project ${projectId}.`);
 
 if (useEmulator) {
+  if (!authEmulatorHost || !emulatorHost) {
+    throw new Error('The authenticated emulator smoke requires Auth and Firestore emulators.');
+  }
+  process.env.FIREBASE_AUTH_EMULATOR_HOST = `${authEmulatorHost}:${authEmulatorPort}`;
+  process.env.FIRESTORE_EMULATOR_HOST = `${emulatorHost}:${emulatorPort}`;
   const vite = await createServer({
     appType: 'custom',
     configFile: false,
@@ -75,9 +62,22 @@ if (useEmulator) {
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true },
   });
+  let adminApp;
+  let operatorUserUid;
+  let serverUserUid;
+  const smokeStagePath = path.join(tmpdir(), 'maneuver-remote-sync-smoke-stage.txt');
+  let smokeStage = 'Firebase smoke initialization';
+  const updateSmokeStage = stage => {
+    smokeStage = stage;
+    writeFileSync(smokeStagePath, stage, 'utf8');
+  };
+  updateSmokeStage(smokeStage);
   try {
-    const { createFirebaseRemoteSyncAdapter, createFirebaseRemoteSyncServerLocalAdapter } =
-      await vite.ssrLoadModule('/src/core/sync/firebase/firebaseRemoteSyncAdapter.ts');
+    const {
+      createFirebaseDatasetOperatorClient,
+      createFirebaseScoutRemoteSyncClient,
+      createFirebaseServerLocalRecoveryClient,
+    } = await vite.ssrLoadModule('/src/core/sync/firebase/firebaseRemoteSyncAdapter.ts');
     const { createFileServerLocalSnapshotStore } = await vite.ssrLoadModule(
       '/src/core/sync/firebase/fileServerLocalSnapshotStore.ts'
     );
@@ -88,42 +88,73 @@ if (useEmulator) {
         appId: `maneuver-${projectId}-restore-contract`,
       },
       firestoreEmulator: { host: emulatorHost, port: emulatorPort },
+      authEmulator: { host: authEmulatorHost, port: authEmulatorPort },
     };
-    const browserAdapter = createFirebaseRemoteSyncAdapter(config);
+    const createScoutAdapter = deviceId =>
+      createFirebaseScoutRemoteSyncClient({
+        ...config,
+        appName: `maneuver-remote-sync-scout-${config.firebase.projectId}-${deviceId}`,
+      });
+    const browserAdapter = createScoutAdapter('restore-smoke-client');
+    const operatorAdapter = createFirebaseDatasetOperatorClient(config);
+    const operatorAuth = getAuth(
+      getApp(`maneuver-remote-sync-operator-${config.firebase.projectId}`)
+    );
+    const operatorUser = (
+      await createUserWithEmailAndPassword(
+        operatorAuth,
+        `operator-${Date.now()}@example.test`,
+        'operator-correct-horse-battery-staple'
+      )
+    ).user;
+    operatorUserUid = operatorUser.uid;
     const snapshotStorePath = path.join(tmpdir(), 'maneuver-remote-sync-smoke', projectId);
-    const serverAdapter = createFirebaseRemoteSyncServerLocalAdapter(config, {
+    const serverAdapter = createFirebaseServerLocalRecoveryClient(config, {
       snapshotStore: createFileServerLocalSnapshotStore(snapshotStorePath),
+      restoreOwnerUid: operatorUser.uid,
     });
-    const dataset = await serverAdapter.createDataset({
+    adminApp = initializeAdminApp({ projectId }, `remote-sync-smoke-admin-${Date.now()}`);
+    const adminAuth = getAdminAuth(adminApp);
+    const serverUser = await adminAuth.createUser({
+      email: `server-local-${Date.now()}@example.test`,
+      password: 'server-local-correct-horse-battery-staple',
+    });
+    serverUserUid = serverUser.uid;
+    await adminAuth.setCustomUserClaims(serverUser.uid, { maneuverServerLocal: true });
+    const serverAuth = getAuth(
+      getApp(`maneuver-remote-sync-server-local-${config.firebase.projectId}`)
+    );
+    await signInWithEmailAndPassword(
+      serverAuth,
+      serverUser.email,
+      'server-local-correct-horse-battery-staple'
+    );
+    await serverAuth.currentUser.getIdToken(true);
+    const dataset = await operatorAdapter.createDataset({
       displayName: 'Remote sync restore smoke dataset',
       operatorDeviceId: 'server-local-smoke',
     });
-    const joinCredential = await serverAdapter.createJoinCredential({
+    const joinCredential = await operatorAdapter.createJoinCredential({
       datasetId: dataset.datasetId,
       operatorDeviceId: 'server-local-smoke',
     });
-    const artifact = {
-      protocolVersion: 1,
-      backend: 'firebase',
+    const admission = {
       datasetId: dataset.datasetId,
-      datasetName: dataset.displayName,
       credentialId: joinCredential.credentialId,
       credentialSecret: joinCredential.secret,
-      firebase: config.firebase,
-      firestoreEmulator: config.firestoreEmulator,
-      recommendedDefaults: { queueMode: 'local-first' },
     };
     await browserAdapter.joinDataset({
-      artifact,
+      ...admission,
       deviceId: 'restore-smoke-client',
       deviceDisplayName: 'Restore smoke client',
     });
+    updateSmokeStage('large dataset seed');
     const seedDocuments = Array.from({ length: 260 }, (_, index) => ({
       documentId: `restore-smoke-entry-${index}`,
       documentType: 'match-scouting-entry',
       scopeKey: '2026miket',
       tombstone: false,
-      payload: { comments: `snapshot state ${index}` },
+      payload: matchScoutingPayload(`restore-smoke-entry-${index}`, { comments: `snapshot state ${index}` }),
     }));
     for (let start = 0; start < seedDocuments.length; start += 100) {
       await browserAdapter.pushDocuments({
@@ -132,22 +163,19 @@ if (useEmulator) {
         documents: seedDocuments.slice(start, start + 100),
       });
     }
-    await assertRejects(
-      () =>
-        browserAdapter.createPortableDatasetSnapshotServerLocal({
-          datasetId: dataset.datasetId,
-          actorDeviceId: 'browser-smoke',
-          actorDisplayName: 'Browser smoke',
-          snapshotLabel: 'Browser snapshot attempt',
-        }),
-      /privileged server adapter/
-    );
+    if ('createPortableDatasetSnapshotServerLocal' in browserAdapter) {
+      throw new Error('The Firebase scout client exposed Server-local recovery authority.');
+    }
+    updateSmokeStage('durable snapshot creation and discovery');
     const portableSnapshot = await serverAdapter.createPortableDatasetSnapshotServerLocal({
       datasetId: dataset.datasetId,
       actorDeviceId: 'server-local-smoke',
       actorDisplayName: 'Server-local smoke',
       snapshotLabel: 'Known-good smoke state',
     });
+    if ('ownerUid' in portableSnapshot.dataset) {
+      throw new Error('Portable Firebase snapshots leaked provider-local owner metadata.');
+    }
     if (portableSnapshot.cursor !== 260 || portableSnapshot.documents.length !== 260) {
       throw new Error('Portable Firebase snapshot is not a coherent current-state recovery point.');
     }
@@ -158,7 +186,7 @@ if (useEmulator) {
     if (durableSnapshot.documents.length !== 260) {
       throw new Error('Portable Firebase snapshot was not durably retrievable.');
     }
-    const restartedServerAdapter = createFirebaseRemoteSyncServerLocalAdapter(config, {
+    const restartedServerAdapter = createFirebaseServerLocalRecoveryClient(config, {
       snapshotStore: createFileServerLocalSnapshotStore(snapshotStorePath),
     });
     const snapshotAfterRestart = await restartedServerAdapter.getPortableDatasetSnapshotServerLocal(
@@ -167,6 +195,18 @@ if (useEmulator) {
     );
     if (snapshotAfterRestart.documents.length !== 260) {
       throw new Error('Portable Firebase snapshot did not survive adapter restart.');
+    }
+    const listedSnapshotsAfterRestart =
+      await restartedServerAdapter.listPortableDatasetSnapshotsServerLocal(dataset.datasetId);
+    const listedPortableSnapshot = listedSnapshotsAfterRestart.find(
+      candidate => candidate.snapshotId === portableSnapshot.snapshotId
+    );
+    if (
+      !listedPortableSnapshot ||
+      listedPortableSnapshot.documentCount !== 260 ||
+      listedPortableSnapshot.datasetId !== dataset.datasetId
+    ) {
+      throw new Error('Persisted portable snapshots were not discoverable after adapter restart.');
     }
     const snapshotRulesApp = initializeApp(config.firebase, `snapshot-rules-${Date.now()}`);
     const snapshotRulesFirestore = getFirestore(snapshotRulesApp);
@@ -185,18 +225,9 @@ if (useEmulator) {
     );
     await terminate(snapshotRulesFirestore);
     await deleteApp(snapshotRulesApp);
-    await assertRejects(
-      () =>
-        browserAdapter.restorePortableDatasetSnapshotServerLocal({
-          datasetId: dataset.datasetId,
-          snapshot: portableSnapshot,
-          actorDeviceId: 'browser-smoke',
-          actorDisplayName: 'Browser smoke',
-          warningAccepted: true,
-          typedDatasetName: dataset.displayName,
-        }),
-      /privileged server adapter/
-    );
+    if ('restorePortableDatasetSnapshotServerLocal' in browserAdapter) {
+      throw new Error('The Firebase scout client exposed Server-local restore authority.');
+    }
     await browserAdapter.pushDocuments({
       datasetId: dataset.datasetId,
       deviceId: 'restore-smoke-client',
@@ -206,12 +237,13 @@ if (useEmulator) {
           documentType: 'match-scouting-entry',
           scopeKey: '2026miket',
           tombstone: false,
-          payload: { comments: 'diverged state' },
+          payload: matchScoutingPayload('restore-smoke-entry-0', { comments: 'diverged state', timestamp: 200 }),
         },
       ],
     });
     const cursorBeforeRestore = (await browserAdapter.getDatasetHealth(dataset.datasetId))
       .currentCursor;
+    updateSmokeStage('large dataset restore');
     const restore = await serverAdapter.restorePortableDatasetSnapshotServerLocal({
       datasetId: dataset.datasetId,
       snapshot: portableSnapshot,
@@ -261,18 +293,16 @@ if (useEmulator) {
     if (overviewAfterRestore.recentRestoreEvents[0]?.eventId !== restore.event.eventId) {
       throw new Error('Firebase restore did not publish its shared attributed Restore event.');
     }
-    const lockInspectionApp = initializeApp(
-      config.firebase,
-      `restore-lock-inspection-${Date.now()}`
+    const lockInspectionFirestore = getFirestore(
+      getApp(`maneuver-remote-sync-server-local-${config.firebase.projectId}`)
     );
-    const lockInspectionFirestore = getFirestore(lockInspectionApp);
-    connectFirestoreEmulator(lockInspectionFirestore, emulatorHost, emulatorPort);
     const completedRestoreLock = await getDoc(
-      doc(lockInspectionFirestore, 'datasets', dataset.datasetId, 'metadata', 'restore_lock')
+      doc(lockInspectionFirestore, 'datasets', dataset.datasetId, 'metadata', 'mutation_lock')
     );
     if (completedRestoreLock.exists()) {
       throw new Error('Firebase restore left its operation lock behind after final publication.');
     }
+    updateSmokeStage('failed restore lock simulation and repair');
     const partialDocument = restore.restoredDocuments.find(
       document => document.documentId === 'restore-smoke-entry-0'
     );
@@ -285,7 +315,8 @@ if (useEmulator) {
       revision: partialDocument.revision + 1,
       updatedAt: Date.now(),
       updatedByDeviceId: 'failed-restore-smoke',
-      payload: { comments: 'partially published failed restore' },
+      payload: { ...partialDocument.payload, comments: 'partially published failed restore' },
+      lastChangeCursor: partialCursor,
     };
     await setDoc(
       doc(
@@ -303,7 +334,7 @@ if (useEmulator) {
         'datasets',
         dataset.datasetId,
         'document_changes',
-        partialCursor.toString().padStart(16, '0')
+        partialCursor.toString()
       ),
       {
         datasetId: dataset.datasetId,
@@ -321,9 +352,10 @@ if (useEmulator) {
       'datasets',
       dataset.datasetId,
       'metadata',
-      'restore_lock'
+      'mutation_lock'
     );
     await setDoc(failedRestoreLockRef, {
+      kind: 'restore',
       operationId: 'simulated-partial-restore',
       acquiredAt: Date.now(),
       status: 'failed',
@@ -343,6 +375,7 @@ if (useEmulator) {
     ) {
       throw new Error('An incomplete recovery Restore cleared the failed operation lock.');
     }
+    updateSmokeStage('failed restore snapshot guard');
     await assertRejects(
       () =>
         serverAdapter.createPortableDatasetSnapshotServerLocal({
@@ -356,6 +389,7 @@ if (useEmulator) {
     if ((await getDoc(failedRestoreLockRef)).data()?.status !== 'failed') {
       throw new Error('Routine snapshot creation cleared a failed Restore lock.');
     }
+    updateSmokeStage('failed restore joined-client guard');
     await assertRejects(
       () =>
         browserAdapter.pushDocuments({
@@ -365,6 +399,7 @@ if (useEmulator) {
         }),
       /recovery action/
     );
+    updateSmokeStage('failed restore repair');
     const repairRestore = await serverAdapter.restorePortableDatasetSnapshotServerLocal({
       datasetId: dataset.datasetId,
       snapshot: portableSnapshot,
@@ -382,35 +417,35 @@ if (useEmulator) {
       deviceId: 'restore-smoke-client',
       documents: [],
     });
-    await terminate(lockInspectionFirestore);
-    await deleteApp(lockInspectionApp);
-
-    const cleanupCredential = await serverAdapter.createCleanupCredential({
+    updateSmokeStage('Cleanup authority and revocation');
+    const cleanupCredential = await operatorAdapter.createCleanupCredential({
       datasetId: dataset.datasetId,
       operatorDeviceId: 'server-local-smoke',
     });
-    await browserAdapter.joinDataset({
-      artifact,
+    const cleanupAdapter = createScoutAdapter('cleanup-revocation-smoke-client');
+    await cleanupAdapter.joinDataset({
+      ...admission,
       deviceId: 'cleanup-revocation-smoke-client',
       deviceDisplayName: 'Cleanup revocation smoke client',
     });
-    await browserAdapter.provisionCleanupAuthority({
+    await cleanupAdapter.provisionCleanupAuthority({
       datasetId: dataset.datasetId,
       deviceId: 'cleanup-revocation-smoke-client',
       credentialId: cleanupCredential.credentialId,
       credentialSecret: cleanupCredential.secret,
     });
-    await browserAdapter.joinDataset({
-      artifact,
+    const revocationTargetAdapter = createScoutAdapter('revocation-smoke-target');
+    await revocationTargetAdapter.joinDataset({
+      ...admission,
       deviceId: 'revocation-smoke-target',
       deviceDisplayName: 'Revocation smoke target',
     });
-    await browserAdapter.revokeJoinedDevice({
+    await cleanupAdapter.revokeJoinedDevice({
       datasetId: dataset.datasetId,
       actorDeviceId: 'cleanup-revocation-smoke-client',
       targetDeviceId: 'revocation-smoke-target',
     });
-    const restartedBrowserAdapter = createFirebaseRemoteSyncAdapter(config);
+    const restartedBrowserAdapter = createScoutAdapter('revocation-smoke-target');
     await assertRejects(
       () =>
         restartedBrowserAdapter.pushDocuments({
@@ -429,12 +464,17 @@ if (useEmulator) {
         }),
       /revoked/
     );
-    await browserAdapter.joinDataset({
-      artifact,
+    // Rejoin recovery is deliberately tied to the same authenticated identity that owned the
+    // revoked device. Rebind that identity to a fresh device instead of impersonating it from
+    // an unrelated anonymous Firebase session.
+    const rejoinRecoveryAdapter = revocationTargetAdapter;
+    await rejoinRecoveryAdapter.joinDataset({
+      ...admission,
       deviceId: 'rejoin-recovery-smoke-client',
       deviceDisplayName: 'Rejoin recovery smoke client',
     });
-    const recoveryBatch = await browserAdapter.submitRejoinRecoveryBatch({
+    updateSmokeStage('rejoin recovery review');
+    const recoveryBatch = await rejoinRecoveryAdapter.submitRejoinRecoveryBatch({
       datasetId: dataset.datasetId,
       deviceId: 'rejoin-recovery-smoke-client',
       revokedDeviceId: 'revocation-smoke-target',
@@ -444,33 +484,33 @@ if (useEmulator) {
           documentType: 'match-scouting-entry',
           scopeKey: '2026miket',
           tombstone: false,
-          payload: { comments: 'recover a' },
+          payload: matchScoutingPayload('rejoin-recovery-smoke-entry-a', { comments: 'recover a' }),
         },
         {
           documentId: 'rejoin-recovery-smoke-entry-b',
           documentType: 'match-scouting-entry',
           scopeKey: '2026miket',
           tombstone: false,
-          payload: { comments: 'recover b' },
+          payload: matchScoutingPayload('rejoin-recovery-smoke-entry-b', { comments: 'recover b' }),
         },
       ],
     });
     await assertRejects(
       () =>
-        browserAdapter.listRejoinRecoveryBatches({
+        rejoinRecoveryAdapter.listRejoinRecoveryBatches({
           datasetId: dataset.datasetId,
           deviceId: 'rejoin-recovery-smoke-client',
         }),
       /cleanup authority/
     );
-    const browserRecoveryBatches = await browserAdapter.listRejoinRecoveryBatches({
+    const browserRecoveryBatches = await cleanupAdapter.listRejoinRecoveryBatches({
       datasetId: dataset.datasetId,
       deviceId: 'cleanup-revocation-smoke-client',
     });
     if (browserRecoveryBatches[0]?.batchId !== recoveryBatch.batchId) {
       throw new Error('Firebase cleanup review could not list a submitted rejoin recovery batch.');
     }
-    const recoveryPreview = await browserAdapter.previewRejoinRecoveryBatch({
+    const recoveryPreview = await cleanupAdapter.previewRejoinRecoveryBatch({
       datasetId: dataset.datasetId,
       deviceId: 'cleanup-revocation-smoke-client',
       batchId: recoveryBatch.batchId,
@@ -478,7 +518,7 @@ if (useEmulator) {
     if (recoveryPreview.entries.some(entry => entry.previewStatus !== 'smart-merge')) {
       throw new Error('Firebase rejoin recovery preview did not expose smart-merge candidates.');
     }
-    const partialRecovery = await browserAdapter.reviewRejoinRecoveryBatch({
+    const partialRecovery = await cleanupAdapter.reviewRejoinRecoveryBatch({
       datasetId: dataset.datasetId,
       deviceId: 'cleanup-revocation-smoke-client',
       batchId: recoveryBatch.batchId,
@@ -512,49 +552,61 @@ if (useEmulator) {
     if (reconsideredRecovery.entries[1]?.status !== 'pending') {
       throw new Error('Firebase server-local recovery could not reconsider a held entry.');
     }
-    const expiringCleanupCredential = await serverAdapter.createCleanupCredential({
-      datasetId: dataset.datasetId,
-      operatorDeviceId: 'server-local-smoke',
-      expiresAt: Date.now() + 500,
-    });
-    await browserAdapter.joinDataset({
-      artifact,
+    const expiringCleanupAdapter = createScoutAdapter('expiring-cleanup-smoke-client');
+    await expiringCleanupAdapter.joinDataset({
+      ...admission,
       deviceId: 'expiring-cleanup-smoke-client',
       deviceDisplayName: 'Expiring cleanup smoke client',
     });
-    await browserAdapter.joinDataset({
-      artifact,
+    const expiryRevocationTargetAdapter = createScoutAdapter('expiry-revocation-smoke-target');
+    await expiryRevocationTargetAdapter.joinDataset({
+      ...admission,
       deviceId: 'expiry-revocation-smoke-target',
       deviceDisplayName: 'Expiry revocation smoke target',
     });
-    await browserAdapter.provisionCleanupAuthority({
+    const cleanupExpiresAt = Date.now() + 1_500;
+    const expiringCleanupCredential = await operatorAdapter.createCleanupCredential({
+      datasetId: dataset.datasetId,
+      operatorDeviceId: 'server-local-smoke',
+      expiresAt: cleanupExpiresAt,
+    });
+    await expiringCleanupAdapter.provisionCleanupAuthority({
       datasetId: dataset.datasetId,
       deviceId: 'expiring-cleanup-smoke-client',
       credentialId: expiringCleanupCredential.credentialId,
       credentialSecret: expiringCleanupCredential.secret,
       credentialExpiresAt: expiringCleanupCredential.expiresAt,
     });
-    await new Promise(resolve => setTimeout(resolve, 600));
+    await new Promise(resolve =>
+      setTimeout(resolve, Math.max(0, cleanupExpiresAt - Date.now()) + 100)
+    );
     await assertRejects(
       () =>
-        browserAdapter.revokeJoinedDevice({
+        expiringCleanupAdapter.revokeJoinedDevice({
           datasetId: dataset.datasetId,
           actorDeviceId: 'expiring-cleanup-smoke-client',
           targetDeviceId: 'expiry-revocation-smoke-target',
         }),
       /does not have cleanup authority/
     );
+    updateSmokeStage('global rejoin reset');
     const globalReset = await serverAdapter.resetDatasetForRejoinServerLocal({
       datasetId: dataset.datasetId,
       actorDeviceId: 'server-local-smoke',
       actorDisplayName: 'Server-local smoke',
+      typedDatasetName: dataset.displayName,
     });
-    if (globalReset.operation !== 'global-rejoin-reset') {
+    if (
+      globalReset.operation !== 'global-rejoin-reset' ||
+      globalReset.event.actorDisplayName !== 'Server-local smoke' ||
+      globalReset.event.replacementJoinCredentialId !==
+        globalReset.replacementJoinCredential.credentialId
+    ) {
       throw new Error('Firebase global rejoin reset did not return the distinct reset result.');
     }
     await assertRejects(
       () =>
-        browserAdapter.pullChanges({
+        cleanupAdapter.pullChanges({
           datasetId: dataset.datasetId,
           deviceId: 'cleanup-revocation-smoke-client',
           afterCursor: 0,
@@ -563,78 +615,137 @@ if (useEmulator) {
     );
     await assertRejects(
       () =>
-        browserAdapter.joinDataset({
-          artifact,
+        createScoutAdapter('old-artifact-smoke-client').joinDataset({
+          ...admission,
           deviceId: 'old-artifact-smoke-client',
           deviceDisplayName: 'Old artifact smoke client',
         }),
-      /credential has been revoked/
+      /credential was rejected.*invalid, expired, or revoked/
     );
-    await browserAdapter.joinDataset({
-      artifact: {
-        ...artifact,
-        credentialId: globalReset.replacementJoinCredential.credentialId,
-        credentialSecret: globalReset.replacementJoinCredential.secret,
-      },
+    updateSmokeStage('replacement join artifact admission');
+    await createScoutAdapter('rejoined-after-reset-smoke-client').joinDataset({
+      datasetId: dataset.datasetId,
+      credentialId: globalReset.replacementJoinCredential.credentialId,
+      credentialSecret: globalReset.replacementJoinCredential.secret,
       deviceId: 'rejoined-after-reset-smoke-client',
       deviceDisplayName: 'Rejoined after reset smoke client',
     });
 
-    const migrationProjectId = `${projectId}-migration`;
-    const migrationConfig = {
-      ...config,
-      firebase: {
-        ...config.firebase,
-        projectId: migrationProjectId,
-        appId: `maneuver-${migrationProjectId}-restore-contract`,
-      },
+    updateSmokeStage('absent dataset migration');
+    const migrationDatasetId = `migration-${crypto.randomUUID()}`;
+    const migrationSnapshot = {
+      ...portableSnapshot,
+      snapshotId: crypto.randomUUID(),
+      snapshotLabel: `${portableSnapshot.snapshotLabel} (migration copy)`,
+      dataset: { ...portableSnapshot.dataset, datasetId: migrationDatasetId },
+      cursor: 3,
+      documents: portableSnapshot.documents.slice(0, 3).map(document => ({
+        ...document,
+        datasetId: migrationDatasetId,
+      })),
     };
-    const migrationServerAdapter = createFirebaseRemoteSyncServerLocalAdapter(migrationConfig, {
-      snapshotStore: createFileServerLocalSnapshotStore(
-        path.join(tmpdir(), 'maneuver-remote-sync-smoke', migrationProjectId)
-      ),
+    const migrationRestore = await serverAdapter.restorePortableDatasetSnapshotServerLocal({
+      datasetId: migrationDatasetId,
+      snapshot: migrationSnapshot,
+      actorDeviceId: 'migration-server-local-smoke',
+      actorDisplayName: 'Migration server-local smoke',
+      warningAccepted: true,
+      typedDatasetName: migrationSnapshot.dataset.displayName,
+      reason: 'Absent-target migration contract',
     });
-    const migrationRestore = await migrationServerAdapter.restorePortableDatasetSnapshotServerLocal(
-      {
-        datasetId: portableSnapshot.dataset.datasetId,
-        snapshot: portableSnapshot,
-        actorDeviceId: 'migration-server-local-smoke',
-        actorDisplayName: 'Migration server-local smoke',
-        warningAccepted: true,
-        typedDatasetName: portableSnapshot.dataset.displayName,
-        reason: 'Fresh deployment migration contract',
-      }
-    );
     if (migrationRestore.status !== 'restored') {
       throw new Error(
         `Expected Firebase migration to complete, received ${migrationRestore.status}.`
       );
     }
-    const migrationBrowserAdapter = createFirebaseRemoteSyncAdapter(migrationConfig);
-    const migrationCredential = await migrationServerAdapter.createJoinCredential({
-      datasetId: portableSnapshot.dataset.datasetId,
+    const migrationBrowserAdapter = createScoutAdapter('migration-smoke-client');
+    const migratedDatasetRecord = (
+      await getAdminFirestore(adminApp).doc(`datasets/${migrationDatasetId}`).get()
+    ).data();
+    const migratedOwnerRecord = await getAdminFirestore(adminApp)
+      .doc(`datasets/${migrationDatasetId}/operators/${operatorUser.uid}`)
+      .get();
+    if (migratedDatasetRecord?.ownerUid !== operatorUser.uid || !migratedOwnerRecord.exists) {
+      throw new Error(
+        'Fresh Firebase migration did not atomically establish its provider-local owner.'
+      );
+    }
+    const migrationCredential = await operatorAdapter.createJoinCredential({
+      datasetId: migrationDatasetId,
       operatorDeviceId: 'migration-server-local-smoke',
     });
     await migrationBrowserAdapter.joinDataset({
-      artifact: {
-        ...artifact,
-        credentialId: migrationCredential.credentialId,
-        credentialSecret: migrationCredential.secret,
-        firebase: migrationConfig.firebase,
-      },
+      datasetId: migrationDatasetId,
+      credentialId: migrationCredential.credentialId,
+      credentialSecret: migrationCredential.secret,
       deviceId: 'migration-smoke-client',
       deviceDisplayName: 'Migration smoke client',
     });
     const migrationReplay = await migrationBrowserAdapter.pullChanges({
-      datasetId: portableSnapshot.dataset.datasetId,
+      datasetId: migrationDatasetId,
       deviceId: 'migration-smoke-client',
       afterCursor: 0,
       pageSize: 300,
     });
-    if (migrationReplay.changes.length !== 260) {
+    if (migrationReplay.changes.length !== migrationSnapshot.documents.length) {
       throw new Error('Fresh Firebase deployment did not replay the migrated snapshot.');
     }
     console.log('Remote sync Firebase server-local restore contract passed.');
+  } catch (error) {
+    throw new Error(`Remote sync Firebase smoke failed during ${smokeStage}.`, { cause: error });
+  } finally {
+    if (adminApp) {
+      const auth = getAdminAuth(adminApp);
+      if (serverUserUid) await auth.deleteUser(serverUserUid).catch(() => undefined);
+      if (operatorUserUid) await auth.deleteUser(operatorUserUid).catch(() => undefined);
+      await deleteAdminApp(adminApp);
+    }
+    for (const clientApp of getApps()) {
+      await terminate(getFirestore(clientApp)).catch(() => undefined);
+      await deleteApp(clientApp).catch(() => undefined);
+    }
+    await vite.close();
+  }
+}
+
+async function runHostedAuthenticatedSmoke() {
+  const email = process.env.MANEUVER_FIREBASE_SMOKE_OPERATOR_EMAIL;
+  const password = process.env.MANEUVER_FIREBASE_SMOKE_OPERATOR_PASSWORD;
+  if (!email || !password) {
+    throw new Error(
+      'Hosted Remote sync smoke requires MANEUVER_FIREBASE_SMOKE_OPERATOR_EMAIL and MANEUVER_FIREBASE_SMOKE_OPERATOR_PASSWORD.'
+    );
+  }
+  const vite = await createServer({
+    appType: 'custom',
+    configFile: false,
+    logLevel: 'error',
+    root: process.cwd(),
+    optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true },
+  });
+  try {
+    const { createFirebaseUtilitiesBackend } = await vite.ssrLoadModule(
+      '/src/core/sync/firebase/firebaseUtilitiesBackend.ts'
+    );
+    const backend = createFirebaseUtilitiesBackend({
+      firebase: {
+        projectId,
+        apiKey: process.env.VITE_FIREBASE_API_KEY,
+        authDomain: process.env.VITE_FIREBASE_AUTH_DOMAIN,
+        appId: process.env.VITE_FIREBASE_APP_ID,
+      },
+    });
+    await backend.signInWithEmailPassword(email, password);
+    const ownedDatasets = await backend.listOwnedDatasets();
+    const requestedDatasetId = process.env.MANEUVER_FIREBASE_SMOKE_DATASET_ID;
+    if (requestedDatasetId) {
+      await backend.operator.getDatasetHealth(requestedDatasetId);
+    }
+    await backend.signOut();
+    console.log(
+      `Remote sync authenticated hosted smoke passed for ${projectId} (${ownedDatasets.length} owned dataset(s)).`
+    );
   } finally {
     await vite.close();
   }

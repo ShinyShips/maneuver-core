@@ -1,19 +1,16 @@
 import { parseDatasetCleanupProvisioningArtifact } from './remoteSyncCleanup';
-import { createRemoteSyncAdapterForConnection } from './remoteSyncAdapterFactory';
+import { createCleanupDeviceClientForConnection } from './remoteSyncClientFactory';
 import { clearRemoteSyncConnection, type RemoteSyncConnection } from './remoteSyncConnection';
-import type {
-  CleanupAuthorityGrant,
-  DatasetCleanupProvisioningArtifact,
-  RemoteSyncClientAdapter,
-} from './types';
-
-type CleanupProvisioningAdapter = Pick<RemoteSyncClientAdapter, 'provisionCleanupAuthority'>;
-type CleanupDeprovisioningAdapter = Pick<RemoteSyncClientAdapter, 'deprovisionCleanupAuthority'>;
+import {
+  getSupportedRemoteSyncBackend,
+  type CleanupProvisioningInvitation,
+} from './supportedRemoteSyncBackend';
+import type { CleanupDeviceClient, CleanupAuthorityGrant } from './types';
 
 export async function provisionCleanupAuthorityFromArtifact(
   connection: RemoteSyncConnection,
   rawArtifact: string,
-  adapterOverride?: CleanupProvisioningAdapter
+  adapterOverride?: CleanupDeviceClient
 ): Promise<CleanupAuthorityGrant> {
   const parsed = parseDatasetCleanupProvisioningArtifact(rawArtifact);
   if (!parsed.ok) {
@@ -25,7 +22,7 @@ export async function provisionCleanupAuthorityFromArtifact(
     throw new Error('Cleanup provisioning artifact does not match this joined device.');
   }
 
-  const adapter = adapterOverride ?? createRemoteSyncAdapterForConnection(connection);
+  const adapter = adapterOverride ?? createCleanupDeviceClientForConnection(connection);
   return adapter.provisionCleanupAuthority({
     datasetId: connection.datasetId,
     deviceId: connection.deviceId,
@@ -37,24 +34,27 @@ export async function provisionCleanupAuthorityFromArtifact(
 
 export async function disconnectJoinedRemoteSyncDevice(
   connection: RemoteSyncConnection,
-  adapterOverride?: CleanupDeprovisioningAdapter
+  adapterOverride?: CleanupDeviceClient
 ): Promise<void> {
-  const adapter = adapterOverride ?? createRemoteSyncAdapterForConnection(connection);
+  const adapter = adapterOverride ?? createCleanupDeviceClientForConnection(connection);
   await adapter.deprovisionCleanupAuthority({
     datasetId: connection.datasetId,
     deviceId: connection.deviceId,
   });
+  await getSupportedRemoteSyncBackend().disconnect?.(connection.supportedBackend);
   clearRemoteSyncConnection();
 }
 
 function cleanupProvisioningArtifactMatchesConnection(
   connection: RemoteSyncConnection,
-  artifact: DatasetCleanupProvisioningArtifact
+  artifact: CleanupProvisioningInvitation
 ): boolean {
   return (
     artifact.datasetId === connection.datasetId &&
-    artifact.backend === connection.backend &&
     artifact.provisionedDeviceId === connection.deviceId &&
-    artifact.firebase.projectId === connection.firebase.projectId
+    getSupportedRemoteSyncBackend().connectionsMatch(
+      artifact.supportedBackend,
+      connection.supportedBackend
+    )
   );
 }

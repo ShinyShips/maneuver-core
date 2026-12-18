@@ -28,12 +28,12 @@ export function PostRejoinRecoveryPanel({
           <AlertTitle>{prepared.documents.length} recoverable local entries</AlertTitle>
           <AlertDescription>
             This work was kept locally after the former device was revoked. It will be submitted as
-            a separate batch for privileged review and will not enter normal Remote sync
+            a separate batch for operator review and will not enter normal Remote sync
             automatically.
           </AlertDescription>
         </Alert>
         <Button type="button" disabled={busy || prepared.documents.length === 0} onClick={onSubmit}>
-          Submit for privileged review
+          Submit for operator review
         </Button>
       </CardContent>
     </Card>

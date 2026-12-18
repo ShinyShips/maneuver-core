@@ -1,4 +1,5 @@
 import { normalizeScoutProfileName } from '../canonicalDocumentIdentity';
+import { scoutProfilePayloadsEqual } from '../scoutProfileDocuments';
 import type {
   ScoutProfileLocalChangeListener,
   ScoutProfileSyncPayload,
@@ -20,6 +21,27 @@ export class InMemoryScoutProfileSyncPort implements ScoutProfileSyncPort {
 
   async applyRemoteProfile(payload: ScoutProfileSyncPayload): Promise<void> {
     this.store(payload);
+  }
+
+  async applyRemoteProfileIfUnchanged(
+    payload: ScoutProfileSyncPayload,
+    expectedLocal: ScoutProfileSyncPayload | undefined
+  ): Promise<boolean> {
+    const current = this.profiles.get(normalizeScoutProfileName(payload.scout.name));
+    if (!scoutProfilePayloadsEqual(current, expectedLocal)) return false;
+    this.store(payload);
+    return true;
+  }
+
+  async deleteRemoteProfile(scoutName: string): Promise<void> {
+    this.profiles.delete(normalizeScoutProfileName(scoutName));
+  }
+
+  async archiveProfile(scoutName: string, archive: (payload: ScoutProfileSyncPayload | undefined) => void): Promise<void> {
+    const key = normalizeScoutProfileName(scoutName);
+    const payload = this.profiles.get(key);
+    archive(payload ? structuredClone(payload) : undefined);
+    this.profiles.delete(key);
   }
 
   async renameProfile(currentName: string, replacementName: string): Promise<void> {

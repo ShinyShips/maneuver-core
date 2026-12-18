@@ -13,6 +13,14 @@ export interface ScoutProfileSyncPort {
   loadProfile(scoutName: string): Promise<ScoutProfileSyncPayload | undefined>;
   loadAllProfiles(): Promise<ScoutProfileSyncPayload[]>;
   applyRemoteProfile(payload: ScoutProfileSyncPayload): Promise<void>;
+  /** Replace only if the complete local payload still matches the caller's read. */
+  applyRemoteProfileIfUnchanged(
+    payload: ScoutProfileSyncPayload,
+    expectedLocal: ScoutProfileSyncPayload | undefined
+  ): Promise<boolean>;
+  deleteRemoteProfile(scoutName: string): Promise<void>;
+  /** Archive the current payload synchronously before atomically removing it. */
+  archiveProfile(scoutName: string, archive: (payload: ScoutProfileSyncPayload | undefined) => void): Promise<void>;
   renameProfile(currentName: string, replacementName: string): Promise<void>;
   subscribeLocalChanges(listener: ScoutProfileLocalChangeListener): () => void;
 }

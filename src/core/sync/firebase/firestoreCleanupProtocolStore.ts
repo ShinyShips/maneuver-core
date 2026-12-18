@@ -1,12 +1,11 @@
 import {
-  doc,
   runTransaction,
   writeBatch,
   type DocumentSnapshot,
   type Firestore,
   type Transaction,
 } from 'firebase/firestore';
-import type { CleanupCapabilityProjection } from '../datasetOverview';
+import type { Auth } from 'firebase/auth';
 import type {
   CleanupAuthorityProvisioningRequest,
   CleanupProtocolStore,
@@ -20,32 +19,52 @@ import type {
   CleanupDatasetEventRecord,
   DeviceRevocationDatasetEventRecord,
   JoinedDeviceIdentity,
-  TeamDataset,
 } from '../types';
-
-const DATASETS = 'datasets';
-const DOCUMENTS = 'documents';
-const CHANGES = 'document_changes';
-const DEVICES = 'devices';
-const CLEANUP_CREDENTIALS = 'cleanup_credentials';
-const CLEANUP_AUTHORITY_CLAIMS = 'cleanup_authority_claims';
-const PUBLIC_CLEANUP_DEVICES = 'public_cleanup_devices';
-const EVENTS = 'dataset_events';
-const SHARED_CLEANUP_EVENTS = 'shared_cleanup_events';
-const SHARED_DEVICE_REVOCATION_EVENTS = 'shared_device_revocation_events';
-const METADATA = 'metadata';
-const CURSOR = 'cursor';
-const RESTORE_LOCK = 'restore_lock';
-const MEMBERSHIP_RESET_LOCK = 'membership_reset_lock';
-
-interface FirestoreCursorMetadata {
-  currentCursor?: number;
-}
+import { hashFirebaseCredentialSecret } from './firebaseCredentialSecurity';
+import {
+  canonicalDocumentRef,
+  changeRef,
+  cleanupAuthorityClaimRef,
+  cleanupCredentialRef,
+  cursorRef,
+  datasetEventRef,
+  datasetRef,
+  deviceRef,
+  fromFirestoreCanonicalDocument,
+  publicCleanupDeviceRef,
+  readActiveDatasetMutation,
+  readCurrentCursor,
+  readJoinedCleanupAuthorization,
+  requireDatasetSnapshot,
+  sharedCleanupEventRef,
+  sharedDeviceRevocationEventRef,
+  toFirestoreCanonicalChange,
+  toFirestoreCanonicalDocument,
+  type FirestorePrivateCredentialRecord,
+} from './firestoreDatasetContext';
 
 export class FirestoreCleanupProtocolStore implements CleanupProtocolStore {
-  constructor(private readonly firestore: Firestore) {}
+  constructor(
+    private readonly firestore: Firestore,
+    private readonly auth: Auth
+  ) {}
 
   async createCredential(credential: StoredCleanupCredential): Promise<void> {
+    await this.auth.authStateReady();
+    const operator = this.auth.currentUser;
+    if (!operator || operator.isAnonymous) {
+      throw new Error('Cleanup credential creation requires a non-anonymous Firebase operator.');
+    }
+    const storedCredential: FirestorePrivateCredentialRecord = {
+      datasetId: credential.datasetId,
+      credentialId: credential.credentialId,
+      credentialKind: 'cleanup',
+      secretHash: await hashFirebaseCredentialSecret(credential.secret),
+      createdAt: credential.createdAt,
+      createdByUid: operator.uid,
+      ...(credential.expiresAt === undefined ? {} : { expiresAt: credential.expiresAt }),
+      ...(credential.revokedAt === undefined ? {} : { revokedAt: credential.revokedAt }),
+    };
     await runTransaction(this.firestore, async transaction => {
       const datasetSnapshot = await transaction.get(
         datasetRef(this.firestore, credential.datasetId)
@@ -55,11 +74,11 @@ export class FirestoreCleanupProtocolStore implements CleanupProtocolStore {
         this.firestore,
         credential.datasetId
       );
-      assertDatasetAvailable(datasetSnapshot.data() as TeamDataset | undefined, credential.datasetId);
+      requireDatasetSnapshot(datasetSnapshot, credential.datasetId);
       assertNoActiveDatasetMutation(activeMutation, credential.datasetId);
       transaction.set(
         cleanupCredentialRef(this.firestore, credential.datasetId, credential.credentialId),
-        credential
+        storedCredential
       );
     });
   }
@@ -108,44 +127,27 @@ export class FirestoreCleanupProtocolStore implements CleanupProtocolStore {
     decide: CleanupProtocolTransactionDecider<TResult>
   ): Promise<TResult> {
     return runTransaction(this.firestore, async transaction => {
-      const datasetSnapshot = await transaction.get(
-        datasetRef(this.firestore, request.datasetId)
-      );
+      const datasetSnapshot = await transaction.get(datasetRef(this.firestore, request.datasetId));
       const activeDatasetMutation = await readActiveDatasetMutation(
         transaction,
         this.firestore,
         request.datasetId
       );
-      assertDatasetAvailable(
-        datasetSnapshot.data() as TeamDataset | undefined,
-        request.datasetId
-      );
+      requireDatasetSnapshot(datasetSnapshot, request.datasetId);
 
-      const authorizationDeviceSnapshot =
-        request.authorizationDeviceId === undefined
-          ? undefined
-          : await transaction.get(
-              deviceRef(this.firestore, request.datasetId, request.authorizationDeviceId)
-            );
-      const authorizationCapabilitySnapshot =
-        request.authorizationDeviceId === undefined
-          ? undefined
-          : await transaction.get(
-              publicCleanupDeviceRef(
-                this.firestore,
-                request.datasetId,
-                request.authorizationDeviceId
-              )
-            );
+      const authorization = await readJoinedCleanupAuthorization(
+        transaction,
+        this.firestore,
+        request.datasetId,
+        request.authorizationDeviceId
+      );
       const targetDeviceSnapshot =
         request.targetDeviceId === undefined
           ? undefined
           : await transaction.get(
               deviceRef(this.firestore, request.datasetId, request.targetDeviceId)
             );
-      const cursorSnapshot = await transaction.get(
-        cursorRef(this.firestore, request.datasetId)
-      );
+      const cursorSnapshot = await transaction.get(cursorRef(this.firestore, request.datasetId));
       const candidateSnapshots: DocumentSnapshot[] = [];
       for (const target of request.targets ?? []) {
         candidateSnapshots.push(
@@ -162,44 +164,56 @@ export class FirestoreCleanupProtocolStore implements CleanupProtocolStore {
 
       const plan = decide({
         ...(activeDatasetMutation === undefined ? {} : { activeDatasetMutation }),
-        ...(authorizationDeviceSnapshot?.exists()
-          ? {
-              authorizationDevice:
-                authorizationDeviceSnapshot.data() as JoinedDeviceIdentity,
-            }
-          : {}),
-        ...(authorizationCapabilitySnapshot?.exists()
-          ? {
-              authorizationCapability:
-                authorizationCapabilitySnapshot.data() as CleanupCapabilityProjection,
-            }
-          : {}),
+        ...(authorization.authorizationDevice === undefined
+          ? {}
+          : { authorizationDevice: authorization.authorizationDevice }),
+        ...(authorization.authorizationCapability === undefined
+          ? {}
+          : { authorizationCapability: authorization.authorizationCapability }),
         ...(targetDeviceSnapshot?.exists()
           ? { targetDevice: targetDeviceSnapshot.data() as JoinedDeviceIdentity }
           : {}),
-        currentCursor:
-          (cursorSnapshot.data() as FirestoreCursorMetadata | undefined)?.currentCursor ?? 0,
+        currentCursor: readCurrentCursor(cursorSnapshot),
         candidates: (request.targets ?? []).map((target, index) => ({
           target,
-          document: candidateSnapshots[index]?.data() as CanonicalSyncDocument | undefined,
+          document: candidateSnapshots[index]?.exists()
+            ? fromFirestoreCanonicalDocument(
+                candidateSnapshots[index]!.data() as CanonicalSyncDocument
+              )
+            : undefined,
         })),
       });
 
       for (const device of plan.devicesToWrite) {
-        transaction.set(
-          deviceRef(this.firestore, request.datasetId, device.deviceId),
-          device
-        );
+        const revocationEventId =
+          plan.event?.eventType === 'device-revocation' &&
+          plan.event.targetDeviceId === device.deviceId
+            ? plan.event.eventId
+            : undefined;
+        transaction.set(deviceRef(this.firestore, request.datasetId, device.deviceId), {
+          ...device,
+          ...(revocationEventId === undefined ? {} : { revocationEventId }),
+        });
       }
       for (const deviceId of plan.cleanupAuthorityDeviceIdsToClear) {
-        transaction.delete(
-          cleanupAuthorityClaimRef(this.firestore, request.datasetId, deviceId)
-        );
-        transaction.delete(
-          publicCleanupDeviceRef(this.firestore, request.datasetId, deviceId)
-        );
+        transaction.delete(cleanupAuthorityClaimRef(this.firestore, request.datasetId, deviceId));
+        transaction.delete(publicCleanupDeviceRef(this.firestore, request.datasetId, deviceId));
       }
+      const changeCursorByDocument = new Map(
+        plan.changesToAppend.map(change => [
+          `${change.documentType}:${change.documentId}`,
+          change.cursor,
+        ])
+      );
       for (const document of plan.documentsToWrite) {
+        const lastChangeCursor = changeCursorByDocument.get(
+          `${document.documentType}:${document.documentId}`
+        );
+        if (lastChangeCursor === undefined) {
+          throw new Error(
+            `Canonical cleanup write ${document.documentType}:${document.documentId} is missing its change publication.`
+          );
+        }
         transaction.set(
           canonicalDocumentRef(
             this.firestore,
@@ -207,13 +221,13 @@ export class FirestoreCleanupProtocolStore implements CleanupProtocolStore {
             document.documentType,
             document.documentId
           ),
-          document
+          toFirestoreCanonicalDocument(document, lastChangeCursor)
         );
       }
       for (const change of plan.changesToAppend) {
         transaction.set(
           changeRef(this.firestore, request.datasetId, change.cursor),
-          change
+          toFirestoreCanonicalChange(change)
         );
       }
       if (plan.nextCursor !== undefined) {
@@ -226,30 +240,6 @@ export class FirestoreCleanupProtocolStore implements CleanupProtocolStore {
       }
       return plan.result;
     });
-  }
-}
-
-async function readActiveDatasetMutation(
-  transaction: Transaction,
-  firestore: Firestore,
-  datasetId: string
-): Promise<DatasetMutationLock | undefined> {
-  const restoreLockSnapshot = await transaction.get(
-    operationLockRef(firestore, datasetId, 'restore')
-  );
-  const membershipResetLockSnapshot = await transaction.get(
-    operationLockRef(firestore, datasetId, 'membership-reset')
-  );
-  return restoreLockSnapshot.exists()
-    ? 'restore'
-    : membershipResetLockSnapshot.exists()
-      ? 'membership-reset'
-      : undefined;
-}
-
-function assertDatasetAvailable(dataset: TeamDataset | undefined, datasetId: string): void {
-  if (!dataset) {
-    throw new Error(`Remote sync dataset not found: ${datasetId}`);
   }
 }
 
@@ -275,74 +265,5 @@ function writeDestructiveEvent(
       ? sharedCleanupEventRef(firestore, datasetId, event.eventId)
       : sharedDeviceRevocationEventRef(firestore, datasetId, event.eventId),
     event
-  );
-}
-
-function datasetRef(firestore: Firestore, datasetId: string) {
-  return doc(firestore, DATASETS, datasetId);
-}
-
-function operationLockRef(
-  firestore: Firestore,
-  datasetId: string,
-  kind: DatasetMutationLock
-) {
-  return doc(
-    datasetRef(firestore, datasetId),
-    METADATA,
-    kind === 'restore' ? RESTORE_LOCK : MEMBERSHIP_RESET_LOCK
-  );
-}
-
-function cursorRef(firestore: Firestore, datasetId: string) {
-  return doc(datasetRef(firestore, datasetId), METADATA, CURSOR);
-}
-
-function deviceRef(firestore: Firestore, datasetId: string, deviceId: string) {
-  return doc(datasetRef(firestore, datasetId), DEVICES, deviceId);
-}
-
-function cleanupCredentialRef(firestore: Firestore, datasetId: string, credentialId: string) {
-  return doc(datasetRef(firestore, datasetId), CLEANUP_CREDENTIALS, credentialId);
-}
-
-function cleanupAuthorityClaimRef(firestore: Firestore, datasetId: string, deviceId: string) {
-  return doc(datasetRef(firestore, datasetId), CLEANUP_AUTHORITY_CLAIMS, deviceId);
-}
-
-function publicCleanupDeviceRef(firestore: Firestore, datasetId: string, deviceId: string) {
-  return doc(datasetRef(firestore, datasetId), PUBLIC_CLEANUP_DEVICES, deviceId);
-}
-
-function canonicalDocumentRef(
-  firestore: Firestore,
-  datasetId: string,
-  documentType: string,
-  documentId: string
-) {
-  return doc(datasetRef(firestore, datasetId), DOCUMENTS, `${documentType}_${documentId}`);
-}
-
-function changeRef(firestore: Firestore, datasetId: string, cursor: number) {
-  return doc(datasetRef(firestore, datasetId), CHANGES, cursor.toString().padStart(16, '0'));
-}
-
-function datasetEventRef(firestore: Firestore, datasetId: string, eventId: string) {
-  return doc(datasetRef(firestore, datasetId), EVENTS, eventId);
-}
-
-function sharedCleanupEventRef(firestore: Firestore, datasetId: string, eventId: string) {
-  return doc(datasetRef(firestore, datasetId), SHARED_CLEANUP_EVENTS, eventId);
-}
-
-function sharedDeviceRevocationEventRef(
-  firestore: Firestore,
-  datasetId: string,
-  eventId: string
-) {
-  return doc(
-    datasetRef(firestore, datasetId),
-    SHARED_DEVICE_REVOCATION_EVENTS,
-    eventId
   );
 }

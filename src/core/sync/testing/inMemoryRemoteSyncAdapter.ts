@@ -10,6 +10,7 @@ import type {
   CreateDatasetInput,
   CreateJoinCredentialInput,
   DatasetCleanupCredential,
+  DatasetOperatorClient,
   DeprovisionCleanupAuthorityInput,
   DatasetHealth,
   DatasetEventRecord,
@@ -26,12 +27,14 @@ import type {
   PullChangesInput,
   PullChangesResult,
   PortableDatasetSnapshot,
+  PortableDatasetSnapshotSummary,
   PreviewRejoinRecoveryBatchInput,
   PreviewRejoinRecoveryBatchServerLocalInput,
   ProvisionCleanupAuthorityInput,
   PushDocumentsInput,
   PushDocumentsResult,
-  RemoteSyncAdapter,
+  ScoutRemoteSyncClient,
+  ServerLocalRecoveryClient,
   RejoinRecoveryBatch,
   RejoinRecoveryPreview,
   ReconsiderRejectedRejoinEntriesInput,
@@ -52,10 +55,7 @@ import type {
 } from '../types';
 import {
   createSharedRestoreEvent,
-  selectCleanupCapableDevices,
-  selectRecentCleanupEvents,
-  selectRecentDeviceRevocationEvents,
-  selectRecentRestoreEvents,
+  projectJoinedDatasetOverview,
   type CleanupCapabilityProjection,
 } from '../datasetOverview';
 import { RemoteSyncDeviceNotJoinedError, RemoteSyncDeviceRevokedError } from '../remoteSyncErrors';
@@ -98,11 +98,15 @@ interface InMemoryDatasetState
   cursor: number;
 }
 
-export function createInMemoryRemoteSyncAdapter(): RemoteSyncAdapter {
+export function createInMemoryRemoteSyncAdapter(): ScoutRemoteSyncClient &
+  DatasetOperatorClient &
+  ServerLocalRecoveryClient {
   return new InMemoryRemoteSyncAdapter();
 }
 
-class InMemoryRemoteSyncAdapter implements RemoteSyncAdapter {
+class InMemoryRemoteSyncAdapter
+  implements ScoutRemoteSyncClient, DatasetOperatorClient, ServerLocalRecoveryClient
+{
   private readonly datasets = new Map<string, InMemoryDatasetState>();
   private readonly officialSyncProtocol = new OfficialSyncProtocol(
     new InMemoryCanonicalDocumentCommitStore(datasetId => this.requireDataset(datasetId)),
@@ -116,6 +120,9 @@ class InMemoryRemoteSyncAdapter implements RemoteSyncAdapter {
         for (const deviceId of deviceIds) {
           dataset.cleanupCapabilities.delete(deviceId);
         }
+      },
+      recordDatasetEvent: (datasetId, event) => {
+        this.requireDataset(datasetId).events.push(structuredClone(event));
       },
     }),
     new InMemoryCleanupProtocolStore({
@@ -199,6 +206,12 @@ class InMemoryRemoteSyncAdapter implements RemoteSyncAdapter {
     snapshotId: string
   ): Promise<PortableDatasetSnapshot> {
     return this.officialSyncProtocol.getPortableDatasetSnapshotServerLocal(datasetId, snapshotId);
+  }
+
+  async listPortableDatasetSnapshotsServerLocal(
+    datasetId: string
+  ): Promise<PortableDatasetSnapshotSummary[]> {
+    return this.officialSyncProtocol.listPortableDatasetSnapshotsServerLocal(datasetId);
   }
 
   async restorePortableDatasetSnapshotServerLocal(
@@ -346,32 +359,18 @@ class InMemoryRemoteSyncAdapter implements RemoteSyncAdapter {
       throw new Error(`Remote sync device is not joined to dataset ${input.datasetId}.`);
     }
 
-    return {
-      datasetId: input.datasetId,
-      summary: {
-        documentCount: dataset.currentDocuments.size,
-        joinedDeviceCount: [...dataset.devices.values()].filter(
-          identity => identity.revokedAt === undefined
-        ).length,
-        currentCursor: dataset.cursor,
-        createdAt: dataset.dataset.createdAt,
-        lastChangedAt: dataset.changes.at(-1)?.changedAt,
-      },
-      joinedDevices: [...dataset.devices.values()]
-        .filter(identity => identity.revokedAt === undefined)
-        .map(identity => ({ deviceId: identity.deviceId, displayName: identity.displayName }))
-        .sort((left, right) => left.displayName.localeCompare(right.displayName)),
-      cleanupCapableDevices: selectCleanupCapableDevices(
-        [...dataset.devices.values()],
-        [...dataset.cleanupCapabilities.values()]
-      ),
-      recentCleanupEvents: selectRecentCleanupEvents(dataset.sharedCleanupEvents),
-      recentDeviceRevocationEvents: selectRecentDeviceRevocationEvents(
-        dataset.sharedDeviceRevocationEvents
-      ),
-      recentRestoreEvents: selectRecentRestoreEvents(dataset.sharedRestoreEvents),
+    return projectJoinedDatasetOverview({
+      dataset: dataset.dataset,
+      documentCount: dataset.currentDocuments.size,
+      currentCursor: dataset.cursor,
+      devices: [...dataset.devices.values()],
+      cleanupCapabilities: [...dataset.cleanupCapabilities.values()],
+      changes: dataset.changes,
+      sharedCleanupEvents: dataset.sharedCleanupEvents,
+      sharedDeviceRevocationEvents: dataset.sharedDeviceRevocationEvents,
+      sharedRestoreEvents: dataset.sharedRestoreEvents,
       checkedAt: Date.now(),
-    };
+    });
   }
 
   private requireDataset(datasetId: string): InMemoryDatasetState {

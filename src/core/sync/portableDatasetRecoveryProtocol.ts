@@ -1,4 +1,9 @@
 import { createCanonicalDocumentKey } from './canonicalDocumentIdentity';
+import {
+  assertPortableDatasetSnapshotIdentity,
+  assertPortableDatasetSnapshotSize,
+  decodePortableDatasetSnapshot,
+} from './portableDatasetSnapshot';
 import type {
   BackupDatasetEventRecord,
   CanonicalSyncChange,
@@ -6,6 +11,7 @@ import type {
   CreatePortableDatasetSnapshotServerLocalInput,
   DatasetActorIdentity,
   PortableDatasetSnapshot,
+  PortableDatasetSnapshotSummary,
   RestoreDatasetEventRecord,
   RestorePortableDatasetSnapshotServerLocalInput,
   ServerLocalRestoreResult,
@@ -17,6 +23,11 @@ export type PortableDatasetRecoveryCurrent =
   | {
       kind: 'present';
       dataset: TeamDataset;
+      cursor: number;
+      documents: readonly CanonicalSyncDocument[];
+    }
+  | {
+      kind: 'partial';
       cursor: number;
       documents: readonly CanonicalSyncDocument[];
     }
@@ -55,6 +66,7 @@ export interface PortableDatasetRecoveryStore {
     datasetId: string,
     execute: (session: PortableDatasetRecoverySession) => Promise<TResult>
   ): Promise<TResult>;
+  listSnapshots(datasetId: string): Promise<readonly PortableDatasetSnapshotSummary[]>;
   readSnapshot(datasetId: string, snapshotId: string): Promise<PortableDatasetSnapshot | undefined>;
 }
 
@@ -81,8 +93,18 @@ export class ServerLocalRestoreFailedError extends Error {
   }
 }
 
+const EMERGENCY_OVERRIDE_TTL_MS = 5 * 60 * 1_000;
+const MAX_ACTIVE_EMERGENCY_OVERRIDE_CHALLENGES = 128;
+
+interface EmergencyOverrideChallenge {
+  token: string;
+  contextDigest: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
 export class PortableDatasetRecoveryProtocol {
-  private readonly overrideChallenges = new Map<string, string>();
+  private readonly overrideChallenges = new Map<string, EmergencyOverrideChallenge>();
 
   constructor(
     private readonly store: PortableDatasetRecoveryStore,
@@ -93,10 +115,11 @@ export class PortableDatasetRecoveryProtocol {
     input: CreatePortableDatasetSnapshotServerLocalInput
   ): Promise<PortableDatasetSnapshot> {
     return this.store.withSession('snapshot', input.datasetId, async session => {
-      if (session.current.kind === 'absent') {
+      if (session.current.kind !== 'present') {
         throw new Error(`Remote sync dataset not found: ${input.datasetId}`);
       }
       const publication = this.createSnapshotPublication(input, session.current);
+      assertPortableDatasetSnapshotSize(publication.snapshot);
       await session.archiveSnapshot(publication);
       return publication.snapshot;
     });
@@ -107,16 +130,29 @@ export class PortableDatasetRecoveryProtocol {
     if (!snapshot) {
       throw new Error(`Portable dataset snapshot not found: ${snapshotId}`);
     }
-    assertPortableDatasetSnapshotMatchesDataset(snapshot, datasetId);
-    if (snapshot.snapshotId !== snapshotId) {
-      throw new Error(`Portable dataset snapshot identity does not match ${snapshotId}.`);
-    }
-    return structuredClone(snapshot);
+    assertPortableDatasetSnapshotIdentity(snapshot, datasetId, snapshotId);
+    return decodePortableDatasetSnapshot(snapshot);
+  }
+
+  async listSnapshots(datasetId: string): Promise<PortableDatasetSnapshotSummary[]> {
+    const snapshots = await this.store.listSnapshots(datasetId);
+    return snapshots
+      .map(snapshot => {
+        if (snapshot.datasetId !== datasetId) {
+          throw new Error('Portable dataset snapshot summary belongs to another Team dataset.');
+        }
+        return structuredClone(snapshot);
+      })
+      .sort(
+        (left, right) =>
+          right.createdAt - left.createdAt || left.snapshotId.localeCompare(right.snapshotId)
+      );
   }
 
   async restore(
     input: RestorePortableDatasetSnapshotServerLocalInput
   ): Promise<ServerLocalRestoreResult> {
+    assertPortableDatasetSnapshotIdentity(input.snapshot, input.datasetId);
     return this.store.withSession('restore', input.datasetId, async session => {
       const requiredDatasetName =
         session.current.kind === 'present'
@@ -125,8 +161,7 @@ export class PortableDatasetRecoveryProtocol {
       if (!input.warningAccepted || input.typedDatasetName !== requiredDatasetName) {
         return { status: 'confirmation-required', requiredDatasetName };
       }
-      assertPortableDatasetSnapshotMatchesDataset(input.snapshot, input.datasetId);
-
+      const reason = normalizeOptionalRecoveryReason(input.reason);
       let safetySnapshot: PortableDatasetSnapshot | undefined;
       if (session.current.kind === 'present') {
         const safetyPublication = this.createSnapshotPublication(
@@ -141,21 +176,47 @@ export class PortableDatasetRecoveryProtocol {
         safetySnapshot = safetyPublication.snapshot;
         try {
           await session.archiveSnapshot(safetyPublication);
+          this.overrideChallenges.delete(input.datasetId);
         } catch (error) {
           safetySnapshot = undefined;
-          const challengeKey = `${input.datasetId}:${input.snapshot.snapshotId}`;
-          const existingChallenge = this.overrideChallenges.get(challengeKey);
-          if (!input.emergencyOverrideToken || input.emergencyOverrideToken !== existingChallenge) {
-            const emergencyOverrideToken = this.runtime.randomId();
-            this.overrideChallenges.set(challengeKey, emergencyOverrideToken);
+          const challengeNow = this.runtime.now();
+          const contextDigest = await createEmergencyOverrideContextDigest({
+            datasetId: input.datasetId,
+            snapshot: input.snapshot,
+            current: session.current,
+            actorDeviceId: input.actorDeviceId,
+            actorDisplayName: input.actorDisplayName,
+            typedDatasetName: input.typedDatasetName,
+            reason,
+          });
+          const existingChallenge = this.overrideChallenges.get(input.datasetId);
+          const overrideAccepted =
+            input.emergencyOverrideToken !== undefined &&
+            existingChallenge !== undefined &&
+            existingChallenge.expiresAt > challengeNow &&
+            existingChallenge.contextDigest === contextDigest &&
+            existingChallenge.token === input.emergencyOverrideToken;
+          if (!overrideAccepted) {
+            const challenge = this.issueEmergencyOverrideChallenge(
+              input.datasetId,
+              contextDigest,
+              challengeNow
+            );
             return {
               status: 'emergency-override-required',
               safetySnapshotError:
                 error instanceof Error ? error.message : 'Pre-restore safety snapshot failed.',
-              emergencyOverrideToken,
+              emergencyOverrideToken: challenge.token,
+              emergencyOverrideExpiresAt: challenge.expiresAt,
             };
           }
+
+          // Consume before any restore publication begins. A failed publication
+          // therefore cannot leave a replayable destructive capability behind.
+          this.overrideChallenges.delete(input.datasetId);
         }
+      } else {
+        this.overrideChallenges.delete(input.datasetId);
       }
 
       try {
@@ -163,13 +224,13 @@ export class PortableDatasetRecoveryProtocol {
           datasetId: input.datasetId,
           snapshot: input.snapshot,
           currentDocuments:
-            session.current.kind === 'present' ? [...session.current.documents] : [],
-          currentCursor: session.current.kind === 'present' ? session.current.cursor : 0,
+            session.current.kind === 'absent' ? [] : [...session.current.documents],
+          currentCursor: session.current.kind === 'absent' ? 0 : session.current.cursor,
           actorDeviceId: input.actorDeviceId,
           actorDisplayName: input.actorDisplayName,
           occurredAt: this.runtime.now(),
           eventId: this.runtime.randomId(),
-          ...(input.reason === undefined ? {} : { reason: input.reason }),
+          ...(reason === undefined ? {} : { reason }),
         });
         const sharedEvent: SharedRestoreEvent = {
           eventId: plan.event.eventId,
@@ -188,7 +249,7 @@ export class PortableDatasetRecoveryProtocol {
           event: plan.event,
           sharedEvent,
         });
-        this.overrideChallenges.delete(`${input.datasetId}:${input.snapshot.snapshotId}`);
+        this.overrideChallenges.delete(input.datasetId);
         return {
           status: 'restored',
           restoredDocuments: plan.restoredDocuments.map(document => structuredClone(document)),
@@ -243,26 +304,106 @@ export class PortableDatasetRecoveryProtocol {
       },
     };
   }
+
+  private issueEmergencyOverrideChallenge(
+    datasetId: string,
+    contextDigest: string,
+    now: number
+  ): EmergencyOverrideChallenge {
+    for (const [existingDatasetId, challenge] of this.overrideChallenges) {
+      if (challenge.expiresAt <= now) {
+        this.overrideChallenges.delete(existingDatasetId);
+      }
+    }
+    while (this.overrideChallenges.size >= MAX_ACTIVE_EMERGENCY_OVERRIDE_CHALLENGES) {
+      const oldest = [...this.overrideChallenges.entries()].sort(
+        ([leftDatasetId, left], [rightDatasetId, right]) =>
+          left.createdAt - right.createdAt || leftDatasetId.localeCompare(rightDatasetId)
+      )[0];
+      if (!oldest) break;
+      this.overrideChallenges.delete(oldest[0]);
+    }
+
+    const challenge: EmergencyOverrideChallenge = {
+      token: this.runtime.randomId(),
+      contextDigest,
+      createdAt: now,
+      expiresAt: now + EMERGENCY_OVERRIDE_TTL_MS,
+    };
+    this.overrideChallenges.set(datasetId, challenge);
+    return challenge;
+  }
 }
 
-function assertPortableDatasetSnapshotMatchesDataset(
-  snapshot: PortableDatasetSnapshot,
-  datasetId: string
-): void {
-  const documentKeys = new Set<string>();
-  const hasInvalidDocument = snapshot.documents.some(document => {
-    const key = createCanonicalDocumentKey(document.documentType, document.documentId);
-    const duplicate = documentKeys.has(key);
-    documentKeys.add(key);
-    return document.datasetId !== datasetId || duplicate;
+async function createEmergencyOverrideContextDigest(input: {
+  datasetId: string;
+  snapshot: PortableDatasetSnapshot;
+  current: PortableDatasetRecoveryCurrent;
+  actorDeviceId: string;
+  actorDisplayName: string;
+  typedDatasetName: string;
+  reason?: string;
+}): Promise<string> {
+  const current =
+    input.current.kind === 'present'
+      ? {
+          kind: input.current.kind,
+          dataset: input.current.dataset,
+          cursor: input.current.cursor,
+          documents: sortCanonicalDocuments(input.current.documents),
+        }
+      : input.current.kind === 'partial'
+        ? {
+            kind: input.current.kind,
+            cursor: input.current.cursor,
+            documents: sortCanonicalDocuments(input.current.documents),
+          }
+        : { kind: input.current.kind };
+  const serialized = stableJsonStringify({
+    datasetId: input.datasetId,
+    snapshot: input.snapshot,
+    current,
+    actor: {
+      actorDeviceId: input.actorDeviceId,
+      actorDisplayName: input.actorDisplayName,
+    },
+    typedDatasetName: input.typedDatasetName,
+    reason: input.reason ?? null,
   });
-  if (
-    snapshot.protocolVersion !== 1 ||
-    snapshot.dataset.datasetId !== datasetId ||
-    hasInvalidDocument
-  ) {
-    throw new Error('Portable dataset snapshot does not match the target Team dataset.');
-  }
+  const digest = await globalThis.crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(serialized)
+  );
+  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function sortCanonicalDocuments(
+  documents: readonly CanonicalSyncDocument[]
+): CanonicalSyncDocument[] {
+  return [...documents].sort((left, right) =>
+    createCanonicalDocumentKey(left.documentType, left.documentId).localeCompare(
+      createCanonicalDocumentKey(right.documentType, right.documentId)
+    )
+  );
+}
+
+function stableJsonStringify(value: unknown): string {
+  const normalize = (child: unknown): unknown => {
+    if (Array.isArray(child)) return child.map(normalize);
+    if (typeof child !== 'object' || child === null) return child;
+    return Object.fromEntries(
+      Object.entries(child as Record<string, unknown>)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, nested]) => [key, normalize(nested)])
+    );
+  };
+  return JSON.stringify(normalize(value));
+}
+
+function normalizeOptionalRecoveryReason(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const normalized = value.trim();
+  return normalized.length > 0 ? normalized : undefined;
 }
 
 function createPortableDatasetRestorePlan(
@@ -276,7 +417,7 @@ function createPortableDatasetRestorePlan(
     reason?: string;
   }
 ): PortableDatasetRestorePlan {
-  assertPortableDatasetSnapshotMatchesDataset(input.snapshot, input.datasetId);
+  assertPortableDatasetSnapshotIdentity(input.snapshot, input.datasetId);
   const currentDocuments = new Map(
     input.currentDocuments.map(document => [
       createCanonicalDocumentKey(document.documentType, document.documentId),
@@ -310,6 +451,7 @@ function createPortableDatasetRestorePlan(
       updatedAt: input.occurredAt,
       updatedByDeviceId: input.actorDeviceId,
       tombstone: desired?.tombstone ?? true,
+      payload: !desired || desired.tombstone ? null : structuredClone(desired.payload),
     };
     cursor += 1;
     restoredDocuments.push(document);
@@ -321,6 +463,7 @@ function createPortableDatasetRestorePlan(
       revision: document.revision,
       changedAt: input.occurredAt,
       operation: document.tombstone ? 'tombstone' : 'upsert',
+      authoritativeReplacement: { kind: 'restore', sourceId: input.eventId },
       document,
     });
   }

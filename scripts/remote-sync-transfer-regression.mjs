@@ -23,6 +23,16 @@ const vite = await createServer({
 });
 
 try {
+  const { configureSupportedRemoteSyncBackend } = await vite.ssrLoadModule(
+    '/src/core/sync/supportedRemoteSyncBackend.ts'
+  );
+  const { firebaseSupportedRemoteSyncBackend } = await vite.ssrLoadModule(
+    '/src/core/sync/firebase/firebaseSupportedBackend.ts'
+  );
+  const { createFirebaseBackendConnection } = await vite.ssrLoadModule(
+    '/src/core/sync/firebase/firebaseArtifactCodec.ts'
+  );
+  configureSupportedRemoteSyncBackend(firebaseSupportedRemoteSyncBackend);
   const {
     createRemoteSyncConnection,
     loadRemoteSyncConnection,
@@ -45,14 +55,13 @@ try {
   saveRemoteSyncConnection(
     createRemoteSyncConnection(
       {
-        protocolVersion: 1,
-        backend: 'firebase',
         datasetId: 'transfer-regression-dataset',
         datasetName: 'Transfer regression dataset',
         credentialId: 'join-credential',
         credentialSecret: 'join-secret',
-        firebase: { projectId: 'transfer-regression-project' },
-        recommendedDefaults: { queueMode: 'local-first' },
+        supportedBackend: createFirebaseBackendConnection({
+          firebase: { projectId: 'transfer-regression-project' },
+        }),
       },
       { deviceDisplayName: 'Transfer regression device' }
     )

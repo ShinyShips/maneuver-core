@@ -1,4 +1,4 @@
-import { db, maintainScoutingEntryReplica } from '@/core/db/database';
+import { archiveScoutingEntryReplica, db } from '@/core/db/database';
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
 import {
   loadRemoteSyncConnection,
@@ -25,12 +25,15 @@ export { createEventSyncScope, eventSyncScopeIncludes } from './eventSyncScopeMo
 export type { EventSyncScope } from './eventSyncScopeModel';
 
 export interface EventSyncScopeChangeOptions {
-  confirmDiscardUnsyncedWrites?: boolean;
+  confirmation?: string;
   connection?: RemoteSyncConnection;
 }
 
 export interface EventSyncScopeChangeResult {
   status: 'applied' | 'confirmation-required';
+  /** In-memory snapshot of the reviewed impact. Never persist or log it. */
+  confirmation?: string;
+  reviewChanged?: boolean;
   previousScope: EventSyncScope;
   nextScope: EventSyncScope;
   prunableRecordCount: number;
@@ -45,7 +48,7 @@ export interface EventSyncScopeChangePlan {
   nextScope: EventSyncScope;
   localEntries: ScoutingEntryBase<Record<string, unknown>>[];
   prunableEntries: ScoutingEntryBase<Record<string, unknown>>[];
-  discardedQueueItemIds: string[];
+  discardedQueueItems: MatchScoutingQueueItem[];
   unsyncedWriteCount: number;
   scopeWasWidened: boolean;
 }
@@ -66,16 +69,34 @@ export async function updateEventSyncScope(
 ): Promise<EventSyncScopeChangeResult> {
   const plan = await planEventSyncScopeChange(eventKeys, options.connection);
 
-  if (plan.unsyncedWriteCount > 0 && !options.confirmDiscardUnsyncedWrites) {
-    return {
-      status: 'confirmation-required',
-      ...createEventSyncScopeChangeResultBase(plan),
-      prunedRecordCount: 0,
-      discardedQueueCount: 0,
-    };
-  }
+  return reviewScopeDiscard(plan, options.confirmation) ?? applyEventSyncScopeChangePlan(plan);
+}
 
-  return applyEventSyncScopeChangePlan(plan);
+export function reviewScopeDiscard(
+  plan: EventSyncScopeChangePlan,
+  reviewed: string | undefined,
+  mode: 'joined' | 'joining' = 'joined'
+): EventSyncScopeChangeResult | undefined {
+  if (!plan.unsyncedWriteCount) return;
+  // Join retries generate a fresh candidate device ID before admission.
+  const confirmation = JSON.stringify([
+    plan.connection.datasetId,
+    mode === 'joined' ? plan.connection.deviceId : null,
+    plan.previousScope,
+    plan.nextScope,
+    plan.prunableEntries,
+    plan.discardedQueueItems.map(item => [item.id, item.writeToken ?? item.document]),
+    plan.unsyncedWriteCount,
+  ]);
+  if (reviewed === confirmation) return;
+  return {
+    status: 'confirmation-required',
+    confirmation,
+    reviewChanged: reviewed !== undefined,
+    ...createEventSyncScopeChangeResultBase(plan),
+    prunedRecordCount: 0,
+    discardedQueueCount: 0,
+  };
 }
 
 export async function planEventSyncScopeChange(
@@ -116,7 +137,7 @@ export async function planEventSyncScopeChange(
     nextScope,
     localEntries,
     prunableEntries,
-    discardedQueueItemIds: discardedQueueItems.map(item => item.id),
+    discardedQueueItems,
     unsyncedWriteCount: unsyncedDocumentIds.size,
     scopeWasWidened: isScopeWider(previousScope, nextScope),
   };
@@ -126,26 +147,35 @@ export async function applyEventSyncScopeChangePlan(
   plan: EventSyncScopeChangePlan,
   connection: RemoteSyncConnection = plan.connection
 ): Promise<EventSyncScopeChangeResult> {
-  if (plan.discardedQueueItemIds.length > 0) {
-    canonicalDocumentQueue.acknowledge(plan.discardedQueueItemIds);
+  if (plan.prunableEntries.length) {
+    // Recheck inside the deletion transaction, including after async join admission.
+    const expected = new Map(plan.prunableEntries.map(entry => [entry.id, JSON.stringify(entry)]));
+    await archiveScoutingEntryReplica([...expected.keys()], entries => {
+      if (entries.some(entry => JSON.stringify(entry) !== expected.get(entry.id))) {
+        throw new Error('Local records changed. Review the scope change again.');
+      }
+    });
   }
-
-  await maintainScoutingEntryReplica(
-    plan.prunableEntries.map(entry => ({ operation: 'delete', documentId: entry.id }))
-  );
+  if (plan.discardedQueueItems.length) {
+    canonicalDocumentQueue.acknowledgeUnchanged(plan.discardedQueueItems);
+  }
   forgetRemoteSyncDocuments(
     connection.datasetId,
     plan.prunableEntries.map(entry => entry.id)
   );
 
+  if (plan.scopeWasWidened) {
+    resetSyncCursor(connection.datasetId);
+  }
+
+  // Publish the connection only after invalidating the old cursor. Connection
+  // listeners may start the next sync immediately.
   saveRemoteSyncConnection({
     ...connection,
     eventSyncScope: plan.nextScope,
   });
 
   if (plan.scopeWasWidened) {
-    resetSyncCursor(connection.datasetId);
-
     for (const entry of plan.localEntries) {
       if (
         !eventSyncScopeIncludes(plan.previousScope, entry.eventKey) &&
@@ -160,7 +190,7 @@ export async function applyEventSyncScopeChangePlan(
     status: 'applied',
     ...createEventSyncScopeChangeResultBase(plan),
     prunedRecordCount: plan.prunableEntries.length,
-    discardedQueueCount: plan.discardedQueueItemIds.length,
+    discardedQueueCount: plan.discardedQueueItems.length,
   };
 }
 

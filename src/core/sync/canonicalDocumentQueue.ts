@@ -1,13 +1,15 @@
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
 import {
   createScoutingEntrySyncDocumentCandidate,
-  createScoutingEntryTombstoneDocumentCandidate,
   shouldQueueScoutingEntryForConnection,
   type ScoutingEntrySyncDocument,
 } from './scoutingEntryDocuments';
 import { createCanonicalDocumentIdentity } from './canonicalDocumentIdentity';
 import { loadRemoteSyncConnection } from './remoteSyncConnection';
-import { markRemoteSyncDocumentUnsynced } from './remoteSyncDocumentStatus';
+import {
+  markRemoteSyncDocumentsSynced,
+  markRemoteSyncDocumentUnsynced,
+} from './remoteSyncDocumentStatus';
 import type { QueueHealth } from './types';
 
 export const CANONICAL_DOCUMENT_QUEUE_STORAGE_KEY = 'maneuver.remoteSync.canonicalDocumentQueue';
@@ -25,6 +27,8 @@ type ScoutingDocumentCandidate = Omit<
 
 interface CanonicalDocumentQueueItemBase {
   id: string;
+  /** Absent only on entries persisted before version-aware acknowledgments. */
+  writeToken?: string;
   datasetId: string;
   deviceId: string;
   documentId: string;
@@ -34,7 +38,7 @@ interface CanonicalDocumentQueueItemBase {
 
 export interface MatchScoutingQueueItem extends CanonicalDocumentQueueItemBase {
   documentType: 'match-scouting-entry';
-  operation: 'upsert' | 'tombstone';
+  operation: 'upsert';
   document: ScoutingDocumentCandidate;
 }
 
@@ -47,8 +51,8 @@ export interface ScoutProfileQueueItem extends CanonicalDocumentQueueItemBase {
 export type CanonicalDocumentQueueItem = MatchScoutingQueueItem | ScoutProfileQueueItem;
 
 export type CanonicalDocumentQueueIntent =
-  | Omit<MatchScoutingQueueItem, 'id' | 'queuedAt' | 'attempts'>
-  | Omit<ScoutProfileQueueItem, 'id' | 'queuedAt' | 'attempts'>;
+  | Omit<MatchScoutingQueueItem, 'id' | 'writeToken' | 'queuedAt' | 'attempts'>
+  | Omit<ScoutProfileQueueItem, 'id' | 'writeToken' | 'queuedAt' | 'attempts'>;
 
 export interface CanonicalDocumentQueueFilter {
   datasetId?: string;
@@ -80,6 +84,7 @@ export interface CanonicalDocumentQueue {
   list(filter?: CanonicalDocumentQueueFilter): CanonicalDocumentQueueItem[];
   markAttempted(itemIds: readonly string[]): void;
   acknowledge(itemIds: readonly string[]): void;
+  acknowledgeUnchanged(items: readonly CanonicalDocumentQueueItem[]): void;
   discardDevice(datasetId: string, deviceId: string): void;
   getHealth(): QueueHealth;
   setHealth(health: QueueHealth): void;
@@ -144,6 +149,7 @@ export function createCanonicalDocumentQueue(
       const item: CanonicalDocumentQueueItem = {
         ...intent,
         id: createQueueItemId(intent),
+        writeToken: crypto.randomUUID(),
         queuedAt: now(),
         attempts: 0,
       } as CanonicalDocumentQueueItem;
@@ -172,6 +178,15 @@ export function createCanonicalDocumentQueue(
       const ids = new Set(itemIds);
       const state = load();
       state.items = state.items.filter(item => !ids.has(item.id));
+      save(state);
+    },
+    acknowledgeUnchanged(items) {
+      const acknowledged = new Map(items.map(item => [item.id, item]));
+      const state = load();
+      state.items = state.items.filter(item => {
+        const previous = acknowledged.get(item.id);
+        return !previous || previous.writeToken !== item.writeToken || previous.queuedAt !== item.queuedAt;
+      });
       save(state);
     },
     discardDevice(datasetId, deviceId) {
@@ -234,13 +249,32 @@ export const canonicalDocumentQueue = createCanonicalDocumentQueue({
 export function enqueueScoutingEntryUpsert(
   entry: ScoutingEntryBase<Record<string, unknown>>
 ): void {
-  enqueueScoutingEntry(entry, 'upsert');
+  const connection = loadRemoteSyncConnection();
+  if (!connection) return;
+  markRemoteSyncDocumentUnsynced(connection.datasetId, entry.id);
+  if (!shouldQueueScoutingEntryForConnection(entry, connection.eventSyncScope)) return;
+  canonicalDocumentQueue.enqueue({
+    datasetId: connection.datasetId,
+    deviceId: connection.deviceId,
+    documentId: entry.id,
+    documentType: 'match-scouting-entry',
+    operation: 'upsert',
+    document: createScoutingEntrySyncDocumentCandidate(entry),
+  });
 }
 
-export function enqueueScoutingEntryTombstone(
-  entry: ScoutingEntryBase<Record<string, unknown>>
-): void {
-  enqueueScoutingEntry(entry, 'tombstone');
+export function discardQueuedScoutingEntry(documentId: string): void {
+  const connection = loadRemoteSyncConnection();
+  if (!connection) return;
+  const queued = canonicalDocumentQueue.list({
+    datasetId: connection.datasetId,
+    deviceId: connection.deviceId,
+    documentType: 'match-scouting-entry',
+  });
+  canonicalDocumentQueue.acknowledge(
+    queued.filter(item => item.documentId === documentId).map(item => item.id)
+  );
+  markRemoteSyncDocumentsSynced(connection.datasetId, [documentId]);
 }
 
 export function enqueueScoutProfileUpsert(scoutName: string): void {
@@ -255,27 +289,6 @@ export function enqueueScoutProfileUpsert(scoutName: string): void {
     documentType: 'scout-profile',
     operation: 'upsert',
     scoutName: normalizeDisplayName(scoutName),
-  });
-}
-
-function enqueueScoutingEntry(
-  entry: ScoutingEntryBase<Record<string, unknown>>,
-  operation: MatchScoutingQueueItem['operation']
-): void {
-  const connection = loadRemoteSyncConnection();
-  if (!connection) return;
-  markRemoteSyncDocumentUnsynced(connection.datasetId, entry.id);
-  if (!shouldQueueScoutingEntryForConnection(entry, connection.eventSyncScope)) return;
-  canonicalDocumentQueue.enqueue({
-    datasetId: connection.datasetId,
-    deviceId: connection.deviceId,
-    documentId: entry.id,
-    documentType: 'match-scouting-entry',
-    operation,
-    document:
-      operation === 'upsert'
-        ? createScoutingEntrySyncDocumentCandidate(entry)
-        : createScoutingEntryTombstoneDocumentCandidate(entry),
   });
 }
 
@@ -322,7 +335,7 @@ function parseLegacyScoutingQueue(raw: string | null): MatchScoutingQueueItem[] 
       typeof value.datasetId !== 'string' ||
       typeof value.deviceId !== 'string' ||
       typeof value.documentId !== 'string' ||
-      (value.operation !== 'upsert' && value.operation !== 'tombstone') ||
+      value.operation !== 'upsert' ||
       typeof value.queuedAt !== 'number' ||
       typeof value.attempts !== 'number' ||
       !isRecord(value.document)
@@ -385,6 +398,7 @@ function isCanonicalDocumentQueueItem(value: unknown): value is CanonicalDocumen
   if (
     !isRecord(value) ||
     typeof value.id !== 'string' ||
+    (value.writeToken !== undefined && typeof value.writeToken !== 'string') ||
     typeof value.datasetId !== 'string' ||
     typeof value.deviceId !== 'string' ||
     typeof value.documentId !== 'string' ||
@@ -393,7 +407,7 @@ function isCanonicalDocumentQueueItem(value: unknown): value is CanonicalDocumen
   )
     return false;
   return value.documentType === 'match-scouting-entry'
-    ? (value.operation === 'upsert' || value.operation === 'tombstone') && isRecord(value.document)
+    ? value.operation === 'upsert' && isRecord(value.document)
     : value.documentType === 'scout-profile' &&
         value.operation === 'upsert' &&
         typeof value.scoutName === 'string';

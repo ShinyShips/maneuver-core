@@ -1,7 +1,7 @@
-import { db } from '@/core/db/database';
+import { archiveScoutingEntryReplica, db } from '@/core/db/database';
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
-import { createCanonicalDocumentKey } from './canonicalDocumentIdentity';
-import { createRemoteSyncAdapterForConnection } from './remoteSyncAdapterFactory';
+import { createCanonicalDocumentKey, normalizeScoutProfileName } from './canonicalDocumentIdentity';
+import { createScoutRemoteSyncClientForConnection } from './remoteSyncClientFactory';
 import { loadRemoteSyncConnection, type RemoteSyncConnection } from './remoteSyncConnection';
 import {
   canonicalDocumentQueue,
@@ -11,15 +11,29 @@ import {
 import { createScoutingEntrySyncDocumentCandidate } from './scoutingEntryDocuments';
 import { createScoutProfileSyncDocumentCandidate } from './scoutProfileDocuments';
 import { getScoutProfileSyncPort } from './scoutProfileSyncPort';
+import { resetSyncCursor } from './remoteSyncCursor';
+import { serializeRecoveryRetryDocuments } from './rejoinRecoveryModel';
 import type {
   RejoinRecoveryBatch,
   RejoinRecoveryDocumentCandidate,
   RejoinRecoveryEntry,
-  RemoteSyncClientAdapter,
+  JoinedDatasetClient,
 } from './types';
 
 const REJOIN_RECOVERY_CONTEXT_KEY = 'maneuver.remoteSync.rejoinRecoveryContext';
 const REJOIN_RECOVERY_SUBMISSIONS_KEY = 'maneuver.remoteSync.rejoinRecoverySubmissions';
+const REJOIN_RECOVERY_PENDING_SUBMISSION_KEY = 'maneuver.remoteSync.rejoinRecoveryPendingSubmission';
+const RECOVERY_DOCUMENTS_PER_SUBMISSION = 5;
+
+interface PendingRecoverySubmission {
+  deviceId: string;
+  prepared: PreparedPostRejoinRecoveryBatch;
+  chunks: {
+    submissionId: string;
+    documents: RejoinRecoveryDocumentCandidate[];
+    batch?: RejoinRecoveryBatch;
+  }[];
+}
 
 export interface RevokedDeviceRecoveryContext {
   datasetId: string;
@@ -27,6 +41,8 @@ export interface RevokedDeviceRecoveryContext {
   detectedAt: number;
   queuedDocuments: RejoinRecoveryDocumentCandidate[];
   queuedScoutNames: string[];
+  localDataCapturedAt?: number;
+  replicaResetAt?: number;
 }
 
 export interface PreparedPostRejoinRecoveryBatch {
@@ -60,24 +76,26 @@ export function captureRejoinRecoveryContext(connection: RemoteSyncConnection): 
       document
     );
   }
-  for (const document of (canonicalDocumentQueue.list({
-    datasetId: connection.datasetId,
-    deviceId: connection.deviceId,
-    documentType: 'match-scouting-entry',
-  }) as MatchScoutingQueueItem[])
-    .map(item => item.document)) {
+  for (const document of (
+    canonicalDocumentQueue.list({
+      datasetId: connection.datasetId,
+      deviceId: connection.deviceId,
+      documentType: 'match-scouting-entry',
+    }) as MatchScoutingQueueItem[]
+  ).map(item => item.document)) {
     queuedDocuments.set(
       createCanonicalDocumentKey(document.documentType, document.documentId),
       document
     );
   }
   const queuedScoutNames = new Set(sameRevocation ? existing.queuedScoutNames : []);
-  for (const scoutName of (canonicalDocumentQueue.list({
-    datasetId: connection.datasetId,
-    deviceId: connection.deviceId,
-    documentType: 'scout-profile',
-  }) as ScoutProfileQueueItem[])
-    .map(item => item.scoutName)) {
+  for (const scoutName of (
+    canonicalDocumentQueue.list({
+      datasetId: connection.datasetId,
+      deviceId: connection.deviceId,
+      documentType: 'scout-profile',
+    }) as ScoutProfileQueueItem[]
+  ).map(item => item.scoutName)) {
     queuedScoutNames.add(scoutName);
   }
   const context: RevokedDeviceRecoveryContext = {
@@ -105,12 +123,42 @@ export function loadRejoinRecoveryContext(): RevokedDeviceRecoveryContext | null
 
 export async function preparePostRejoinRecoveryBatch(): Promise<PreparedPostRejoinRecoveryBatch> {
   const connection = loadRemoteSyncConnection();
+  if (connection) await preservePostRejoinRecoveryData(connection);
   const context = loadRejoinRecoveryContext();
   if (!connection || !context || connection.datasetId !== context.datasetId) {
     throw new Error('Rejoin the formerly connected Team dataset before preparing local recovery.');
   }
   if (connection.deviceId === context.revokedDeviceId) {
     throw new Error('Rejoin recovery requires a new joined device identity.');
+  }
+
+  return {
+    datasetId: context.datasetId,
+    revokedDeviceId: context.revokedDeviceId,
+    documents: context.queuedDocuments,
+  };
+}
+
+// Freeze revoked-period payloads before catch-up or scope pruning can replace local data.
+// The saved candidates remain independent of later canonical replication and user edits.
+let recoveryPreservation = Promise.resolve();
+
+export function preservePostRejoinRecoveryData(connection: RemoteSyncConnection): Promise<void> {
+  const operation = recoveryPreservation.catch(() => undefined).then(() =>
+    preserveAndIsolatePostRejoinRecoveryData(connection)
+  );
+  recoveryPreservation = operation;
+  return operation;
+}
+
+async function preserveAndIsolatePostRejoinRecoveryData(connection: RemoteSyncConnection): Promise<void> {
+  const context = loadRejoinRecoveryContext();
+  if (!context || context.datasetId !== connection.datasetId ||
+      context.revokedDeviceId === connection.deviceId || context.replicaResetAt !== undefined) return;
+
+  if (context.localDataCapturedAt !== undefined) {
+    await isolateRecoveryDocuments(context, connection);
+    return;
   }
 
   const documents = new Map<string, RejoinRecoveryDocumentCandidate>();
@@ -128,55 +176,213 @@ export async function preparePostRejoinRecoveryBatch(): Promise<PreparedPostRejo
   }
 
   const queuedScoutNames = new Set(
-    context.queuedScoutNames.map(name => name.normalize('NFKC').trim().toLowerCase())
+    context.queuedScoutNames.map(normalizeScoutProfileName)
   );
   for (const payload of await getScoutProfileSyncPort().loadAllProfiles()) {
     const wasQueued = queuedScoutNames.has(
-      payload.scout.name.normalize('NFKC').trim().toLowerCase()
+      normalizeScoutProfileName(payload.scout.name)
     );
     if (!wasQueued && payload.scout.lastUpdated < context.detectedAt) continue;
     const document = createScoutProfileSyncDocumentCandidate(payload);
     documents.set(createCanonicalDocumentKey(document.documentType, document.documentId), document);
   }
 
-  return {
-    datasetId: context.datasetId,
-    revokedDeviceId: context.revokedDeviceId,
-    documents: [...documents.values()],
+  const current = loadRejoinRecoveryContext();
+  if (!current || current.datasetId !== context.datasetId ||
+      current.revokedDeviceId !== context.revokedDeviceId || current.detectedAt !== context.detectedAt ||
+      current.localDataCapturedAt !== undefined) return;
+  const captured: RevokedDeviceRecoveryContext = {
+    ...context,
+    queuedDocuments: [...documents.values()],
+    localDataCapturedAt: Date.now(),
   };
+  window.localStorage.setItem(REJOIN_RECOVERY_CONTEXT_KEY, JSON.stringify(captured));
+  await isolateRecoveryDocuments(captured, connection);
+  window.dispatchEvent(new CustomEvent('remoteSyncRejoinRecoveryChanged'));
 }
 
-export async function submitPostRejoinRecoveryBatch(
-  adapterOverride?: RemoteSyncClientAdapter,
+async function isolateRecoveryDocuments(
+  context: RevokedDeviceRecoveryContext,
+  connection: RemoteSyncConnection
+): Promise<void> {
+  // The durable recovery copy is written first. Removing its live counterpart prevents a
+  // later ordinary correction/achievement from republishing an unapproved whole document.
+  const archiveCurrent = (
+    documents: RejoinRecoveryDocumentCandidate[],
+    keys: Set<string>
+  ): void => {
+    const current = loadRejoinRecoveryContext();
+    if (!current || current.datasetId !== context.datasetId ||
+        current.revokedDeviceId !== context.revokedDeviceId || current.detectedAt !== context.detectedAt) {
+      throw new Error('Recovery context changed before local data could be archived. Retry recovery.');
+    }
+    const saved = new Map(current.queuedDocuments.map(document => [
+      createCanonicalDocumentKey(document.documentType, document.documentId), document,
+    ]));
+    for (const document of documents) {
+      saved.set(createCanonicalDocumentKey(document.documentType, document.documentId), document);
+    }
+    // This callback runs inside the provider's read/delete transaction. A storage
+    // failure aborts deletion; no async gap permits a new version to be discarded.
+    window.localStorage.setItem(REJOIN_RECOVERY_CONTEXT_KEY, JSON.stringify({
+      ...current, queuedDocuments: [...saved.values()],
+    } satisfies RevokedDeviceRecoveryContext));
+    canonicalDocumentQueue.acknowledge(
+      canonicalDocumentQueue.list({ datasetId: context.datasetId })
+        .filter(item => keys.has(createCanonicalDocumentKey(item.documentType, item.documentId)))
+        .map(item => item.id)
+    );
+  };
+  const matchDocuments = context.queuedDocuments
+    .filter(document => document.documentType === 'match-scouting-entry');
+  await archiveScoutingEntryReplica(matchDocuments.map(document => document.documentId), entries => {
+    archiveCurrent(entries.map(createScoutingEntrySyncDocumentCandidate), new Set(matchDocuments.map(document =>
+      createCanonicalDocumentKey(document.documentType, document.documentId)
+    )));
+  });
+  for (const document of context.queuedDocuments) {
+    if (document.documentType === 'scout-profile') {
+      await getScoutProfileSyncPort().archiveProfile(document.documentId, payload => {
+        archiveCurrent(payload ? [createScoutProfileSyncDocumentCandidate(payload)] : [], new Set([
+          createCanonicalDocumentKey(document.documentType, document.documentId),
+        ]));
+      });
+    }
+  }
+  // Catch-up rebuilds affected identities from canonical state, including records whose
+  // last trusted revision predates this device's cursor. Held submissions stay separate.
+  resetSyncCursor(connection.datasetId);
+  const current = loadRejoinRecoveryContext();
+  if (!current || current.datasetId !== context.datasetId ||
+      current.revokedDeviceId !== context.revokedDeviceId ||
+      current.detectedAt !== context.detectedAt) return;
+  window.localStorage.setItem(REJOIN_RECOVERY_CONTEXT_KEY, JSON.stringify({
+    ...current,
+    replicaResetAt: Date.now(),
+  } satisfies RevokedDeviceRecoveryContext));
+}
+
+let recoverySubmission = Promise.resolve<RejoinRecoveryBatch[]>([]);
+const inFlightRecoverySubmissions = new Map<string, Promise<RejoinRecoveryBatch[]>>();
+
+export function submitPostRejoinRecoveryBatch(
+  adapterOverride?: JoinedDatasetClient,
   preparedOverride?: PreparedPostRejoinRecoveryBatch
-): Promise<RejoinRecoveryBatch> {
+): Promise<RejoinRecoveryBatch[]> {
+  const connection = loadRemoteSyncConnection();
+  const requestKey = JSON.stringify([connection?.datasetId, connection?.deviceId, preparedOverride]);
+  const existing = inFlightRecoverySubmissions.get(requestKey);
+  if (existing) return existing;
+  const operation = recoverySubmission.catch(() => []).then(() =>
+    submitRecoveryChunks(adapterOverride, preparedOverride)
+  );
+  inFlightRecoverySubmissions.set(requestKey, operation);
+  const release = () => {
+    if (inFlightRecoverySubmissions.get(requestKey) === operation) inFlightRecoverySubmissions.delete(requestKey);
+  };
+  void operation.then(release, release);
+  recoverySubmission = operation;
+  return operation;
+}
+
+async function submitRecoveryChunks(
+  adapterOverride?: JoinedDatasetClient,
+  preparedOverride?: PreparedPostRejoinRecoveryBatch
+): Promise<RejoinRecoveryBatch[]> {
   const connection = loadRemoteSyncConnection();
   if (!connection) throw new Error('Rejoin a Team dataset before submitting local recovery.');
+  await preservePostRejoinRecoveryData(connection);
   const prepared = preparedOverride ?? (await preparePostRejoinRecoveryBatch());
   if (prepared.datasetId !== connection.datasetId) {
     throw new Error('Prepared Rejoin recovery does not match the joined Team dataset.');
   }
-  const adapter = adapterOverride ?? createRemoteSyncAdapterForConnection(connection);
-  const batch = await adapter.submitRejoinRecoveryBatch({
-    datasetId: connection.datasetId,
-    deviceId: connection.deviceId,
-    revokedDeviceId: prepared.revokedDeviceId,
-    documents: prepared.documents,
-  });
-  saveLocalRejoinRecoverySubmission({ batch, lastCheckedAt: Date.now() });
-  window.localStorage.removeItem(REJOIN_RECOVERY_CONTEXT_KEY);
+  if (prepared.documents.length === 0) throw new Error('No local recovery entries are available.');
+  const storageKey = `${REJOIN_RECOVERY_PENDING_SUBMISSION_KEY}.${connection.datasetId}.${connection.deviceId}`;
+  const stored = window.localStorage.getItem(storageKey);
+  let pending: PendingRecoverySubmission;
+  if (stored) {
+    pending = decodePendingRecoverySubmission(stored);
+    if (pending.deviceId !== connection.deviceId ||
+        JSON.stringify(pending.prepared) !== JSON.stringify(prepared)) {
+      throw new Error('Retry the unfinished local recovery submission before submitting different entries.');
+    }
+  } else {
+    pending = { deviceId: connection.deviceId, prepared: structuredClone(prepared), chunks: [] };
+    for (let offset = 0; offset < prepared.documents.length; offset += RECOVERY_DOCUMENTS_PER_SUBMISSION) {
+      pending.chunks.push({
+        submissionId: crypto.randomUUID(),
+        documents: structuredClone(prepared.documents.slice(offset, offset + RECOVERY_DOCUMENTS_PER_SUBMISSION)),
+      });
+    }
+    window.localStorage.setItem(storageKey, JSON.stringify(pending));
+  }
+  const adapter = adapterOverride ?? createScoutRemoteSyncClientForConnection(connection);
+  try {
+    for (const chunk of pending.chunks) {
+      if (!chunk.batch) {
+        chunk.batch = await adapter.submitRejoinRecoveryBatch({
+          datasetId: connection.datasetId,
+          deviceId: connection.deviceId,
+          revokedDeviceId: prepared.revokedDeviceId,
+          submissionId: chunk.submissionId,
+          documents: chunk.documents,
+        });
+        window.localStorage.setItem(storageKey, JSON.stringify(pending));
+      }
+      saveLocalRejoinRecoverySubmission({ batch: chunk.batch, lastCheckedAt: Date.now() });
+    }
+  } catch (error) {
+    const submitted = pending.chunks.reduce((count, chunk) => count + (chunk.batch?.entries.length ?? 0), 0);
+    throw new Error(`${submitted} of ${prepared.documents.length} recovery entries acknowledged. Retry to resume safely. ${error instanceof Error ? error.message : 'Submission failed.'}`);
+  }
+  const context = loadRejoinRecoveryContext();
+  if (context?.datasetId === prepared.datasetId && context.revokedDeviceId === prepared.revokedDeviceId) {
+    const submitted = new Set(prepared.documents.map(document => JSON.stringify(document)));
+    const remaining = context.queuedDocuments.filter(document => !submitted.has(JSON.stringify(document)));
+    if (remaining.length === 0) window.localStorage.removeItem(REJOIN_RECOVERY_CONTEXT_KEY);
+    else window.localStorage.setItem(REJOIN_RECOVERY_CONTEXT_KEY, JSON.stringify({ ...context, queuedDocuments: remaining }));
+  }
+  window.localStorage.removeItem(storageKey);
   window.dispatchEvent(new CustomEvent('remoteSyncRejoinRecoveryChanged'));
-  return batch;
+  return pending.chunks.map(chunk => structuredClone(chunk.batch!));
+}
+
+function decodePendingRecoverySubmission(stored: string): PendingRecoverySubmission {
+  try {
+    const pending: unknown = JSON.parse(stored);
+    if (typeof pending !== 'object' || pending === null) throw new Error();
+    const value = pending as Partial<PendingRecoverySubmission>;
+    if (typeof value.deviceId !== 'string' || !value.prepared ||
+        typeof value.prepared.datasetId !== 'string' || typeof value.prepared.revokedDeviceId !== 'string' ||
+        !Array.isArray(value.prepared.documents) || !Array.isArray(value.chunks) || value.chunks.length === 0) throw new Error();
+    const submissionIds = new Set<string>();
+    for (const chunk of value.chunks) {
+      if (!chunk || typeof chunk.submissionId !== 'string' ||
+          !/^[a-zA-Z0-9_-]{1,128}$/.test(chunk.submissionId) || submissionIds.has(chunk.submissionId) ||
+          !Array.isArray(chunk.documents) || chunk.documents.length < 1 ||
+          chunk.documents.length > RECOVERY_DOCUMENTS_PER_SUBMISSION) throw new Error();
+      submissionIds.add(chunk.submissionId);
+      if (chunk.batch !== undefined && (!isRejoinRecoveryBatch(chunk.batch) ||
+          chunk.batch.batchId !== chunk.submissionId || chunk.batch.datasetId !== value.prepared.datasetId ||
+          chunk.batch.submittedByDeviceId !== value.deviceId ||
+          chunk.batch.revokedDeviceId !== value.prepared.revokedDeviceId ||
+          serializeRecoveryRetryDocuments(chunk.batch.entries.map(entry => entry.document)) !== serializeRecoveryRetryDocuments(chunk.documents))) throw new Error();
+    }
+    if (JSON.stringify(value.chunks.flatMap(chunk => chunk.documents)) !== JSON.stringify(value.prepared.documents)) throw new Error();
+    return value as PendingRecoverySubmission;
+  } catch {
+    throw new Error('Saved recovery submission progress is unreadable. The original recovery data has been preserved; repair or restore the saved progress before retrying.');
+  }
 }
 
 export async function refreshPostRejoinRecoveryBatchStatus(
-  adapterOverride?: RemoteSyncClientAdapter
+  adapterOverride?: JoinedDatasetClient
 ): Promise<RejoinRecoveryBatch[]> {
   const connection = loadRemoteSyncConnection();
   if (!connection) {
     throw new Error('Rejoin a Team dataset before refreshing local recovery status.');
   }
-  const adapter = adapterOverride ?? createRemoteSyncAdapterForConnection(connection);
+  const adapter = adapterOverride ?? createScoutRemoteSyncClientForConnection(connection);
   const submissions = loadLocalRejoinRecoverySubmissions();
   const refreshed: LocalRejoinRecoverySubmission[] = [];
 
@@ -291,9 +497,7 @@ function loadLocalRejoinRecoverySubmissions(): LocalRejoinRecoverySubmission[] {
   }
 }
 
-function saveLocalRejoinRecoverySubmissions(
-  submissions: LocalRejoinRecoverySubmission[]
-): void {
+function saveLocalRejoinRecoverySubmissions(submissions: LocalRejoinRecoverySubmission[]): void {
   if (typeof window === 'undefined') return;
   if (submissions.length === 0) {
     window.localStorage.removeItem(REJOIN_RECOVERY_SUBMISSIONS_KEY);
@@ -315,15 +519,10 @@ function isRevokedDeviceRecoveryContext(value: unknown): value is RevokedDeviceR
   );
 }
 
-function isLocalRejoinRecoverySubmission(
-  value: unknown
-): value is LocalRejoinRecoverySubmission {
+function isLocalRejoinRecoverySubmission(value: unknown): value is LocalRejoinRecoverySubmission {
   if (typeof value !== 'object' || value === null) return false;
   const submission = value as LocalRejoinRecoverySubmission;
-  return (
-    typeof submission.lastCheckedAt === 'number' &&
-    isRejoinRecoveryBatch(submission.batch)
-  );
+  return typeof submission.lastCheckedAt === 'number' && isRejoinRecoveryBatch(submission.batch);
 }
 
 function isRejoinRecoveryBatch(value: unknown): value is RejoinRecoveryBatch {

@@ -58,15 +58,10 @@ try {
     datasetId: dataset.datasetId,
     operatorDeviceId,
   });
-  const artifact = {
-    protocolVersion: 1,
-    backend: 'firebase',
+  const joinInput = {
     datasetId: dataset.datasetId,
-    datasetName: dataset.displayName,
     credentialId: joinCredential.credentialId,
     credentialSecret: joinCredential.secret,
-    firebase: { projectId: 'rejoin-contract' },
-    recommendedDefaults: { queueMode: 'local-first' },
   };
 
   for (const [deviceId, displayName] of [
@@ -75,7 +70,7 @@ try {
     ['rejoin-ordinary-device', 'Rejoin ordinary device'],
     ['rejoin-revoked-device', 'Rejoin revoked device'],
   ]) {
-    await adapter.joinDataset({ artifact, deviceId, deviceDisplayName: displayName });
+    await adapter.joinDataset({ ...joinInput, deviceId, deviceDisplayName: displayName });
   }
 
   const cleanupCredential = await adapter.createCleanupCredential({
@@ -97,7 +92,7 @@ try {
     targetDeviceId: 'rejoin-revoked-device',
   });
   await adapter.joinDataset({
-    artifact,
+    ...joinInput,
     deviceId: 'rejoin-recovered-device',
     deviceDisplayName: 'Rejoin recovered device',
   });

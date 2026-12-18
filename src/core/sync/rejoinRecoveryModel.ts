@@ -8,6 +8,16 @@ import type {
   RejoinRecoveryDecision,
 } from './types';
 
+/** Storage adapters may reorder object properties without changing submission identity. */
+export function serializeRecoveryRetryDocuments(documents: RejoinRecoveryDocumentCandidate[]): string {
+  const keys = new Set<string>();
+  JSON.stringify(documents, (key, value: unknown) => {
+    if (key) keys.add(key);
+    return value;
+  });
+  return JSON.stringify(documents, [...keys].sort());
+}
+
 export function previewRejoinRecoveryEntry<TPayload = unknown>(
   existing: CanonicalSyncDocument<TPayload> | undefined,
   entry: RejoinRecoveryEntry<TPayload>
@@ -42,12 +52,10 @@ export function resolveRejoinRecoveryApproval(
   document: RejoinRecoveryDocumentCandidate,
   resolution: 'smart-merge' | 'use-submitted'
 ): RejoinRecoveryDocumentCandidate | undefined {
+  if (resolution === 'use-submitted') return document;
   const reconciliation = reconcileCanonicalDocumentCandidate(existing, document);
   if (reconciliation.status === 'manual-conflict') {
-    if (resolution !== 'use-submitted') {
-      throw new Error(`Manual resolution required for ${reconciliation.conflictKey}.`);
-    }
-    return document;
+    throw new Error(`Manual resolution required for ${reconciliation.conflictKey}.`);
   }
   return reconciliation.status === 'commit' ? reconciliation.documentCandidate : undefined;
 }

@@ -21,7 +21,7 @@ export interface ScoutingEntryChangeProjection {
 
 export interface ScoutingEntryRemoteSyncOutbox {
   enqueueUpsert(entry: ScoutingEntryRecord): void | Promise<void>;
-  enqueueTombstone(entry: ScoutingEntryRecord): void | Promise<void>;
+  discard(documentId: string): void | Promise<void>;
 }
 
 export interface ScoutingEntryChangeIngressOptions {
@@ -78,7 +78,7 @@ export function createScoutingEntryChangeIngress(
 
     if (queueRemoteSync) {
       for (const entry of deletedEntries) {
-        await options.outbox.enqueueTombstone(entry);
+        await options.outbox.discard(entry.id);
       }
       for (const entry of upserts) {
         await options.outbox.enqueueUpsert(entry);

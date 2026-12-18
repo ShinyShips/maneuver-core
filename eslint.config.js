@@ -26,4 +26,11 @@ export default tseslint.config(
       '@typescript-eslint/no-explicit-any': 'off',
     },
   },
+  {
+    files: ['scripts/contracts/**/*.{ts,tsx}'],
+    rules: {
+      // Contract modules include test components and fixtures, not Fast Refresh entry points.
+      'react-refresh/only-export-components': 'off',
+    },
+  },
 )

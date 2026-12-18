@@ -1,36 +1,42 @@
 import {
-  collection,
-  doc,
   getDocs,
   runTransaction,
   writeBatch,
   type Firestore,
-  type WriteBatch,
+  type Transaction,
 } from 'firebase/firestore';
 import type {
-  DatasetMutationLock,
   StoredJoinCredential,
   TeamDatasetMembershipDecider,
   TeamDatasetMembershipMutation,
   TeamDatasetMembershipStore,
   TeamDatasetMembershipTransactionRequest,
 } from '../officialSyncProtocol';
-import type { JoinedDeviceIdentity, TeamDataset } from '../types';
+import type { DatasetEventRecord, JoinedDeviceIdentity, TeamDataset } from '../types';
+import {
+  createFirebaseCredentialSecret,
+  hashFirebaseCredentialSecret,
+} from './firebaseCredentialSecurity';
+import {
+  cleanupAuthorityClaimRef,
+  credentialRef,
+  credentialsCollection,
+  cursorRef,
+  datasetRef,
+  datasetEventRef,
+  deviceRef,
+  devicesCollection,
+  publicCleanupDeviceRef,
+  readActiveDatasetMutation,
+  type FirestorePrivateCredentialRecord,
+} from './firestoreDatasetContext';
+import { FirestoreDatasetMutationOwnership } from './firestoreDatasetMutationOwnership';
 
-const DATASETS = 'datasets';
-const DEVICES = 'devices';
-const CREDENTIALS = 'credentials';
-const CLEANUP_AUTHORITY_CLAIMS = 'cleanup_authority_claims';
-const PUBLIC_CLEANUP_DEVICES = 'public_cleanup_devices';
-const METADATA = 'metadata';
-const CURSOR = 'cursor';
-const RESTORE_LOCK = 'restore_lock';
-const MEMBERSHIP_RESET_LOCK = 'membership_reset_lock';
 const ADMIN_WRITES_PER_BATCH = 400;
 
 interface FirestoreBatchOperationGroup {
   writeCount: number;
-  apply(batch: WriteBatch): void;
+  apply(batch: Transaction): void;
 }
 
 export class FirestoreTeamDatasetMembershipStore implements TeamDatasetMembershipStore {
@@ -48,14 +54,11 @@ export class FirestoreTeamDatasetMembershipStore implements TeamDatasetMembershi
     decide: TeamDatasetMembershipDecider<TResult>
   ): Promise<TResult> {
     return runTransaction(this.firestore, async transaction => {
-      const datasetSnapshot = await transaction.get(
-        datasetRef(this.firestore, request.datasetId)
-      );
-      const restoreLockSnapshot = await transaction.get(
-        operationLockRef(this.firestore, request.datasetId, 'restore')
-      );
-      const membershipResetLockSnapshot = await transaction.get(
-        operationLockRef(this.firestore, request.datasetId, 'membership-reset')
+      const datasetSnapshot = await transaction.get(datasetRef(this.firestore, request.datasetId));
+      const activeDatasetMutation = await readActiveDatasetMutation(
+        transaction,
+        this.firestore,
+        request.datasetId
       );
       const credentialSnapshots = [];
       for (const credentialId of request.credentialIds ?? []) {
@@ -71,11 +74,7 @@ export class FirestoreTeamDatasetMembershipStore implements TeamDatasetMembershi
       }
 
       const plan = decide({
-        activeDatasetMutation: restoreLockSnapshot.exists()
-          ? 'restore'
-          : membershipResetLockSnapshot.exists()
-            ? 'membership-reset'
-            : undefined,
+        ...(activeDatasetMutation === undefined ? {} : { activeDatasetMutation }),
         dataset: datasetSnapshot.data() as TeamDataset | undefined,
         credentials: new Map(
           credentialSnapshots
@@ -95,7 +94,11 @@ export class FirestoreTeamDatasetMembershipStore implements TeamDatasetMembershi
         ),
       });
 
-      for (const credential of plan.credentialsToWrite) {
+      const credentialsToWrite = await Promise.all(
+        plan.credentialsToWrite.map(normalizeJoinCredentialForFirestore)
+      );
+
+      for (const credential of credentialsToWrite) {
         transaction.set(
           credentialRef(this.firestore, request.datasetId, credential.credentialId),
           credential
@@ -117,15 +120,18 @@ export class FirestoreTeamDatasetMembershipStore implements TeamDatasetMembershi
     datasetId: string,
     decide: TeamDatasetMembershipDecider<TResult>
   ): Promise<TResult> {
-    const operationId = crypto.randomUUID();
-    await this.acquireMembershipResetLock(datasetId, operationId);
+    const ownership = await FirestoreDatasetMutationOwnership.acquire(
+      this.firestore,
+      datasetId,
+      'membership-reset'
+    );
     try {
       const [datasetSnapshot, deviceSnapshots, credentialSnapshots] = await Promise.all([
         runTransaction(this.firestore, transaction =>
           transaction.get(datasetRef(this.firestore, datasetId))
         ),
-        getDocs(collection(datasetRef(this.firestore, datasetId), DEVICES)),
-        getDocs(collection(datasetRef(this.firestore, datasetId), CREDENTIALS)),
+        getDocs(devicesCollection(this.firestore, datasetId)),
+        getDocs(credentialsCollection(this.firestore, datasetId)),
       ]);
       const plan = decide({
         dataset: datasetSnapshot.data() as TeamDataset | undefined,
@@ -143,156 +149,115 @@ export class FirestoreTeamDatasetMembershipStore implements TeamDatasetMembershi
         ),
       });
 
-      await commitMembershipPlan(this.firestore, datasetId, plan);
-      await this.releaseMembershipResetLock(datasetId, operationId);
+      const credentialsToWrite = await Promise.all(
+        plan.credentialsToWrite.map(normalizeJoinCredentialForFirestore)
+      );
+      await commitMembershipPlan(this.firestore, datasetId, plan, credentialsToWrite, ownership);
       return plan.result;
     } catch (error) {
-      await this.markMembershipResetLockFailed(datasetId, operationId);
+      await ownership.finish(true);
       throw error;
     }
-  }
-
-  private async acquireMembershipResetLock(datasetId: string, operationId: string): Promise<void> {
-    await runTransaction(this.firestore, async transaction => {
-      const membershipReference = operationLockRef(
-        this.firestore,
-        datasetId,
-        'membership-reset'
-      );
-      const membershipSnapshot = await transaction.get(membershipReference);
-      const restoreSnapshot = await transaction.get(
-        operationLockRef(this.firestore, datasetId, 'restore')
-      );
-      if (membershipSnapshot.exists() && membershipSnapshot.data()?.status !== 'failed') {
-        throw new Error(`Remote sync dataset ${datasetId} already has a membership reset running.`);
-      }
-      if (restoreSnapshot.exists()) {
-        throw new Error(`Remote sync dataset ${datasetId} has a recovery action running.`);
-      }
-      transaction.set(membershipReference, {
-        operationId,
-        acquiredAt: Date.now(),
-        status: 'active',
-      });
-    });
-  }
-
-  private async markMembershipResetLockFailed(
-    datasetId: string,
-    operationId: string
-  ): Promise<void> {
-    await runTransaction(this.firestore, async transaction => {
-      const reference = operationLockRef(this.firestore, datasetId, 'membership-reset');
-      const snapshot = await transaction.get(reference);
-      if (snapshot.data()?.operationId === operationId) {
-        transaction.set(reference, {
-          ...snapshot.data(),
-          status: 'failed',
-          failedAt: Date.now(),
-        });
-      }
-    });
-  }
-
-  private async releaseMembershipResetLock(
-    datasetId: string,
-    operationId: string
-  ): Promise<void> {
-    await runTransaction(this.firestore, async transaction => {
-      const reference = operationLockRef(this.firestore, datasetId, 'membership-reset');
-      const snapshot = await transaction.get(reference);
-      if (snapshot.data()?.operationId === operationId) {
-        transaction.delete(reference);
-      }
-    });
   }
 }
 
 async function commitMembershipPlan<TResult>(
   firestore: Firestore,
   datasetId: string,
-  plan: TeamDatasetMembershipMutation<TResult>
+  plan: TeamDatasetMembershipMutation<TResult>,
+  credentialsToWrite: FirestorePrivateCredentialRecord[],
+  ownership: FirestoreDatasetMutationOwnership
 ): Promise<void> {
   const deviceWrites = new Map(plan.devicesToWrite.map(device => [device.deviceId, device]));
-  const operationGroups: FirestoreBatchOperationGroup[] =
-    plan.cleanupAuthorityDeviceIdsToClear.map(deviceId => ({
-      writeCount: deviceWrites.has(deviceId) ? 3 : 2,
-      apply: batch => {
-        const device = deviceWrites.get(deviceId);
-        if (device) {
-          batch.set(deviceRef(firestore, datasetId, deviceId), device);
-          deviceWrites.delete(deviceId);
-        }
-        batch.delete(cleanupAuthorityClaimRef(firestore, datasetId, deviceId));
-        batch.delete(publicCleanupDeviceRef(firestore, datasetId, deviceId));
-      },
-    }));
+  const operationGroups: FirestoreBatchOperationGroup[] = plan.cleanupAuthorityDeviceIdsToClear.map(
+    deviceId => {
+      const device = deviceWrites.get(deviceId);
+      deviceWrites.delete(deviceId);
+      return {
+        writeCount: device ? 3 : 2,
+        apply: batch => {
+          if (device) {
+            batch.set(deviceRef(firestore, datasetId, deviceId), device);
+          }
+          batch.delete(cleanupAuthorityClaimRef(firestore, datasetId, deviceId));
+          batch.delete(publicCleanupDeviceRef(firestore, datasetId, deviceId));
+        },
+      };
+    }
+  );
   operationGroups.push(
     ...[...deviceWrites.values()].map(device => ({
       writeCount: 1,
-      apply: (batch: WriteBatch) => batch.set(deviceRef(firestore, datasetId, device.deviceId), device),
+      apply: (batch: Transaction) =>
+        batch.set(deviceRef(firestore, datasetId, device.deviceId), device),
     })),
-    ...plan.credentialsToWrite.map(credential => ({
+    ...credentialsToWrite.map(credential => ({
       writeCount: 1,
-      apply: (batch: WriteBatch) =>
+      apply: (batch: Transaction) =>
         batch.set(credentialRef(firestore, datasetId, credential.credentialId), credential),
     }))
   );
-  await commitFirestoreBatchOperationGroups(firestore, operationGroups);
+  if (plan.event) {
+    const event: DatasetEventRecord = plan.event;
+    operationGroups.push({
+      writeCount: 1,
+      apply: batch => batch.set(datasetEventRef(firestore, datasetId, event.eventId), event),
+    });
+  }
+  await commitFirestoreBatchOperationGroups(ownership, operationGroups);
+}
+
+async function normalizeJoinCredentialForFirestore(
+  credential: StoredJoinCredential
+): Promise<FirestorePrivateCredentialRecord> {
+  const persisted = credential as StoredJoinCredential & Partial<FirestorePrivateCredentialRecord>;
+  if (persisted.secretHash && !persisted.secret) {
+    return {
+      datasetId: persisted.datasetId,
+      credentialId: persisted.credentialId,
+      credentialKind: 'join',
+      secretHash: persisted.secretHash,
+      createdAt: persisted.createdAt,
+      createdByUid: persisted.createdByUid ?? persisted.createdByDeviceId,
+      ...(persisted.expiresAt === undefined ? {} : { expiresAt: persisted.expiresAt }),
+      ...(persisted.revokedAt === undefined ? {} : { revokedAt: persisted.revokedAt }),
+    };
+  }
+
+  const secret = createFirebaseCredentialSecret();
+  credential.secret = secret;
+
+  return {
+    datasetId: credential.datasetId,
+    credentialId: credential.credentialId,
+    credentialKind: 'join',
+    secretHash: await hashFirebaseCredentialSecret(secret),
+    createdAt: credential.createdAt,
+    createdByUid: credential.createdByDeviceId,
+    ...(credential.expiresAt === undefined ? {} : { expiresAt: credential.expiresAt }),
+    ...(credential.revokedAt === undefined ? {} : { revokedAt: credential.revokedAt }),
+  };
 }
 
 async function commitFirestoreBatchOperationGroups(
-  firestore: Firestore,
+  ownership: FirestoreDatasetMutationOwnership,
   operationGroups: FirestoreBatchOperationGroup[]
 ): Promise<void> {
-  let batch = writeBatch(firestore);
+  let pending: FirestoreBatchOperationGroup[] = [];
   let writeCount = 0;
   for (const operationGroup of operationGroups) {
     if (writeCount > 0 && writeCount + operationGroup.writeCount > ADMIN_WRITES_PER_BATCH) {
-      await batch.commit();
-      batch = writeBatch(firestore);
+      const chunk = pending;
+      await ownership.commit(transaction => {
+        for (const group of chunk) group.apply(transaction);
+      });
+      pending = [];
       writeCount = 0;
     }
-    operationGroup.apply(batch);
+    pending.push(operationGroup);
     writeCount += operationGroup.writeCount;
   }
-  if (writeCount > 0) {
-    await batch.commit();
-  }
-}
-
-function datasetRef(firestore: Firestore, datasetId: string) {
-  return doc(firestore, DATASETS, datasetId);
-}
-
-function cursorRef(firestore: Firestore, datasetId: string) {
-  return doc(datasetRef(firestore, datasetId), METADATA, CURSOR);
-}
-
-function operationLockRef(
-  firestore: Firestore,
-  datasetId: string,
-  kind: DatasetMutationLock
-) {
-  return doc(
-    datasetRef(firestore, datasetId),
-    METADATA,
-    kind === 'restore' ? RESTORE_LOCK : MEMBERSHIP_RESET_LOCK
-  );
-}
-
-function deviceRef(firestore: Firestore, datasetId: string, deviceId: string) {
-  return doc(datasetRef(firestore, datasetId), DEVICES, deviceId);
-}
-
-function credentialRef(firestore: Firestore, datasetId: string, credentialId: string) {
-  return doc(datasetRef(firestore, datasetId), CREDENTIALS, credentialId);
-}
-
-function cleanupAuthorityClaimRef(firestore: Firestore, datasetId: string, deviceId: string) {
-  return doc(datasetRef(firestore, datasetId), CLEANUP_AUTHORITY_CLAIMS, deviceId);
-}
-
-function publicCleanupDeviceRef(firestore: Firestore, datasetId: string, deviceId: string) {
-  return doc(datasetRef(firestore, datasetId), PUBLIC_CLEANUP_DEVICES, deviceId);
+  await ownership.commit(transaction => {
+    for (const group of pending) group.apply(transaction);
+  }, true);
 }

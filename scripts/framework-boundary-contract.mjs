@@ -56,7 +56,6 @@ console.log('Framework route documentation contract passed.');
 for (const joinedRemoteSyncUiPath of [
   '../src/core/components/remote-sync/JoinedRemoteSyncWorkspace.tsx',
   '../src/core/components/remote-sync/JoinedDatasetSessionWorkspace.tsx',
-  '../src/core/components/remote-sync/CleanupAuthorityWorkspace.tsx',
   '../src/core/components/remote-sync/RejoinRecoveryWorkspace.tsx',
 ]) {
   const source = await readFile(new URL(joinedRemoteSyncUiPath, import.meta.url), 'utf8');

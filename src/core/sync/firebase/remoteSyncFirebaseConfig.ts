@@ -1,5 +1,13 @@
 import type { FirebaseOptions } from 'firebase/app';
-import type { RemoteSyncFirebaseProjectConfig } from '../types';
+
+export interface RemoteSyncFirebaseProjectConfig {
+  apiKey?: string;
+  authDomain?: string;
+  projectId: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  appId?: string;
+}
 
 export interface FirebaseRemoteSyncEnv {
   readonly VITE_FIREBASE_API_KEY?: string;
@@ -10,11 +18,19 @@ export interface FirebaseRemoteSyncEnv {
   readonly VITE_FIREBASE_APP_ID?: string;
   readonly VITE_FIREBASE_FIRESTORE_EMULATOR_HOST?: string;
   readonly VITE_FIREBASE_FIRESTORE_EMULATOR_PORT?: string;
+  readonly VITE_FIREBASE_AUTH_EMULATOR_HOST?: string;
+  readonly VITE_FIREBASE_AUTH_EMULATOR_PORT?: string;
 }
 
 export interface FirebaseRemoteSyncConfig {
   firebase: RemoteSyncFirebaseProjectConfig;
+  /** Override when a caller has already initialized and authenticated a named app. */
+  appName?: string;
   firestoreEmulator?: {
+    host: string;
+    port: number;
+  };
+  authEmulator?: {
     host: string;
     port: number;
   };
@@ -53,9 +69,19 @@ export function getFirebaseRemoteSyncConfigFromEnv(
         }
       : undefined;
 
+  const authEmulatorPort = Number(env.VITE_FIREBASE_AUTH_EMULATOR_PORT);
+  const authEmulator =
+    env.VITE_FIREBASE_AUTH_EMULATOR_HOST && Number.isFinite(authEmulatorPort)
+      ? {
+          host: env.VITE_FIREBASE_AUTH_EMULATOR_HOST,
+          port: authEmulatorPort,
+        }
+      : undefined;
+
   return {
     firebase,
     firestoreEmulator,
+    authEmulator,
   };
 }
 

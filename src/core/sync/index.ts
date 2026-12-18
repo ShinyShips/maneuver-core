@@ -16,14 +16,11 @@ export type {
   DeprovisionCleanupAuthorityInput,
   DatasetCleanupCredential,
   DatasetActorIdentity,
-  DatasetCleanupProvisioningArtifact,
   DatasetHealth,
   DatasetEventRecord,
   BackupDatasetEventRecord,
   DatasetSummarySignals,
-  DatasetJoinArtifact,
   DatasetJoinCredential,
-  DatasetOperatorRecoveryArtifact,
   JoinDatasetInput,
   JoinedDeviceIdentity,
   JoinedDeviceSummary,
@@ -53,6 +50,7 @@ export type {
   ReviewRejoinRecoveryBatchServerLocalInput,
   SubmitRejoinRecoveryBatchInput,
   PortableDatasetSnapshot,
+  PortableDatasetSnapshotSummary,
   ProvisionCleanupAuthorityInput,
   PushDocumentsInput,
   PushDocumentsResult,
@@ -60,12 +58,14 @@ export type {
   RestoreDatasetEventRecord,
   RestorePortableDatasetSnapshotResult,
   RestorePortableDatasetSnapshotServerLocalInput,
+  CleanupDeviceClient,
+  DatasetAdmissionClient,
+  DatasetOperatorClient,
+  JoinedDatasetClient,
+  ScoutRemoteSyncClient,
+  ServerLocalRecoveryClient,
   ServerLocalCleanupCanonicalDocumentsInput,
   ServerLocalRestoreResult,
-  RemoteSyncFirebaseProjectConfig,
-  RemoteSyncAdapter,
-  RemoteSyncAdminAdapter,
-  RemoteSyncClientAdapter,
   RotateJoinCredentialInput,
   RevokeJoinedDeviceInput,
   RevokeJoinedDeviceResult,
@@ -83,9 +83,21 @@ export {
 } from './canonicalDocumentIdentity';
 export { ServerLocalRestoreFailedError } from './portableDatasetRecoveryProtocol';
 export {
+  MAX_PORTABLE_DATASET_SNAPSHOT_BYTES,
+  assertPortableDatasetSnapshotByteLength,
+  assertPortableDatasetSnapshotIdentity,
+  assertPortableDatasetSnapshotJsonSize,
+  assertPortableDatasetSnapshotSize,
+  decodePortableDatasetSnapshot,
+  getPortableDatasetSnapshotJsonByteLength,
+  parsePortableDatasetSnapshotJson,
+  serializePortableDatasetSnapshotJson,
+  summarizePortableDatasetSnapshot,
+} from './portableDatasetSnapshot';
+export {
   clearRemoteSyncConnection,
+  createJoinDatasetInput,
   createRemoteSyncConnection,
-  createJoinDatasetInputFromConnection,
   loadRemoteSyncConnection,
   parseDatasetJoinArtifact,
   saveRemoteSyncConnection,
@@ -97,7 +109,6 @@ export {
 export {
   canonicalDocumentQueue,
   createCanonicalDocumentQueue,
-  enqueueScoutingEntryTombstone,
   enqueueScoutingEntryUpsert,
   enqueueScoutProfileUpsert,
 } from './canonicalDocumentQueue';
@@ -147,6 +158,11 @@ export type {
   RemoteSyncConnection,
   RemoteSyncDeviceDefaults,
 } from './remoteSyncConnection';
+export type {
+  CleanupProvisioningInvitation,
+  DatasetJoinInvitation,
+  SupportedBackendConnection,
+} from './supportedRemoteSyncBackend';
 export type { ParseCleanupProvisioningArtifactResult } from './remoteSyncCleanup';
 export type {
   CanonicalDocumentQueue,
@@ -165,7 +181,11 @@ export type {
   RejectedRejoinRecoveryEntry,
   RevokedDeviceRecoveryContext,
 } from './rejoinRecoveryPreparation';
-export { RemoteSyncDeviceNotJoinedError, RemoteSyncDeviceRevokedError } from './remoteSyncErrors';
+export {
+  RemoteSyncDeviceNotJoinedError,
+  RemoteSyncDeviceRevokedError,
+  ScoutProfileClaimConflictError,
+} from './remoteSyncErrors';
 export type {
   ScoutProfileReconciliation,
   ScoutProfileSyncDocument,
@@ -184,17 +204,3 @@ export type {
   EventSyncScopeChangeResult,
   ScopedOnlineExportSelection,
 } from './eventSyncScope';
-
-export {
-  createFirebaseRemoteSyncAdapter,
-  createFirebaseRemoteSyncServerLocalAdapter,
-  getFirebaseRemoteSyncConfigFromEnv,
-  isFirebaseRemoteSyncConfigured,
-} from './firebase';
-
-export type {
-  FirebaseRemoteSyncConfig,
-  FirebaseRemoteSyncEnv,
-  FirebaseServerLocalCapability,
-  ServerLocalSnapshotStore,
-} from './firebase';

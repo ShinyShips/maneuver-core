@@ -1,14 +1,14 @@
 import { db } from '@/core/db/database';
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
 import { getScopedOnlineExportDefault } from './eventSyncScope';
-import { createRemoteSyncAdapterForConnection } from './remoteSyncAdapterFactory';
+import { createScoutRemoteSyncClientForConnection } from './remoteSyncClientFactory';
 import { loadRemoteSyncConnection } from './remoteSyncConnection';
 import { canonicalDocumentQueue } from './canonicalDocumentQueue';
 import {
   readOnlineCanonicalDocuments,
   readScopedOnlineScoutingEntries,
 } from './scopedOnlineExportRead';
-import type { CanonicalSyncDocument, RemoteSyncClientAdapter } from './types';
+import type { CanonicalSyncDocument, JoinedDatasetClient } from './types';
 
 const LOCAL_EXPORT_WARNING_STORAGE_KEY = 'maneuver.scoutingExport.localWarningAcknowledged';
 
@@ -24,7 +24,7 @@ export type ScoutingDataExportRequest =
   | { source: 'full-online' };
 
 export interface ScoutingDataExportOptions {
-  adapter?: RemoteSyncClientAdapter;
+  adapter?: Pick<JoinedDatasetClient, 'pullChanges'>;
 }
 
 export interface HumanReadableScoutingDataExport {
@@ -74,7 +74,7 @@ export async function createScoutingDataExport(
         ? (request.eventKeys ?? getScopedOnlineExportDefault(connection).eventKeys)
         : undefined;
 
-    const adapter = options.adapter ?? createRemoteSyncAdapterForConnection(connection);
+    const adapter = options.adapter ?? createScoutRemoteSyncClientForConnection(connection);
     let canonicalDocuments: CanonicalSyncDocument[];
     let scope: HumanReadableScoutingDataExport['scope'];
 

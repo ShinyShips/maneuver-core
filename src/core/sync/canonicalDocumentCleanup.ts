@@ -55,6 +55,9 @@ export function createCanonicalCleanupPlan(
       updatedAt: input.occurredAt,
       updatedByDeviceId: input.actorDeviceId,
       tombstone: true,
+      // Deletion uses envelope identity. Retaining an invalid provider payload
+      // would make both cold replay and portable snapshots reject the repair.
+      payload: null,
     };
     cursor += 1;
     cleanedDocuments.push(tombstone);
@@ -67,6 +70,7 @@ export function createCanonicalCleanupPlan(
       revision: tombstone.revision,
       changedAt: tombstone.updatedAt,
       operation: 'tombstone',
+      cleanupEventId: input.eventId,
       document: tombstone,
     });
   }

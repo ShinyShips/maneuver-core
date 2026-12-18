@@ -18,18 +18,6 @@ export function createScoutingEntrySyncDocumentCandidate(
   };
 }
 
-export function createScoutingEntryTombstoneDocumentCandidate(
-  entry: ScoutingEntryBase<Record<string, unknown>>
-): Omit<ScoutingEntrySyncDocument, 'datasetId' | 'revision' | 'updatedAt' | 'updatedByDeviceId'> {
-  return {
-    documentId: entry.id,
-    documentType: 'match-scouting-entry',
-    scopeKey: normalizeScopeKey(entry.eventKey),
-    tombstone: true,
-    payload: normalizeScoutingEntryPayload(entry),
-  };
-}
-
 export function shouldQueueScoutingEntryForConnection(
   entry: ScoutingEntryBase<Record<string, unknown>>,
   eventSyncScope: EventSyncScope

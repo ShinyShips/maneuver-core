@@ -6,14 +6,9 @@ import {
   getScopedOnlineExportDefault,
   type ScopedOnlineExportSelection,
 } from './eventSyncScope';
-import {
-  createJoinDatasetInputFromConnection,
-  loadRemoteSyncConnection,
-  type RemoteSyncConnection,
-} from './remoteSyncConnection';
-import type { CanonicalSyncDocument, RemoteSyncClientAdapter } from './types';
+import { loadRemoteSyncConnection, type RemoteSyncConnection } from './remoteSyncConnection';
+import type { CanonicalSyncDocument, JoinedDatasetClient } from './types';
 import { disconnectRemoteSyncDeviceIfRevoked } from './remoteSyncRevocation';
-import { RemoteSyncDeviceNotJoinedError } from './remoteSyncErrors';
 
 export interface ScopedOnlineScoutingEntriesRead {
   selection: ScopedOnlineExportSelection;
@@ -26,7 +21,7 @@ export interface OnlineCanonicalDocumentsRead {
 }
 
 export async function readScopedOnlineScoutingEntries(
-  adapter: RemoteSyncClientAdapter,
+  adapter: Pick<JoinedDatasetClient, 'pullChanges'>,
   requestedEventKeys?: readonly string[]
 ): Promise<ScopedOnlineScoutingEntriesRead> {
   const connection = loadRemoteSyncConnection();
@@ -54,7 +49,7 @@ export async function readScopedOnlineScoutingEntries(
 }
 
 export async function readOnlineCanonicalDocuments(
-  adapter: RemoteSyncClientAdapter
+  adapter: Pick<JoinedDatasetClient, 'pullChanges'>
 ): Promise<OnlineCanonicalDocumentsRead> {
   const connection = loadRemoteSyncConnection();
 
@@ -66,14 +61,12 @@ export async function readOnlineCanonicalDocuments(
 }
 
 async function readOnlineCanonicalDocumentsForConnection(
-  adapter: RemoteSyncClientAdapter,
+  adapter: Pick<JoinedDatasetClient, 'pullChanges'>,
   connection: RemoteSyncConnection
 ): Promise<OnlineCanonicalDocumentsRead> {
   const documentsByKey = new Map<string, CanonicalSyncDocument>();
   let cursor = 0;
   let hasMore = true;
-  let initialJoinAttempted = false;
-
   while (hasMore) {
     try {
       const result = await adapter.pullChanges({
@@ -96,11 +89,6 @@ async function readOnlineCanonicalDocumentsForConnection(
 
       hasMore = result.hasMore;
     } catch (error) {
-      if (error instanceof RemoteSyncDeviceNotJoinedError && !initialJoinAttempted) {
-        initialJoinAttempted = true;
-        await adapter.joinDataset(createJoinDatasetInputFromConnection(connection));
-        continue;
-      }
       disconnectRemoteSyncDeviceIfRevoked(error, connection);
       throw error;
     }

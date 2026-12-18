@@ -1,39 +1,48 @@
 import {
-  collection,
-  doc,
   getDoc,
   getDocs,
   runTransaction,
-  writeBatch,
   type Firestore,
+  type Transaction,
 } from 'firebase/firestore';
 import type {
   PortableDatasetRecoverySession,
   PortableDatasetRecoverySessionIntent,
   PortableDatasetRecoveryStore,
 } from '../portableDatasetRecoveryProtocol';
-import type { CanonicalSyncDocument, PortableDatasetSnapshot, TeamDataset } from '../types';
+import type {
+  BackupDatasetEventRecord,
+  PortableDatasetSnapshot,
+  PortableDatasetSnapshotSummary,
+} from '../types';
+import {
+  canonicalDocumentRef,
+  canonicalDocumentsCollection,
+  changeRef,
+  cursorRef,
+  datasetEventRef,
+  datasetRef,
+  fromFirestoreCanonicalDocument,
+  operatorRef,
+  readCurrentCursor,
+  sharedRestoreEventRef,
+  toFirestoreCanonicalChange,
+  toFirestoreCanonicalDocument,
+  toPortableTeamDataset,
+  type FirestoreCanonicalDocumentRecord,
+  type FirestoreDatasetOperatorRecord,
+  type FirestoreTeamDatasetRecord,
+} from './firestoreDatasetContext';
 import type { ServerLocalSnapshotStore } from './serverLocalSnapshotStore';
+import { FirestoreDatasetMutationOwnership } from './firestoreDatasetMutationOwnership';
 
-interface FirestoreCursorMetadata {
-  currentCursor?: number;
-}
-
-const DATASETS = 'datasets';
-const DOCUMENTS = 'documents';
-const CHANGES = 'document_changes';
-const EVENTS = 'dataset_events';
-const SHARED_RESTORE_EVENTS = 'shared_restore_events';
-const METADATA = 'metadata';
-const CURSOR = 'cursor';
-const RESTORE_LOCK = 'restore_lock';
-const MEMBERSHIP_RESET_LOCK = 'membership_reset_lock';
 const RESTORE_DOCUMENTS_PER_BATCH = 200;
 
 export class FirestorePortableDatasetRecoveryStore implements PortableDatasetRecoveryStore {
   constructor(
     private readonly firestore: Firestore,
-    private readonly snapshotStore: ServerLocalSnapshotStore
+    private readonly snapshotStore: ServerLocalSnapshotStore,
+    private readonly restoreOwnerUid?: string
   ) {}
 
   async withSession<TResult>(
@@ -41,92 +50,133 @@ export class FirestorePortableDatasetRecoveryStore implements PortableDatasetRec
     datasetId: string,
     execute: (session: PortableDatasetRecoverySession) => Promise<TResult>
   ): Promise<TResult> {
-    const operationId = crypto.randomUUID();
     let publicationCompleted = false;
     let restoreWritesStarted = false;
-    const replacedFailedLock = await this.acquireRecoveryLock(datasetId, operationId, intent);
+    const ownership = await FirestoreDatasetMutationOwnership.acquire(
+      this.firestore,
+      datasetId,
+      intent
+    );
     try {
       const [datasetSnapshot, cursorSnapshot, documentSnapshots] = await Promise.all([
         getDoc(datasetRef(this.firestore, datasetId)),
         getDoc(cursorRef(this.firestore, datasetId)),
-        getDocs(collection(datasetRef(this.firestore, datasetId), DOCUMENTS)),
+        getDocs(canonicalDocumentsCollection(this.firestore, datasetId)),
       ]);
-      const dataset = datasetSnapshot.data() as TeamDataset | undefined;
+      const dataset = datasetSnapshot.data() as FirestoreTeamDatasetRecord | undefined;
+      const canonicalDocumentRecords = documentSnapshots.docs.map(
+        snapshot => snapshot.data() as FirestoreCanonicalDocumentRecord
+      );
+      const documents = canonicalDocumentRecords.map(record =>
+        structuredClone(fromFirestoreCanonicalDocument(record))
+      );
+      const cursor = Math.max(
+        readCurrentCursor(cursorSnapshot),
+        ...canonicalDocumentRecords.map(record =>
+          Number.isSafeInteger(record.lastChangeCursor) && record.lastChangeCursor >= 0
+            ? record.lastChangeCursor
+            : 0
+        )
+      );
+      const targetOwnerUid = dataset?.ownerUid ?? normalizeRestoreOwnerUid(this.restoreOwnerUid);
+      if (intent === 'restore' && targetOwnerUid === undefined) {
+        throw new Error(
+          `Restoring absent Firebase dataset ${datasetId} requires a provider-local target owner UID.`
+        );
+      }
       return await execute({
         current: dataset
           ? {
               kind: 'present',
-              dataset: structuredClone(dataset),
-              cursor:
-                (cursorSnapshot.data() as FirestoreCursorMetadata | undefined)?.currentCursor ?? 0,
-              documents: documentSnapshots.docs.map(snapshot =>
-                structuredClone(snapshot.data() as CanonicalSyncDocument)
-              ),
+              dataset: structuredClone(toPortableTeamDataset(dataset)),
+              cursor,
+              documents,
             }
-          : { kind: 'absent' },
+          : documents.length > 0 || cursorSnapshot.exists()
+            ? { kind: 'partial', cursor, documents }
+            : { kind: 'absent' },
         archiveSnapshot: async publication => {
-          await this.snapshotStore.put(publication.snapshot);
-          const batch = writeBatch(this.firestore);
-          batch.set(
-            datasetEventRef(this.firestore, datasetId, publication.event.eventId),
-            publication.event
+          await ownership.commit(() => undefined);
+          const receipt = await this.snapshotStore.stage(publication);
+          await ownership.commit(transaction =>
+            this.recordBackupEventInTransaction(transaction, publication.event)
           );
-          await batch.commit();
+          // The staged snapshot is an immutable recovery point. Completing its
+          // local receipt acknowledges the fenced Backup event, not a new mutation.
+          await this.snapshotStore.complete(receipt);
         },
         publishRestore: async publication => {
+          if (targetOwnerUid === undefined) {
+            throw new Error(
+              `Restoring absent Firebase dataset ${datasetId} requires a provider-local target owner UID.`
+            );
+          }
           for (
             let start = 0;
             start < publication.restoredDocuments.length;
             start += RESTORE_DOCUMENTS_PER_BATCH
           ) {
             restoreWritesStarted = true;
-            const batch = writeBatch(this.firestore);
             const end = Math.min(
               start + RESTORE_DOCUMENTS_PER_BATCH,
               publication.restoredDocuments.length
             );
-            for (let index = start; index < end; index += 1) {
-              const document = publication.restoredDocuments[index]!;
-              const change = publication.changes[index]!;
-              batch.set(
-                canonicalDocumentRef(
-                  this.firestore,
-                  datasetId,
-                  document.documentType,
-                  document.documentId
-                ),
-                document
-              );
-              batch.set(changeRef(this.firestore, datasetId, change.cursor), change);
-            }
-            await batch.commit();
+            await ownership.commit(batch => {
+              for (let index = start; index < end; index += 1) {
+                const document = publication.restoredDocuments[index]!;
+                const change = publication.changes[index]!;
+                batch.set(
+                  canonicalDocumentRef(
+                    this.firestore,
+                    datasetId,
+                    document.documentType,
+                    document.documentId
+                  ),
+                  toFirestoreCanonicalDocument(document, change.cursor)
+                );
+                batch.set(
+                  changeRef(this.firestore, datasetId, change.cursor),
+                  toFirestoreCanonicalChange(change)
+                );
+              }
+            });
           }
 
-          const finalPublication = writeBatch(this.firestore);
-          finalPublication.set(datasetRef(this.firestore, datasetId), publication.dataset);
-          finalPublication.set(cursorRef(this.firestore, datasetId), {
-            currentCursor: publication.cursor,
-          });
-          finalPublication.set(
-            datasetEventRef(this.firestore, datasetId, publication.event.eventId),
-            publication.event
-          );
-          finalPublication.set(
-            sharedRestoreEventRef(this.firestore, datasetId, publication.event.eventId),
-            publication.sharedEvent
-          );
-          finalPublication.delete(restoreLockRef(this.firestore, datasetId));
-          await finalPublication.commit();
+          await ownership.commit(finalPublication => {
+            finalPublication.set(datasetRef(this.firestore, datasetId), {
+              ...publication.dataset,
+              ownerUid: targetOwnerUid,
+            });
+            if (!dataset) {
+              const operatorRecord: FirestoreDatasetOperatorRecord = {
+                datasetId,
+                uid: targetOwnerUid,
+                role: 'owner',
+                createdAt: publication.dataset.createdAt,
+              };
+              finalPublication.set(
+                operatorRef(this.firestore, datasetId, targetOwnerUid),
+                operatorRecord
+              );
+            }
+            finalPublication.set(cursorRef(this.firestore, datasetId), {
+              currentCursor: publication.cursor,
+            });
+            finalPublication.set(
+              datasetEventRef(this.firestore, datasetId, publication.event.eventId),
+              publication.event
+            );
+            finalPublication.set(
+              sharedRestoreEventRef(this.firestore, datasetId, publication.event.eventId),
+              publication.sharedEvent
+            );
+          }, true);
           publicationCompleted = true;
         },
       });
     } finally {
       if (!publicationCompleted) {
-        if (restoreWritesStarted || replacedFailedLock) {
-          await this.markRecoveryLockFailed(datasetId, operationId);
-        } else {
-          await this.releaseRecoveryLock(datasetId, operationId);
-        }
+        await ownership.finish(restoreWritesStarted || ownership.recoveringInterruptedMutation);
       }
     }
   }
@@ -135,101 +185,85 @@ export class FirestorePortableDatasetRecoveryStore implements PortableDatasetRec
     datasetId: string,
     snapshotId: string
   ): Promise<PortableDatasetSnapshot | undefined> {
+    const completed = await this.snapshotStore.get(datasetId, snapshotId);
+    if (completed) return completed;
+    await this.reconcilePendingSnapshotArchives(datasetId, snapshotId);
     return this.snapshotStore.get(datasetId, snapshotId);
   }
 
-  private async acquireRecoveryLock(
-    datasetId: string,
-    operationId: string,
-    intent: PortableDatasetRecoverySessionIntent
-  ): Promise<boolean> {
-    return runTransaction(this.firestore, async transaction => {
-      const restoreReference = restoreLockRef(this.firestore, datasetId);
-      const restoreSnapshot = await transaction.get(restoreReference);
-      const membershipResetSnapshot = await transaction.get(
-        membershipResetLockRef(this.firestore, datasetId)
-      );
-      const replacingFailedLock =
-        restoreSnapshot.exists() &&
-        restoreSnapshot.data()?.status === 'failed' &&
-        intent === 'restore';
-      if (restoreSnapshot.exists() && !replacingFailedLock) {
-        throw new Error(
-          restoreSnapshot.data()?.status === 'failed'
-            ? `Remote sync dataset ${datasetId} has a failed recovery action requiring restore.`
-            : `Remote sync dataset ${datasetId} already has a recovery action running.`
-        );
-      }
-      if (membershipResetSnapshot.exists()) {
-        throw new Error(`Remote sync dataset ${datasetId} has a membership reset running.`);
-      }
-      transaction.set(restoreReference, {
-        operationId,
-        acquiredAt: Date.now(),
-        status: 'active',
-      });
-      return replacingFailedLock;
-    });
+  async listSnapshots(datasetId: string): Promise<readonly PortableDatasetSnapshotSummary[]> {
+    await this.reconcilePendingSnapshotArchives(datasetId);
+    return this.snapshotStore.list(datasetId);
   }
 
-  private async markRecoveryLockFailed(datasetId: string, operationId: string): Promise<void> {
-    await runTransaction(this.firestore, async transaction => {
-      const reference = restoreLockRef(this.firestore, datasetId);
-      const snapshot = await transaction.get(reference);
-      if (snapshot.data()?.operationId === operationId) {
-        transaction.set(reference, {
-          ...snapshot.data(),
-          status: 'failed',
-          failedAt: Date.now(),
+  private async reconcilePendingSnapshotArchives(
+    datasetId: string,
+    requestedSnapshotId?: string
+  ): Promise<void> {
+    const pending = await this.snapshotStore.listPending(datasetId);
+    for (const publication of pending) {
+      if (requestedSnapshotId && publication.snapshot.snapshotId !== requestedSnapshotId) continue;
+      try {
+        await this.recordBackupEvent(publication.event);
+        await this.snapshotStore.complete({
+          datasetId,
+          snapshotId: publication.snapshot.snapshotId,
+          eventId: publication.event.eventId,
+        });
+      } catch (error) {
+        if (requestedSnapshotId) throw error;
+        // Keep the receipt pending for retry without hiding unrelated completed archives.
+        console.warn('Pending portable snapshot archive requires reconciliation.', {
+          datasetId,
+          snapshotId: publication.snapshot.snapshotId,
+          eventId: publication.event.eventId,
         });
       }
-    });
+    }
   }
 
-  private async releaseRecoveryLock(datasetId: string, operationId: string): Promise<void> {
-    await runTransaction(this.firestore, async transaction => {
-      const reference = restoreLockRef(this.firestore, datasetId);
-      const snapshot = await transaction.get(reference);
-      if (snapshot.data()?.operationId === operationId) {
-        transaction.delete(reference);
+  private async recordBackupEvent(event: BackupDatasetEventRecord): Promise<void> {
+    await runTransaction(this.firestore, transaction =>
+      this.recordBackupEventInTransaction(transaction, event)
+    );
+  }
+
+  private async recordBackupEventInTransaction(
+    transaction: Transaction,
+    event: BackupDatasetEventRecord
+  ): Promise<void> {
+    const reference = datasetEventRef(this.firestore, event.datasetId, event.eventId);
+    const existing = await transaction.get(reference);
+    if (existing.exists()) {
+      if (!backupEventsMatch(existing.data(), event)) {
+        throw new Error(`Backup event identity collision: ${event.eventId}.`);
       }
-    });
+      return;
+    }
+    transaction.set(reference, event);
   }
 }
 
-function datasetRef(firestore: Firestore, datasetId: string) {
-  return doc(firestore, DATASETS, datasetId);
+function normalizeRestoreOwnerUid(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const normalized = value.trim();
+  if (normalized.length === 0 || normalized.length > 128 || normalized.includes('/')) {
+    throw new Error('Firebase restore owner UID must be a valid non-empty Firebase Auth UID.');
+  }
+  return normalized;
 }
 
-function cursorRef(firestore: Firestore, datasetId: string) {
-  return doc(datasetRef(firestore, datasetId), METADATA, CURSOR);
-}
-
-function restoreLockRef(firestore: Firestore, datasetId: string) {
-  return doc(datasetRef(firestore, datasetId), METADATA, RESTORE_LOCK);
-}
-
-function membershipResetLockRef(firestore: Firestore, datasetId: string) {
-  return doc(datasetRef(firestore, datasetId), METADATA, MEMBERSHIP_RESET_LOCK);
-}
-
-function canonicalDocumentRef(
-  firestore: Firestore,
-  datasetId: string,
-  documentType: string,
-  documentId: string
-) {
-  return doc(datasetRef(firestore, datasetId), DOCUMENTS, `${documentType}_${documentId}`);
-}
-
-function changeRef(firestore: Firestore, datasetId: string, cursor: number) {
-  return doc(datasetRef(firestore, datasetId), CHANGES, cursor.toString().padStart(16, '0'));
-}
-
-function datasetEventRef(firestore: Firestore, datasetId: string, eventId: string) {
-  return doc(datasetRef(firestore, datasetId), EVENTS, eventId);
-}
-
-function sharedRestoreEventRef(firestore: Firestore, datasetId: string, eventId: string) {
-  return doc(datasetRef(firestore, datasetId), SHARED_RESTORE_EVENTS, eventId);
+function backupEventsMatch(value: unknown, expected: BackupDatasetEventRecord): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const event = value as Partial<BackupDatasetEventRecord>;
+  return (
+    event.datasetId === expected.datasetId &&
+    event.eventId === expected.eventId &&
+    event.eventType === expected.eventType &&
+    event.actorDeviceId === expected.actorDeviceId &&
+    event.actorDisplayName === expected.actorDisplayName &&
+    event.occurredAt === expected.occurredAt &&
+    event.snapshotId === expected.snapshotId &&
+    event.snapshotLabel === expected.snapshotLabel
+  );
 }

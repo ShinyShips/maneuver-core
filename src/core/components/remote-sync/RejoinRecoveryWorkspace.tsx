@@ -11,67 +11,27 @@ import {
   type PreparedPostRejoinRecoveryBatch,
   type RejectedRejoinRecoveryEntry,
 } from '@/core/sync/rejoinRecoveryPreparation';
-import { createRemoteSyncAdapterForConnection } from '@/core/sync/remoteSyncAdapterFactory';
+import { createScoutRemoteSyncClientForConnection } from '@/core/sync/remoteSyncClientFactory';
 import type { RemoteSyncConnection } from '@/core/sync/remoteSyncConnection';
-import type {
-  RejoinRecoveryBatch,
-  RejoinRecoveryDecision,
-  RejoinRecoveryPreview,
-} from '@/core/sync/types';
 import { PostRejoinRecoveryPanel } from './PostRejoinRecoveryPanel';
-import { RejoinRecoveryReviewPanel } from './RejoinRecoveryReviewPanel';
 
 export interface RejoinRecoveryWorkspaceProps {
   connection: RemoteSyncConnection;
-  cleanupCapable: boolean;
 }
 
-export function RejoinRecoveryWorkspace({
-  connection,
-  cleanupCapable,
-}: RejoinRecoveryWorkspaceProps) {
+export function RejoinRecoveryWorkspace({ connection }: RejoinRecoveryWorkspaceProps) {
   const [preparedRecovery, setPreparedRecovery] = useState<PreparedPostRejoinRecoveryBatch | null>(
     null
   );
-  const [batches, setBatches] = useState<RejoinRecoveryBatch[]>([]);
-  const [selectedBatchId, setSelectedBatchId] = useState('');
-  const [preview, setPreview] = useState<RejoinRecoveryPreview | null>(null);
   const [rejectedEntries, setRejectedEntries] = useState<RejectedRejoinRecoveryEntry[]>([]);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const refreshReview = useCallback(async () => {
-    if (!cleanupCapable) {
-      setBatches([]);
-      setPreview(null);
-      setSelectedBatchId('');
-      return;
-    }
-
-    const adapter = createRemoteSyncAdapterForConnection(connection);
-    const nextBatches = await adapter.listRejoinRecoveryBatches({
-      datasetId: connection.datasetId,
-      deviceId: connection.deviceId,
-    });
-    setBatches(nextBatches);
-    const nextSelectedBatchId = nextBatches.some(batch => batch.batchId === selectedBatchId)
-      ? selectedBatchId
-      : (nextBatches[0]?.batchId ?? '');
-    setSelectedBatchId(nextSelectedBatchId);
-    setPreview(
-      nextSelectedBatchId
-        ? await adapter.previewRejoinRecoveryBatch({
-            datasetId: connection.datasetId,
-            deviceId: connection.deviceId,
-            batchId: nextSelectedBatchId,
-          })
-        : null
-    );
-  }, [cleanupCapable, connection, selectedBatchId]);
-
   const refreshOriginatingDeviceStatus = useCallback(async () => {
-    await refreshPostRejoinRecoveryBatchStatus(createRemoteSyncAdapterForConnection(connection));
+    await refreshPostRejoinRecoveryBatchStatus(
+      createScoutRemoteSyncClientForConnection(connection)
+    );
     setRejectedEntries(loadRejectedRejoinRecoveryEntries());
   }, [connection]);
 
@@ -94,14 +54,6 @@ export function RejoinRecoveryWorkspace({
   }, [connection]);
 
   useEffect(() => {
-    void refreshReview().catch(reviewError =>
-      setError(
-        reviewError instanceof Error ? reviewError.message : 'Recovery batches could not be loaded.'
-      )
-    );
-  }, [refreshReview]);
-
-  useEffect(() => {
     void refreshOriginatingDeviceStatus().catch(statusError =>
       setError(
         statusError instanceof Error
@@ -115,16 +67,19 @@ export function RejoinRecoveryWorkspace({
     setBusy(true);
     setError(null);
     try {
-      const batch = await submitPostRejoinRecoveryBatch(
-        createRemoteSyncAdapterForConnection(connection),
+      const batches = await submitPostRejoinRecoveryBatch(
+        createScoutRemoteSyncClientForConnection(connection),
         preparedRecovery ?? undefined
       );
-      setPreparedRecovery(null);
+      const remaining = loadRejoinRecoveryContext();
+      setPreparedRecovery(remaining?.datasetId === connection.datasetId
+        ? await preparePostRejoinRecoveryBatch()
+        : null);
+      const entryCount = batches.reduce((count, batch) => count + batch.entries.length, 0);
       setStatus(
-        `Submitted ${batch.entries.length} local entr${batch.entries.length === 1 ? 'y' : 'ies'} for privileged review.`
+        `Submitted ${entryCount} local entr${entryCount === 1 ? 'y' : 'ies'} in ${batches.length} review batch${batches.length === 1 ? '' : 'es'}.`
       );
       await refreshOriginatingDeviceStatus();
-      await refreshReview();
     } catch (submissionError) {
       setError(
         submissionError instanceof Error
@@ -136,67 +91,11 @@ export function RejoinRecoveryWorkspace({
     }
   };
 
-  const handleDecision = async (decision: RejoinRecoveryDecision) => {
-    if (!selectedBatchId) {
-      return;
-    }
-
-    setBusy(true);
-    setError(null);
-    try {
-      await createRemoteSyncAdapterForConnection(connection).reviewRejoinRecoveryBatch({
-        datasetId: connection.datasetId,
-        deviceId: connection.deviceId,
-        batchId: selectedBatchId,
-        decisions: [decision],
-      });
-      setStatus('Recovery entry decision saved.');
-      await refreshOriginatingDeviceStatus();
-      await refreshReview();
-    } catch (decisionError) {
-      setError(
-        decisionError instanceof Error
-          ? decisionError.message
-          : 'Recovery entry decision could not be saved.'
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleReconsideration = async (entryId: string) => {
-    if (!selectedBatchId) {
-      return;
-    }
-
-    setBusy(true);
-    setError(null);
-    try {
-      await createRemoteSyncAdapterForConnection(connection).reconsiderRejectedRejoinEntries({
-        datasetId: connection.datasetId,
-        deviceId: connection.deviceId,
-        batchId: selectedBatchId,
-        entryIds: [entryId],
-      });
-      setStatus('Held recovery entry returned to pending review.');
-      await refreshOriginatingDeviceStatus();
-      await refreshReview();
-    } catch (reconsiderationError) {
-      setError(
-        reconsiderationError instanceof Error
-          ? reconsiderationError.message
-          : 'Held recovery entry could not be reconsidered.'
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handlePrepareRejectedEntry = (entry: RejectedRejoinRecoveryEntry) => {
     setError(null);
     try {
       setPreparedRecovery(prepareRejectedRejoinRecoveryEntries(entry.batchId, [entry.entryId]));
-      setStatus('Held recovery entry prepared for a new privileged review submission.');
+      setStatus('Held recovery entry prepared for a new operator review submission.');
     } catch (preparationError) {
       setError(
         preparationError instanceof Error
@@ -220,8 +119,8 @@ export function RejoinRecoveryWorkspace({
           <AlertTitle>Held recovery entries</AlertTitle>
           <AlertDescription className="space-y-3">
             <p>
-              Reviewers kept these entries out of normal shared state. They remain in a separate
-              local holding area until you intentionally prepare one for another privileged review.
+              Operators kept these entries out of normal shared state. They remain in a separate
+              local holding area until you intentionally prepare one for another operator review.
             </p>
             <ul className="space-y-2">
               {rejectedEntries.map(entry => (
@@ -245,17 +144,6 @@ export function RejoinRecoveryWorkspace({
             </ul>
           </AlertDescription>
         </Alert>
-      )}
-      {cleanupCapable && (
-        <RejoinRecoveryReviewPanel
-          batches={batches}
-          selectedBatchId={selectedBatchId}
-          preview={preview}
-          busy={busy}
-          onSelectBatch={setSelectedBatchId}
-          onDecision={decision => void handleDecision(decision)}
-          onReconsider={entryId => void handleReconsideration(entryId)}
-        />
       )}
       {status && (
         <Alert>

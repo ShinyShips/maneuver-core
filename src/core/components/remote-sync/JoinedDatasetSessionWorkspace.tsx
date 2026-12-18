@@ -69,7 +69,7 @@ export function JoinedDatasetSessionWorkspace({
 
     try {
       const result = await updateEventSyncScope(parseEventKeys(scopeText), {
-        confirmDiscardUnsyncedWrites,
+        confirmation: confirmDiscardUnsyncedWrites ? scopeChange?.confirmation : undefined,
       });
       setScopeChange(result);
     } catch (error) {
@@ -235,6 +235,9 @@ export function JoinedDatasetSessionWorkspace({
             <Alert variant="destructive">
               <AlertTitle>Destructive scope change</AlertTitle>
               <AlertDescription className="space-y-3">
+                {scopeChange.reviewChanged && (
+                  <p>Local data changed since your last review. Check the impact again.</p>
+                )}
                 <p>
                   This local-only change would discard {scopeChange.unsyncedWriteCount} unsynced
                   local write{scopeChange.unsyncedWriteCount === 1 ? '' : 's'} and prune{' '}

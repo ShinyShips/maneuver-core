@@ -11,7 +11,13 @@ export function saveSyncCursor(datasetId: string, cursor: number): void {
 }
 
 export function resetSyncCursor(datasetId: string): void {
+  window.localStorage.setItem(`${getCursorStorageKey(datasetId)}.epoch`, crypto.randomUUID());
   window.localStorage.removeItem(getCursorStorageKey(datasetId));
+}
+
+/** Changes on every reset, even if a later scope edit returns to the original scope. */
+export function loadSyncCursorEpoch(datasetId: string): string {
+  return window.localStorage.getItem(`${getCursorStorageKey(datasetId)}.epoch`) ?? '';
 }
 
 function getCursorStorageKey(datasetId: string): string {

@@ -1,5 +1,5 @@
 import {
-  createJoinDatasetInputFromConnection,
+  createJoinDatasetInput,
   createRemoteSyncConnection,
   parseDatasetJoinArtifact,
   type RemoteSyncConnection,
@@ -8,10 +8,13 @@ import {
 import {
   applyEventSyncScopeChangePlan,
   planEventSyncScopeChange,
+  reviewScopeDiscard,
   type EventSyncScopeChangeResult,
 } from './eventSyncScope';
-import { createRemoteSyncAdapterForConnection } from './remoteSyncAdapterFactory';
-import type { DatasetJoinArtifact, RemoteSyncClientAdapter } from './types';
+import { createScoutRemoteSyncClientForConnection } from './remoteSyncClientFactory';
+import type { DatasetJoinInvitation } from './supportedRemoteSyncBackend';
+import type { DatasetAdmissionClient } from './types';
+import { preservePostRejoinRecoveryData } from './rejoinRecoveryPreparation';
 
 export interface JoinArtifactReview {
   datasetId: string;
@@ -41,7 +44,7 @@ export type JoinArtifactIntakeAction =
 export interface JoinTeamDatasetRequest {
   rawArtifact: string;
   deviceDefaults: RemoteSyncDeviceDefaults;
-  confirmScopeDiscard?: boolean;
+  confirmation?: string;
 }
 
 export type JoinTeamDatasetResult =
@@ -54,8 +57,6 @@ export type JoinTeamDatasetResult =
       connection: RemoteSyncConnection;
       scopeChange: EventSyncScopeChangeResult;
     };
-
-type AdmissionAdapter = Pick<RemoteSyncClientAdapter, 'joinDataset'>;
 
 export function createJoinArtifactIntakeState(): JoinArtifactIntakeState {
   return {
@@ -111,7 +112,7 @@ export function inspectJoinArtifact(rawArtifact: string): InspectJoinArtifactRes
 
 export async function joinTeamDataset(
   request: JoinTeamDatasetRequest,
-  adapterOverride?: AdmissionAdapter
+  adapterOverride?: DatasetAdmissionClient
 ): Promise<JoinTeamDatasetResult> {
   const artifact = parseArtifactOrThrow(request.rawArtifact);
   const candidate = createRemoteSyncConnection(artifact, request.deviceDefaults);
@@ -119,28 +120,17 @@ export async function joinTeamDataset(
     candidate.eventSyncScope.mode === 'all' ? undefined : candidate.eventSyncScope.eventKeys;
   const plan = await planEventSyncScopeChange(eventKeys, candidate);
 
-  if (plan.unsyncedWriteCount > 0 && !request.confirmScopeDiscard) {
-    return {
-      status: 'confirmation-required',
-      scopeChange: {
-        status: 'confirmation-required',
-        previousScope: plan.previousScope,
-        nextScope: plan.nextScope,
-        prunableRecordCount: plan.prunableEntries.length,
-        unsyncedWriteCount: plan.unsyncedWriteCount,
-        prunedRecordCount: 0,
-        discardedQueueCount: 0,
-      },
-    };
-  }
+  const review = reviewScopeDiscard(plan, request.confirmation, 'joining');
+  if (review) return { status: 'confirmation-required', scopeChange: review };
 
-  const adapter = adapterOverride ?? createRemoteSyncAdapterForConnection(candidate);
-  const identity = await adapter.joinDataset(createJoinDatasetInputFromConnection(candidate));
+  const adapter = adapterOverride ?? createScoutRemoteSyncClientForConnection(candidate);
+  const identity = await adapter.joinDataset(createJoinDatasetInput(artifact, candidate));
   const admittedConnection: RemoteSyncConnection = {
     ...candidate,
     deviceDisplayName: identity.displayName,
     joinedAt: identity.joinedAt,
   };
+  await preservePostRejoinRecoveryData(admittedConnection);
   const scopeChange = await applyEventSyncScopeChangePlan(plan, admittedConnection);
 
   return {
@@ -150,7 +140,7 @@ export async function joinTeamDataset(
   };
 }
 
-function parseArtifactOrThrow(rawArtifact: string): DatasetJoinArtifact {
+function parseArtifactOrThrow(rawArtifact: string): DatasetJoinInvitation {
   const parsed = parseDatasetJoinArtifact(rawArtifact);
 
   if (!parsed.ok) {
@@ -160,18 +150,16 @@ function parseArtifactOrThrow(rawArtifact: string): DatasetJoinArtifact {
   return parsed.artifact;
 }
 
-function createJoinArtifactReview(artifact: DatasetJoinArtifact): JoinArtifactReview {
-  const recommendedScope = artifact.recommendedDefaults?.scopeKey?.trim();
-
+function createJoinArtifactReview(artifact: DatasetJoinInvitation): JoinArtifactReview {
   return {
     datasetId: artifact.datasetId,
     datasetName: artifact.datasetName,
-    recommendedEventKeys: recommendedScope ? [recommendedScope] : undefined,
+    recommendedEventKeys: artifact.recommendedEventKeys,
   };
 }
 
 function toScoutFacingArtifactError(error: string): string {
-  return /firebase|backend|credential|project/i.test(error)
+  return /backend|credential|connection/i.test(error)
     ? 'Join artifact is missing or contains unsupported connection information.'
     : error;
 }

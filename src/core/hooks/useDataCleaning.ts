@@ -6,7 +6,7 @@ import { gamificationDB as gameDB } from "@/game-template/gamification";
 import { clearAllPitScoutingData } from "@/core/lib/pitScoutingUtils";
 import { clearAllTBACache, clearEventCache, clearEventValidationResults } from "@/core/lib/tbaCache";
 import { loadRemoteSyncConnection } from "@/core/sync/remoteSyncConnection";
-import { createRemoteSyncAdapterForConnection } from "@/core/sync/remoteSyncAdapterFactory";
+import { createScoutRemoteSyncClientForConnection } from "@/core/sync/remoteSyncClientFactory";
 import { clearStoredEventTeams, clearStoredNexusData } from "@/core/lib/tba";
 
 export const useDataCleaning = (
@@ -227,7 +227,7 @@ export const useDataCleaning = (
       if (remoteSyncConnection) {
         try {
           await withTimeout(
-            createRemoteSyncAdapterForConnection(
+            createScoutRemoteSyncClientForConnection(
               remoteSyncConnection
             ).deprovisionCleanupAuthority({
               datasetId: remoteSyncConnection.datasetId,

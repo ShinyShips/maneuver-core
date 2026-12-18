@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { matchScoutingPayload } from './remote-sync-document-fixtures.mjs';
 import { createServer } from 'vite';
 
 const vite = await createServer({
@@ -65,15 +66,15 @@ try {
     datasetId: dataset.datasetId,
     operatorDeviceId,
   });
-  const detachedArtifact = createJoinArtifact(dataset, detachedCredential);
+  const detachedJoinInput = createJoinInput(dataset, detachedCredential);
   detachedCredential.secret = 'caller-mutated-secret';
   const detachedIdentity = await adapter.joinDataset({
-    artifact: detachedArtifact,
+    ...detachedJoinInput,
     deviceId: 'detached-result-writer',
     deviceDisplayName: 'Detached result writer',
   });
   await adapter.joinDataset({
-    artifact: detachedArtifact,
+    ...detachedJoinInput,
     deviceId: 'detached-result-reader',
     deviceDisplayName: 'Detached result reader',
   });
@@ -87,7 +88,7 @@ try {
         documentType: 'match-scouting-entry',
         scopeKey: '2026miket',
         tombstone: false,
-        payload: { comments: 'stored value' },
+        payload: matchScoutingPayload('detached-result-document', { comments: 'stored value' }),
       },
     ],
   });
@@ -107,7 +108,7 @@ try {
   await assert.rejects(
     () =>
       adapter.joinDataset({
-        artifact: createJoinArtifact(dataset, {
+        ...createJoinInput(dataset, {
           ...joinCredential,
           secret: 'wrong-secret',
         }),
@@ -126,7 +127,7 @@ try {
   await assert.rejects(
     () =>
       adapter.joinDataset({
-        artifact: createJoinArtifact(dataset, expiredCredential),
+        ...createJoinInput(dataset, expiredCredential),
         deviceId: 'expired-credential-device',
         deviceDisplayName: 'Expired credential device',
       }),
@@ -135,7 +136,7 @@ try {
   );
 
   const joinedBeforeRotation = await adapter.joinDataset({
-    artifact: createJoinArtifact(dataset, joinCredential),
+    ...createJoinInput(dataset, joinCredential),
     deviceId: 'joined-before-rotation',
     deviceDisplayName: 'Joined before rotation',
   });
@@ -147,7 +148,7 @@ try {
   await assert.rejects(
     () =>
       adapter.joinDataset({
-        artifact: createJoinArtifact(dataset, joinCredential),
+        ...createJoinInput(dataset, joinCredential),
         deviceId: 'old-artifact-after-rotation',
         deviceDisplayName: 'Old artifact after rotation',
       }),
@@ -155,20 +156,56 @@ try {
     'rotating a Dataset join credential invalidates its reusable join artifacts'
   );
   await adapter.joinDataset({
-    artifact: createJoinArtifact(dataset, rotatedCredential),
+    ...createJoinInput(dataset, rotatedCredential),
     deviceId: 'joined-after-rotation',
     deviceDisplayName: 'Joined after rotation',
   });
 
+  await assert.rejects(
+    () =>
+      adapter.resetDatasetForRejoinServerLocal({
+        datasetId: dataset.datasetId,
+        actorDeviceId: operatorDeviceId,
+        actorDisplayName: 'Membership contract operator',
+        typedDatasetName: 'Wrong dataset name',
+      }),
+    /Typed Team dataset name does not match/,
+    'the authoritative reset seam rejects a mismatched typed dataset name'
+  );
+  await adapter.pushDocuments({
+    datasetId: dataset.datasetId,
+    deviceId: joinedBeforeRotation.deviceId,
+    documents: [],
+  });
   const globalReset = await adapter.resetDatasetForRejoinServerLocal({
     datasetId: dataset.datasetId,
     actorDeviceId: operatorDeviceId,
     actorDisplayName: 'Membership contract operator',
+    typedDatasetName: dataset.displayName,
   });
   assert.ok(
     globalReset.revokedDeviceIds.includes(joinedBeforeRotation.deviceId) &&
       globalReset.revokedJoinCredentialIds.includes(rotatedCredential.credentialId),
     'Global rejoin reset revokes active devices and Dataset join credentials'
+  );
+  assert.deepEqual(
+    {
+      eventType: globalReset.event.eventType,
+      actorDeviceId: globalReset.event.actorDeviceId,
+      actorDisplayName: globalReset.event.actorDisplayName,
+      revokedDeviceCount: globalReset.event.revokedDeviceCount,
+      revokedJoinCredentialCount: globalReset.event.revokedJoinCredentialCount,
+      replacementJoinCredentialId: globalReset.event.replacementJoinCredentialId,
+    },
+    {
+      eventType: 'global-rejoin-reset',
+      actorDeviceId: operatorDeviceId,
+      actorDisplayName: 'Membership contract operator',
+      revokedDeviceCount: globalReset.revokedDeviceIds.length,
+      revokedJoinCredentialCount: globalReset.revokedJoinCredentialIds.length,
+      replacementJoinCredentialId: globalReset.replacementJoinCredential.credentialId,
+    },
+    'Global rejoin reset returns an attributed audit event tied to the replacement credential'
   );
   await assert.rejects(
     () =>
@@ -183,7 +220,7 @@ try {
   await assert.rejects(
     () =>
       adapter.joinDataset({
-        artifact: createJoinArtifact(dataset, rotatedCredential),
+        ...createJoinInput(dataset, rotatedCredential),
         deviceId: 'old-artifact-after-global-reset',
         deviceDisplayName: 'Old artifact after global reset',
       }),
@@ -191,7 +228,7 @@ try {
     'Global rejoin reset invalidates the previous reusable join artifact'
   );
   const rejoined = await adapter.joinDataset({
-    artifact: createJoinArtifact(dataset, globalReset.replacementJoinCredential),
+    ...createJoinInput(dataset, globalReset.replacementJoinCredential),
     deviceId: 'rejoined-after-global-reset',
     deviceDisplayName: 'Rejoined after global reset',
   });
@@ -206,15 +243,10 @@ try {
   await vite.close();
 }
 
-function createJoinArtifact(dataset, credential) {
+function createJoinInput(dataset, credential) {
   return {
-    protocolVersion: 1,
-    backend: 'firebase',
     datasetId: dataset.datasetId,
-    datasetName: dataset.displayName,
     credentialId: credential.credentialId,
     credentialSecret: credential.secret,
-    firebase: { projectId: 'membership-contract' },
-    recommendedDefaults: { queueMode: 'local-first' },
   };
 }

@@ -24,6 +24,21 @@ export type ScoutProfileReconciliation =
 
 export type ScoutProfileSyncDocument = CanonicalSyncDocument<ScoutProfileSyncPayload>;
 
+/** Compare canonical profile content, independent of table order or object key order. */
+export function scoutProfilePayloadsEqual(
+  left: ScoutProfileSyncPayload | undefined,
+  right: ScoutProfileSyncPayload | undefined
+): boolean {
+  if (!left || !right) return left === right;
+  const serialize = (payload: ScoutProfileSyncPayload): string => JSON.stringify(
+    normalizeScoutProfilePayload(payload),
+    (_key, value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([leftKey], [rightKey]) => leftKey.localeCompare(rightKey)))
+      : value
+  );
+  return serialize(left) === serialize(right);
+}
+
 export function createScoutProfileSyncDocumentCandidate(
   payload: ScoutProfileSyncPayload
 ): Omit<

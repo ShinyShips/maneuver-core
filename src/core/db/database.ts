@@ -141,24 +141,69 @@ const scoutingEntryChangeIngress = createScoutingEntryChangeIngress({
       const { enqueueScoutingEntryUpsert } = await import('@/core/sync/canonicalDocumentQueue');
       enqueueScoutingEntryUpsert(entry);
     },
-    async enqueueTombstone(entry) {
-      const { enqueueScoutingEntryTombstone } = await import('@/core/sync/canonicalDocumentQueue');
-      enqueueScoutingEntryTombstone(entry);
+    async discard(documentId) {
+      const { discardQueuedScoutingEntry } = await import('@/core/sync/canonicalDocumentQueue');
+      discardQueuedScoutingEntry(documentId);
     },
   },
 });
 
+// Keep the replica write, outbox notification and projection in order. Recovery must
+// not remove an entry while its earlier local write is still waiting to enqueue.
+let scoutingEntryChanges = Promise.resolve();
+function serializeScoutingEntryChange<TResult>(work: () => Promise<TResult>): Promise<TResult> {
+  const operation = scoutingEntryChanges.then(work);
+  scoutingEntryChanges = operation.then(() => undefined, () => undefined);
+  return operation;
+}
+
 export const commitLocalScoutingEntryChanges = async (
   changes: readonly ScoutingEntryChange[]
-): Promise<void> => scoutingEntryChangeIngress.commitLocal(changes);
+): Promise<void> => serializeScoutingEntryChange(() => scoutingEntryChangeIngress.commitLocal(changes));
 
 export const applyRemoteScoutingEntryChanges = async (
   changes: readonly ScoutingEntryChange[]
-): Promise<void> => scoutingEntryChangeIngress.applyRemote(changes);
+): Promise<void> => serializeScoutingEntryChange(() => scoutingEntryChangeIngress.applyRemote(changes));
 
 export const maintainScoutingEntryReplica = async (
   changes: readonly ScoutingEntryChange[]
-): Promise<void> => scoutingEntryChangeIngress.maintainReplica(changes);
+): Promise<void> => serializeScoutingEntryChange(() => scoutingEntryChangeIngress.maintainReplica(changes));
+
+/** Evaluate timestamp/correction precedence against the version actually replaced. */
+export const applyRemoteScoutingEntryIfNewer = (
+  entry: ScoutingEntryRecord
+): Promise<boolean> => serializeScoutingEntryChange(async () => {
+  const { shouldApplyRemoteScoutingEntry } = await import('@/core/sync/scoutingEntryDocuments');
+  const { applyScoutingEntriesUpsertToStrategySnapshots } =
+    await import('@/core/lib/strategySnapshotCache');
+  const result = await db.transaction('rw', db.scoutingData, async () => {
+    const previous = await db.scoutingData.get(entry.id) as ScoutingEntryRecord | undefined;
+    if (!shouldApplyRemoteScoutingEntry(previous, entry)) return { applied: false };
+    await db.scoutingData.put(entry);
+    return { applied: true, previous };
+  });
+  if (result.applied) {
+    await applyScoutingEntriesUpsertToStrategySnapshots([entry], result.previous ? [result.previous] : []);
+  }
+  return result.applied;
+});
+
+/** Persist the current versions synchronously before atomically removing them. */
+export const archiveScoutingEntryReplica = (
+  documentIds: readonly string[],
+  archive: (entries: readonly ScoutingEntryRecord[]) => void
+): Promise<void> => serializeScoutingEntryChange(async () => {
+  const { applyScoutingEntriesUpsertToStrategySnapshots } =
+    await import('@/core/lib/strategySnapshotCache');
+  const removed = await db.transaction('rw', db.scoutingData, async () => {
+    const entries = (await db.scoutingData.bulkGet([...documentIds]))
+      .filter((entry): entry is ScoutingEntryRecord => entry !== undefined);
+    archive(entries);
+    await db.scoutingData.bulkDelete([...documentIds]);
+    return entries;
+  });
+  await applyScoutingEntriesUpsertToStrategySnapshots([], removed);
+});
 
 // ============================================================================
 // SCOUTING DATA CRUD OPERATIONS
