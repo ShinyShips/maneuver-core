@@ -183,7 +183,12 @@ function mergePredictions(
       continue;
     }
 
-    if (normalized.timestamp < existing.timestamp || predictionsAreEqual(existing, normalized)) {
+    if (normalized.timestamp < existing.timestamp) continue;
+
+    // Scoring verifies a choice without changing the time it was made.
+    // A stale copy must not undo verification and make it eligible for points again.
+    if (samePredictionExceptVerification(existing, normalized)) {
+      if (normalized.verified && !existing.verified) predictionsByKey.set(key, normalized);
       continue;
     }
 
@@ -267,7 +272,7 @@ function compareAchievements(a: ScoutAchievement, b: ScoutAchievement): number {
   return a.achievementId.localeCompare(b.achievementId);
 }
 
-function predictionsAreEqual(a: MatchPrediction, b: MatchPrediction): boolean {
+function samePredictionExceptVerification(a: MatchPrediction, b: MatchPrediction): boolean {
   return (
     a.eventKey === b.eventKey &&
     a.matchNumber === b.matchNumber &&
@@ -275,8 +280,7 @@ function predictionsAreEqual(a: MatchPrediction, b: MatchPrediction): boolean {
     a.actualWinner === b.actualWinner &&
     a.isCorrect === b.isCorrect &&
     a.pointsAwarded === b.pointsAwarded &&
-    a.timestamp === b.timestamp &&
-    a.verified === b.verified
+    a.timestamp === b.timestamp
   );
 }
 

@@ -4,10 +4,10 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 // https://vite.dev/config/
-export default defineConfig(async ({ command }) => ({
-  // Production uses esbuild and does not need the native SWC development binding.
+export default defineConfig(async ({ command, mode }) => ({
+  // Only the interactive dev server needs SWC for React Fast Refresh.
   esbuild:
-    command === 'build'
+    command === 'build' || mode === 'test'
       ? {
           jsx: 'automatic',
           jsxImportSource: 'react',
@@ -15,7 +15,7 @@ export default defineConfig(async ({ command }) => ({
         }
       : undefined,
   plugins: [
-    command === 'serve' && (await import('@vitejs/plugin-react-swc')).default(),
+    command === 'serve' && mode !== 'test' && (await import('@vitejs/plugin-react-swc')).default(),
     tailwindcss(),
     VitePWA({
       registerType: 'prompt',

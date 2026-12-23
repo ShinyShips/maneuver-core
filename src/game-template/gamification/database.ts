@@ -243,6 +243,27 @@ export class ScoutGamificationDB extends Dexie {
             }
         });
 
+        // Game Start used to persist the input text. IndexedDB indexes "24" and 24 separately.
+        this.version(5).upgrade(async tx => {
+            const predictions = tx.table<MatchPrediction, string>('predictions');
+            const legacy = await predictions.filter(row => typeof row.matchNumber === 'string').toArray();
+            for (const row of legacy) {
+                const matchNumber = Number(row.matchNumber);
+                if (!String(row.matchNumber).trim() || !Number.isFinite(matchNumber)) continue;
+
+                const existing = await predictions.where('[scoutName+eventKey+matchNumber]')
+                    .equals([row.scoutName, row.eventKey, matchNumber]).first();
+                if (existing) {
+                    // Keep an already scored result, otherwise keep the latest choice.
+                    const keepExisting = existing.verified !== row.verified
+                        ? existing.verified
+                        : existing.timestamp >= row.timestamp;
+                    await predictions.delete(keepExisting ? row.id : existing.id);
+                    if (keepExisting) continue;
+                }
+                await predictions.update(row.id, { matchNumber });
+            }
+        });
     }
 }
 
@@ -416,6 +437,9 @@ export const createMatchPrediction = async (
     matchNumber: number,
     predictedWinner: 'red' | 'blue'
 ): Promise<MatchPrediction> => {
+    if (!Number.isSafeInteger(matchNumber) || matchNumber <= 0) {
+        throw new Error('Prediction requires a positive match number');
+    }
     const normalizedScoutName = normalizeScoutKey(scoutName);
     const normalizedEventKey = normalizeEventKey(eventKey);
     if (!normalizedScoutName) {
