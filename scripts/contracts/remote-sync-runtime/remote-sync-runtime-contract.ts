@@ -69,8 +69,10 @@ const emit = (signal: RemoteSyncRuntimeSignal) => {
 
 let nextTimerId = 1;
 const timers = new Map<number, () => void>();
+const scheduledDelays: number[] = [];
 const clock = {
-  setTimeout(callback: () => void) {
+  setTimeout(callback: () => void, delayMs: number) {
+    scheduledDelays.push(delayMs);
     const id = nextTimerId++;
     timers.set(id, callback);
     return id;
@@ -103,6 +105,7 @@ runtime.start();
 await settle();
 assert.equal(runCount, 0, 'starting offline does not attempt Remote sync');
 assert.equal(runtime.getState().phase, 'offline');
+assert.deepEqual(scheduledDelays, [360_000], 'default polling interval is six minutes');
 
 online = true;
 emit('online');
@@ -127,6 +130,12 @@ emit('queue');
 await settle();
 assert.equal(runCount, 3, 'queue changes trigger background sync while online');
 
+emit('visibility');
+await settle();
+assert.equal(runCount, 4, 'returning to the app syncs without waiting for a poll');
+await runtime.runNow();
+assert.equal(runCount, 5, 'manual sync runs without waiting for a poll');
+
 online = false;
 emit('offline');
 await settle();
@@ -139,7 +148,7 @@ assert.equal(
 runtime.stop();
 emit('queue');
 await settle();
-assert.equal(runCount, 3, 'stopping the runtime removes its background listeners');
+assert.equal(runCount, 5, 'stopping the runtime removes its background listeners');
 assert.equal(timers.size, 0, 'stopping the runtime clears scheduled retry and poll work');
 
 online = true;

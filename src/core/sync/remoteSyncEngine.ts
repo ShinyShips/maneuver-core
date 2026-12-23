@@ -1,3 +1,5 @@
+import { preserveBrowserRestoreEdit, submitPreservedEdits } from './browserRestoreEdits';
+import { MATCH_UPLOAD_BATCH_SIZE } from './matchUpload';
 import type {
   CanonicalSyncChange,
   JoinedDatasetClient,
@@ -89,10 +91,27 @@ export async function syncScoutingEntries(
     };
     const initialPullResult = await pullRemoteChanges(connection, adapter, assertCurrentScope);
     assertCurrentScope();
-    const pushedScoutingEntryCount = await pushQueuedScoutingEntries(connection, adapter);
+    const entries = await pushQueuedScoutingEntries(
+      connection, adapter, initialPullResult.cursor, assertCurrentScope
+    );
     assertCurrentScope();
     const pushedScoutProfileCount = await pushQueuedScoutProfiles(connection, adapter);
-    const finalPullResult = await pullRemoteChanges(connection, adapter, assertCurrentScope);
+    assertCurrentScope();
+    const pushedCount = entries.count + pushedScoutProfileCount;
+    // Only advance past our own validated, applied change. A gap, a concurrent
+    // cursor update, profile work or multi-pass replay still needs a fresh pull.
+    const acknowledgedCursor =
+      !initialPullResult.needsFollowUp &&
+      pushedScoutProfileCount === 0 &&
+      entries.nextCursor !== undefined &&
+      loadSyncCursor(connection.datasetId) === initialPullResult.cursor
+        ? entries.nextCursor
+        : undefined;
+    if (acknowledgedCursor !== undefined) saveSyncCursor(connection.datasetId, acknowledgedCursor);
+    const finalPullResult =
+      (pushedCount > 0 && acknowledgedCursor === undefined) || initialPullResult.needsFollowUp
+        ? await pullRemoteChanges(connection, adapter, assertCurrentScope)
+        : undefined;
     const queueHealth = canonicalDocumentQueue.getHealth();
     canonicalDocumentQueue.setHealth({
       state: queueHealth.pendingWrites > 0 ? 'healthy' : 'idle',
@@ -101,9 +120,9 @@ export async function syncScoutingEntries(
     });
 
     return {
-      pushedCount: pushedScoutingEntryCount + pushedScoutProfileCount,
-      pulledCount: initialPullResult.pulledCount + finalPullResult.pulledCount,
-      cursor: finalPullResult.cursor,
+      pushedCount,
+      pulledCount: initialPullResult.pulledCount + (finalPullResult?.pulledCount ?? 0),
+      cursor: finalPullResult?.cursor ?? acknowledgedCursor ?? initialPullResult.cursor,
     };
   } catch (error) {
     disconnectRemoteSyncDeviceIfRevoked(error, connection);
@@ -123,24 +142,50 @@ export async function syncScoutingEntries(
 
 async function pushQueuedScoutingEntries(
   connection: RemoteSyncConnection,
-  adapter: JoinedDatasetClient
-): Promise<number> {
-  const queueItems = canonicalDocumentQueue.list({
+  adapter: JoinedDatasetClient,
+  afterCursor: number,
+  assertCurrentScope: () => void
+): Promise<{ count: number; nextCursor?: number }> {
+  const list = () => canonicalDocumentQueue.list({
     datasetId: connection.datasetId,
     deviceId: connection.deviceId,
     documentType: 'match-scouting-entry',
   }) as MatchScoutingQueueItem[];
 
-  if (queueItems.length === 0) {
-    return 0;
+  const snapshot = list();
+  let count = 0;
+  for (let offset = 0; offset < snapshot.length; offset += MATCH_UPLOAD_BATCH_SIZE) {
+    assertCurrentScope();
+    const batch = snapshot.slice(offset, offset + MATCH_UPLOAD_BATCH_SIZE);
+    if (offset > 0) {
+      const current = new Map(list().map(item => [item.id, item]));
+      // Leave replacements for the next sync instead of sending stale edits.
+      if (batch.some(item => {
+        const next = current.get(item.id);
+        return !next || next.writeToken !== item.writeToken || next.queuedAt !== item.queuedAt;
+      })) break;
+    }
+    const result = await pushMatchBatch(connection, adapter, batch, afterCursor, assertCurrentScope);
+    if (snapshot.length === 1) return result;
+    count += result.count;
   }
+  return { count };
+}
 
+async function pushMatchBatch(
+  connection: RemoteSyncConnection,
+  adapter: JoinedDatasetClient,
+  queueItems: MatchScoutingQueueItem[],
+  afterCursor: number,
+  assertCurrentScope: () => void
+): Promise<{ count: number; nextCursor?: number }> {
   canonicalDocumentQueue.markAttempted(queueItems.map(item => item.id));
   const result = await adapter.pushDocuments<ScoutingEntryBase<Record<string, unknown>>>({
     datasetId: connection.datasetId,
     deviceId: connection.deviceId,
     documents: queueItems.map(item => item.document),
   });
+  assertCurrentScope();
   for (const document of result.committed) {
     assertCanonicalDocumentPayload(document);
     if (document.documentType !== 'match-scouting-entry') continue;
@@ -163,7 +208,22 @@ async function pushQueuedScoutingEntries(
     queueItems.map(item => item.documentId).filter(id => !stillQueued.has(id))
   );
 
-  return queueItems.length;
+  const [own] = result.committed;
+  if (
+    queueItems.length === 1 &&
+    result.committed.length === 1 &&
+    own?.documentType === 'match-scouting-entry' &&
+    !own.tombstone &&
+    own.datasetId === connection.datasetId &&
+    own.updatedByDeviceId === connection.deviceId &&
+    own.documentId === queueItems[0]!.documentId &&
+    result.appendedAfterCursor === afterCursor &&
+    Number.isSafeInteger(result.cursor) &&
+    result.cursor === afterCursor + 1
+  ) {
+    return { count: 1, nextCursor: result.cursor };
+  }
+  return { count: queueItems.length };
 }
 
 async function pushQueuedScoutProfiles(
@@ -249,16 +309,62 @@ async function pushQueuedScoutProfiles(
   return queuedProfiles.length;
 }
 
+const CHANGE_PAGE_SIZE = 100;
+const MAX_BUFFERED_RESTORE_CHANGES = 1_000;
+const MAX_BUFFERED_RESTORE_BYTES = 1024 * 1024;
+
+// A single browser restore can span many pages. Keep the actual validated objects
+// and use UTF-8 size only for budgeting. Mixed or oversized histories use replay.
+function createPullBuffer() {
+  let rows: CanonicalSyncChange[] | undefined = [];
+  let restoreId: string | undefined;
+  let bytes = 0;
+  const encoder = new TextEncoder();
+  function discard() {
+    rows = undefined;
+  }
+  function retain(change: CanonicalSyncChange) {
+    if (!rows) return;
+    if (change.document.tombstone) return discard();
+    const replacement = change.authoritativeReplacement;
+    if (replacement) {
+      if (replacement.kind !== 'restore' || !replacement.sourceId.startsWith('browser-')) {
+        return discard();
+      }
+      if (rows.length === 0) restoreId = replacement.sourceId;
+      if (restoreId !== replacement.sourceId || rows.length >= MAX_BUFFERED_RESTORE_CHANGES) {
+        return discard();
+      }
+      try {
+        bytes += encoder.encode(JSON.stringify(change)).byteLength;
+      } catch {
+        return discard();
+      }
+      if (bytes > MAX_BUFFERED_RESTORE_BYTES) return discard();
+    } else if (restoreId !== undefined || rows.length >= CHANGE_PAGE_SIZE) {
+      return discard();
+    }
+    rows.push(change);
+  }
+  return {
+    retain,
+    discard,
+    get rows() { return rows; },
+    get needsFollowUp() { return rows === undefined || restoreId !== undefined; },
+  };
+}
+
 async function pullRemoteChanges(
   connection: RemoteSyncConnection,
   adapter: JoinedDatasetClient,
   assertCurrentScope: () => void
-): Promise<{ pulledCount: number; cursor: number }> {
+): Promise<{ pulledCount: number; cursor: number; needsFollowUp: boolean }> {
   assertCurrentScope();
   const initialCursor = loadSyncCursor(connection.datasetId);
   let validatedCursor = initialCursor;
   const invalidDocuments = new Map<string, unknown>();
   const repairedHistory = new Map<number, string>();
+  const buffer = createPullBuffer();
 
   // Validate the complete visible prefix before changing local data or acknowledging
   // queued intent. A later valid revision (including cleanup) repairs bad history.
@@ -268,7 +374,9 @@ async function pullRemoteChanges(
     try {
       assertCanonicalDocumentPayload(change.document);
       invalidDocuments.delete(key);
+      buffer.retain(change);
     } catch (error) {
+      buffer.discard();
       invalidDocuments.set(key, error);
       repairedHistory.set(change.cursor, await fingerprintChange(change));
     }
@@ -276,11 +384,12 @@ async function pullRemoteChanges(
   }
   if (invalidDocuments.size > 0) throw invalidDocuments.values().next().value;
 
-  // The change log is immutable. Re-read only the validated prefix, keeping payload
-  // memory bounded to one page. New appends belong to a subsequent catch-up pass.
+  // Only apply the validated prefix. New appends belong to the next pull.
+  const changes =
+    buffer.rows ?? readRemoteChanges(connection, adapter, initialCursor, validatedCursor);
   let cursor = initialCursor;
   let pulledCount = 0;
-  for await (const change of readRemoteChanges(connection, adapter, initialCursor, validatedCursor)) {
+  for await (const change of changes) {
     assertCurrentScope();
     cursor = change.cursor;
     try {
@@ -298,10 +407,11 @@ async function pullRemoteChanges(
   if (cursor !== validatedCursor) {
     throw new Error('Remote sync history changed during catch-up. Retry syncing.');
   }
+  await submitPreservedEdits(connection,adapter);
   // Never overwrite a scope-widening reset with progress from an old replica.
   assertCurrentScope();
   saveSyncCursor(connection.datasetId, cursor);
-  return { pulledCount, cursor };
+  return { pulledCount, cursor, needsFollowUp: buffer.needsFollowUp };
 }
 
 async function fingerprintChange(change: CanonicalSyncChange<unknown>): Promise<string> {
@@ -359,7 +469,7 @@ async function* readRemoteChanges(
       datasetId: connection.datasetId,
       deviceId: connection.deviceId,
       afterCursor: cursor,
-      pageSize: 100,
+      pageSize: CHANGE_PAGE_SIZE,
     });
 
     for (const change of result.changes) {
@@ -414,10 +524,11 @@ async function applyRemoteScoutingEntryChange(
   }
 
   if (change.authoritativeReplacement || document.tombstone) {
+    const acknowledge = await replacementAcknowledgment(connection, change);
     await applyRemoteScoutingEntryChanges([document.tombstone
       ? { operation: 'delete', documentId: document.documentId }
       : { operation: 'upsert', entry: document.payload }]);
-    acknowledgeReplacedLocalDocument(connection, document);
+    acknowledge();
     markRemoteSyncDocumentsSynced(connection.datasetId, [document.documentId]);
     return true;
   }
@@ -439,16 +550,18 @@ async function applyRemoteScoutProfileChange(
   const document = change.document as ScoutProfileSyncDocument;
 
   if (change.authoritativeReplacement && !document.tombstone) {
+    const acknowledge = await replacementAcknowledgment(connection, change);
     await scoutProfiles.applyRemoteProfile(document.payload);
-    acknowledgeReplacedLocalDocument(connection, document);
+    acknowledge();
     markScoutProfileIdentityBound(connection.datasetId, document.documentId);
     markRemoteSyncDocumentsSynced(connection.datasetId, [`scout-profile:${document.documentId}`]);
     return true;
   }
 
   if (document.tombstone) {
+    const acknowledge = await replacementAcknowledgment(connection, change);
     await scoutProfiles.deleteRemoteProfile(document.documentId);
-    acknowledgeReplacedLocalDocument(connection, document);
+    acknowledge();
     markRemoteSyncDocumentsSynced(connection.datasetId, [`scout-profile:${document.documentId}`]);
     return true;
   }
@@ -494,14 +607,20 @@ async function applyRemoteScoutProfileChange(
   throw new Error('Scout profile changed during catch-up. Retry syncing.');
 }
 
-function acknowledgeReplacedLocalDocument(
+async function replacementAcknowledgment(
   connection: RemoteSyncConnection,
-  document: ScoutingEntrySyncDocument | ScoutProfileSyncDocument
-): void {
-  if (document.documentType === 'pit-scouting-entry') return;
-  canonicalDocumentQueue.acknowledge(canonicalDocumentQueue.list({
+  change: CanonicalSyncChange
+) {
+  if (change.authoritativeReplacement?.kind === 'restore-review' ||
+      (change.authoritativeReplacement?.kind === 'restore' &&
+       change.authoritativeReplacement.sourceId.startsWith('browser-'))) {
+    const pending = await preserveBrowserRestoreEdit(connection, change);
+    return () => canonicalDocumentQueue.acknowledgeUnchanged(pending);
+  }
+  const { document } = change;
+  return () => canonicalDocumentQueue.acknowledge(canonicalDocumentQueue.list({
     datasetId: connection.datasetId,
     deviceId: connection.deviceId,
-    documentType: document.documentType,
-  }).filter(item => item.documentId === document.documentId).map(item => item.id));
+  }).filter(item => item.documentType === document.documentType &&
+    item.documentId === document.documentId).map(item => item.id));
 }

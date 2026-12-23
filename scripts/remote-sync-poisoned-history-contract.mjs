@@ -74,8 +74,121 @@ try {
         ...(documentType === 'match-scouting-entry' ? { scopeKey: '2026miket' } : {}) } };
   }
 
+  const ordinary = scenario([
+    change(1, 'match-scouting-entry', 'first', matchScoutingPayload('first')),
+    change(2, 'match-scouting-entry', 'second', matchScoutingPayload('second')),
+  ]);
+  const ordinaryResult = await syncScoutingEntries(ordinary.adapter);
+  assert.equal(ordinaryResult.cursor, 2);
+  assert.equal(ordinaryResult.pulledCount, 2);
+  assert.deepEqual(ordinary.requests, [0], 'one pull suffices for a read-only validated page');
+  const idleResult = await syncScoutingEntries(ordinary.adapter);
+  assert.equal(idleResult.cursor, 2);
+  assert.equal(idleResult.pulledCount, 0);
+  assert.deepEqual(ordinary.requests, [0, 2], 'the next idle poll checks once from the saved cursor');
+  assert.equal(await db.scoutingData.count(), 2);
+  await db.scoutingData.clear();
+
+  for (const mode of ['adjacent', 'concurrent', 'unconfirmed']) {
+    const history = [];
+    const writer = scenario(history);
+    const local = matchScoutingPayload('local');
+    enqueueScoutingEntryUpsert(local);
+    writer.adapter.pushDocuments = async () => {
+      if (mode === 'concurrent') {
+        history.push(change(1, 'match-scouting-entry', 'peer', matchScoutingPayload('peer')));
+      }
+      const before = history.length;
+      const own = change(before + 1, 'match-scouting-entry', 'local', local);
+      own.document.datasetId = writer.datasetId;
+      own.document.updatedByDeviceId = 'reader';
+      history.push(own);
+      return {
+        committed: [own.document],
+        cursor: own.cursor,
+        ...(mode === 'unconfirmed' ? {} : { appendedAfterCursor: before }),
+      };
+    };
+    const result = await syncScoutingEntries(writer.adapter);
+    assert.equal(result.cursor, history.length);
+    assert.equal(loadSyncCursor(writer.datasetId), history.length);
+    assert.deepEqual(writer.requests, mode === 'adjacent' ? [0] : [0, 0], mode);
+    assert.equal(await db.scoutingData.count(), history.length, mode);
+    await db.scoutingData.clear();
+  }
+
+  const rollback = scenario([{
+    ...change(1, 'match-scouting-entry', 'edited', matchScoutingPayload('edited')),
+    authoritativeReplacement: {kind:'restore',sourceId:'browser-test'}
+  }]);
+  enqueueScoutingEntryUpsert(matchScoutingPayload('edited', {comments:'offline correction'}));
+  const submissions = [];
+  rollback.adapter.submitRestoreEdit = async (dataset, device, proposal) => {
+    submissions.push(proposal);
+    if (submissions.length === 1) throw new Error('Lost response');
+  };
+  await assert.rejects(syncScoutingEntries(rollback.adapter), /Lost response/);
+  await syncScoutingEntries(rollback.adapter);
+  assert.equal(submissions.length, 2);
+  assert.equal(submissions[0].submissionId, submissions[1].submissionId);
+  assert.equal(submissions[1].payload.comments, 'offline correction');
+  const {loadPreservedEdits} = await load('browserRestoreEdits');
+  const edits = loadPreservedEdits(rollback.datasetId,'reader');
+  assert.equal(edits[0].local.comments,'offline correction');
+  assert.equal(edits[0].restored.id,'edited');
+  assert.deepEqual(loadPreservedEdits(rollback.datasetId,'other'),[]);
+  await db.scoutingData.clear();
+
   const filler = Array.from({ length: 100 }, (_, index) =>
     change(index + 2, 'match-scouting-entry', `filler-${index}`, matchScoutingPayload(`filler-${index}`)));
+  const restoreRows = [change(1, 'match-scouting-entry', 'start', matchScoutingPayload('start')), ...filler]
+    .map(row => ({ ...row, authoritativeReplacement: { kind: 'restore', sourceId: 'browser-multi' } }));
+  const restored = scenario(restoreRows);
+  restored.adapter.beforePull = async (input, requests) => {
+    if (requests.length === 2) assert.equal(await db.scoutingData.count(), 0, 'validate all pages first');
+  };
+  assert.equal((await syncScoutingEntries(restored.adapter)).cursor, 101);
+  assert.deepEqual(restored.requests, [0, 100, 101], 'reuse both validated pages, then check the tail');
+  assert.equal(await db.scoutingData.count(), 101);
+  await db.scoutingData.clear();
+
+  const splitRestore = structuredClone(restoreRows);
+  splitRestore[100].authoritativeReplacement.sourceId = 'browser-next';
+  const mixed = scenario(splitRestore);
+  await syncScoutingEntries(mixed.adapter);
+  assert.deepEqual(mixed.requests, [0, 100, 0, 100, 101], 'a different restore source forces replay');
+  await db.scoutingData.clear();
+
+  const tooMany = scenario(Array.from({ length: 1001 }, (_, index) => ({
+    ...restoreRows[0], cursor: index + 1,
+  })));
+  await syncScoutingEntries(tooMany.adapter);
+  assert.equal(tooMany.requests.filter(cursor => cursor === 0).length, 2, 'row cap forces replay');
+  assert.equal(loadSyncCursor(tooMany.datasetId), 1001);
+  await db.scoutingData.clear();
+
+  const oversizedRows = structuredClone(restoreRows);
+  for (const row of oversizedRows) row.document.payload.comments = '界'.repeat(4000);
+  const oversized = scenario(oversizedRows);
+  assert.equal((await syncScoutingEntries(oversized.adapter)).cursor, 101);
+  assert.deepEqual(oversized.requests, [0, 100, 0, 100, 101], 'large UTF-8 restores replay in pages');
+  await db.scoutingData.clear();
+
+  const invalidRestore = scenario([...restoreRows, profileChange(102)]);
+  await assert.rejects(syncScoutingEntries(invalidRestore.adapter), /prediction 0 must be an object/);
+  assert.equal(loadSyncCursor(invalidRestore.datasetId), 0);
+  assert.equal(await db.scoutingData.count(), 0, 'an invalid tail prevents earlier replacements');
+
+  const longPrefix = scenario([
+    change(1, 'match-scouting-entry', 'start', matchScoutingPayload('start')),
+    ...filler,
+  ]);
+  assert.equal((await syncScoutingEntries(longPrefix.adapter)).cursor, 101);
+  assert.deepEqual(longPrefix.requests, [0, 100, 0, 100, 101],
+    'a prefix larger than one page uses bounded replay');
+  assert.equal(await db.scoutingData.count(), 101);
+  await db.scoutingData.clear();
+
   const repaired = scenario([profileChange(1), ...filler, profileChange(102, { tombstone: true })]);
   const result = await syncScoutingEntries(repaired.adapter);
   assert.equal(result.cursor, 102, 'a cleanup beyond the first page unblocks cold replay');

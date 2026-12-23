@@ -49,7 +49,7 @@ export interface CreateRemoteSyncRuntimeOptions {
   retryDelaysMs?: readonly number[];
 }
 
-const DEFAULT_POLL_INTERVAL_MS = 30_000;
+export const DEFAULT_POLL_INTERVAL_MS = 360_000;
 const DEFAULT_RETRY_DELAYS_MS = [1_000, 5_000, 15_000] as const;
 
 export function createRemoteSyncRuntime(
