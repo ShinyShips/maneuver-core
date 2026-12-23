@@ -13,7 +13,7 @@ import type {
   OperatorSnapshotSummary,
   OwnedTeamDatasetSummary,
 } from './operatorWorkspaceTypes';
-import type { CanonicalDocumentType } from '@/core/sync/types';
+import type { LoadCleanupRecords, CanonicalDocumentType } from '@/core/sync/types';
 
 export interface OpenedOperatorDataset {
   dataset: ActiveTeamDatasetSummary;
@@ -26,6 +26,8 @@ export interface CanonicalCleanupTarget {
 }
 
 export interface CreateOperatorDatasetInput {
+  resumeImportId?: string;
+  backup?: import('@/core/sync/browserBackup').BrowserBackup;
   displayName: string;
   operatorDeviceId: string;
   teamNumber?: number;
@@ -44,6 +46,10 @@ export interface UtilitiesOperatorService {
   openDataset(input: { datasetId: string }): Promise<OpenedOperatorDataset>;
   getDatasetHealth(input: { datasetId: string }): Promise<OperatorDatasetHealth>;
   serializeCurrentJoinArtifact(input: { datasetId: string }): Promise<OperatorJoinArtifact | null>;
+  disconnectEveryone?(input: {
+    datasetId: string;
+    confirmation: string;
+  }): Promise<OperatorJoinArtifact>;
   rotateJoinCredential(input: { datasetId: string }): Promise<OperatorJoinArtifact>;
   getCleanupAuthorityState(): OperatorCleanupAuthorityState;
   createCleanupProvisioningArtifact(input: {
@@ -56,10 +62,17 @@ export interface UtilitiesOperatorService {
   disconnectCleanupAuthority(): Promise<void>;
   acknowledgeGlobalReset(input: { datasetId: string }): void;
   clearSensitiveState(): Promise<void>;
+  listCleanupRecords?: LoadCleanupRecords;
   cleanupCanonicalDocuments(input: {
     datasetId: string;
     targets: CanonicalCleanupTarget[];
     reason: string;
+  }): Promise<void>;
+  setDeviceAccess?(input: {
+    datasetId: string;
+    deviceId: string;
+    enabled: boolean;
+    expiresAt?: number;
   }): Promise<void>;
   revokeJoinedDevice(input: { datasetId: string; deviceId: string }): Promise<void>;
   listRejoinBatches(input: { datasetId: string }): Promise<OperatorRejoinBatchSummary[]>;

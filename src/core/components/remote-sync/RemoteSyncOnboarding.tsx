@@ -1,16 +1,7 @@
+import { DestructiveAction } from './DestructiveAction';
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
-import {
-  CheckCircle2,
-  Clipboard,
-  FileJson,
-  QrCode,
-  Settings,
-  ShieldCheck,
-  Upload,
-  Wifi,
-} from 'lucide-react';
+import { CheckCircle2, Clipboard, FileJson, QrCode, ShieldCheck, Upload } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/core/components/ui/alert';
-import { Badge } from '@/core/components/ui/badge';
 import { Button } from '@/core/components/ui/button';
 import {
   Card,
@@ -31,9 +22,12 @@ import {
   type JoinArtifactReview,
 } from '@/core/sync/remoteSyncJoinWorkflow';
 import { JoinArtifactScanner } from './JoinArtifactScanner';
+import { SyncEventSelector } from './SyncEventSelector';
+import { eventDisplayName } from '@/core/data/eventCatalog';
 
 export default function RemoteSyncOnboarding() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const reviewHeading = useRef<HTMLHeadingElement | null>(null);
   const [artifactIntake, dispatchArtifactIntake] = useReducer(
     reduceJoinArtifactIntake,
     undefined,
@@ -61,6 +55,8 @@ export default function RemoteSyncOnboarding() {
 
     setEventSyncScopeText(reviewedArtifact.review.recommendedEventKeys?.join(', ') ?? '');
     setScannerActive(false);
+    reviewHeading.current?.focus({ preventScroll: true });
+    reviewHeading.current?.scrollIntoView?.({ block: 'start' });
   }, [reviewedArtifact]);
 
   const handleFileSelected = async (file: File | undefined) => {
@@ -90,240 +86,248 @@ export default function RemoteSyncOnboarding() {
       });
       setScopeChange(result.scopeChange);
     } catch (error) {
-      setJoinError(error instanceof Error ? error.message : 'This device could not be attached.');
+      const message = error instanceof Error ? error.message : '';
+      if (/join credential|permission-denied/i.test(message)) {
+        setJoinError('This invite didn’t work. Ask your scouting lead for a new invite.');
+      } else if (/already joined/i.test(message)) {
+        setJoinError(
+          'This browser has already joined a team space. Ask your scouting lead to check the device list.'
+        );
+      } else {
+        setJoinError(
+          'Check your internet connection and try again. If you still can’t join, ask your scouting lead for help.'
+        );
+      }
     } finally {
       setIsAttaching(false);
     }
   };
 
   return (
-    <main className="min-h-screen w-full bg-background p-4 text-foreground md:p-6">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
-        <header className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-          <div className="space-y-2">
-            <div className="flex items-center gap-2">
-              <Wifi className="size-6 text-muted-foreground" />
-              <Badge variant="outline">Optional</Badge>
-            </div>
-            <h1 className="text-3xl font-semibold md:text-4xl">Remote sync</h1>
-            <p className="max-w-2xl text-sm text-muted-foreground md:text-base">
-              Join a Team dataset from a reusable artifact while keeping scouting local-first.
-            </p>
-          </div>
-          <Button asChild variant="outline">
-            <a href="/utilities.html">
-              <Settings />
-              Operator setup
-            </a>
-          </Button>
-        </header>
+    <>
+      <p className="max-w-2xl text-sm text-muted-foreground md:text-base">
+        Join your team space to share scouting reports and see what your teammates have collected.
+      </p>
 
-        <Alert>
-          <ShieldCheck />
-          <AlertTitle>Offline-first stays on</AlertTitle>
-          <AlertDescription>
-            Join an existing Team dataset here. Existing QR, JSON, and peer transfer workflows
-            remain separate.
-          </AlertDescription>
-        </Alert>
+      <Alert role="note">
+        <ShieldCheck />
+        <AlertTitle>You can scout without Wi-Fi</AlertTitle>
+        <AlertDescription>
+          This device saves your reports offline. Keep the app open when you reconnect so it can
+          share them with your team automatically.
+        </AlertDescription>
+      </Alert>
 
-        <section className="grid gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-          <Card className="rounded-md">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-xl">
-                <QrCode className="size-5" />
-                Scan join QR
-              </CardTitle>
-              <CardDescription>
-                Point this device at the reusable QR from the Utilities app.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-4">
-              <JoinArtifactScanner disabled={!scannerActive} onArtifactScanned={reviewArtifact} />
-              {!scannerActive && (
-                <Button type="button" variant="outline" onClick={() => setScannerActive(true)}>
-                  <QrCode />
-                  Scan another QR
-                </Button>
-              )}
-
-              <Separator />
-
-              <Button type="button" variant="outline" onClick={() => fileInputRef.current?.click()}>
-                <Upload />
-                Import JSON artifact
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <Card className="rounded-md">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-xl">
+              <QrCode className="size-5" />
+              Scan your team’s QR code
+            </CardTitle>
+            <CardDescription>
+              Ask your scouting lead for an invite. Point your camera at the QR code, open the
+              invite file, or paste the invite text below.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            <JoinArtifactScanner disabled={!scannerActive} onArtifactScanned={reviewArtifact} />
+            {!scannerActive && (
+              <Button type="button" variant="outline" onClick={() => setScannerActive(true)}>
+                <QrCode />
+                Scan another code
               </Button>
-              <input
-                ref={fileInputRef}
-                className="hidden"
-                type="file"
-                accept="application/json,.json"
-                onChange={event => {
-                  void handleFileSelected(event.target.files?.[0]);
-                  event.target.value = '';
-                }}
-              />
+            )}
 
-              <details className="rounded-md border border-border p-3">
-                <summary className="cursor-pointer text-sm font-medium">
-                  Paste artifact instead
-                </summary>
-                <div className="mt-3 flex flex-col gap-3">
-                  <Textarea
-                    aria-label="Pasted join artifact"
-                    className="min-h-40 resize-y font-mono text-xs"
-                    value={artifactIntake.draftArtifact}
-                    onChange={event => {
-                      dispatchArtifactIntake({
-                        type: 'edit-draft',
-                        rawArtifact: event.target.value,
-                      });
-                      setScopeChange(null);
-                      setJoinError(null);
-                    }}
-                    placeholder="Paste the join artifact JSON"
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => reviewArtifact(artifactIntake.draftArtifact)}
-                  >
-                    <Clipboard />
-                    Review pasted artifact
-                  </Button>
+            <Separator />
+
+            <Button type="button" variant="outline" onClick={() => fileInputRef.current?.click()}>
+              <Upload />
+              Open invite file
+            </Button>
+            <input
+              ref={fileInputRef}
+              className="hidden"
+              type="file"
+              accept="application/json,.json"
+              onChange={event => {
+                void handleFileSelected(event.target.files?.[0]);
+                event.target.value = '';
+              }}
+            />
+
+            <details className="min-w-0 rounded-md border border-border px-3">
+              <summary className="cursor-pointer py-3 text-sm font-medium">
+                Paste invite instead
+              </summary>
+              <div className="flex min-w-0 flex-col gap-3 pb-3">
+                <Textarea
+                  aria-label="Invite text"
+                  className="artifact-json font-mono text-base md:text-sm"
+                  spellCheck={false}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  value={artifactIntake.draftArtifact}
+                  onChange={event => {
+                    dispatchArtifactIntake({
+                      type: 'edit-draft',
+                      rawArtifact: event.target.value,
+                    });
+                    setScopeChange(null);
+                    setJoinError(null);
+                  }}
+                  placeholder="Paste the full invite here"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => reviewArtifact(artifactIntake.draftArtifact)}
+                >
+                  <Clipboard />
+                  Check invite
+                </Button>
+              </div>
+            </details>
+
+            {artifactIntake.error && (
+              <Alert variant="destructive">
+                <AlertTitle>We couldn’t read this invite</AlertTitle>
+                <AlertDescription>
+                  Scan the code again, open the invite file, or paste all of the invite text. If it
+                  still doesn’t work, ask your scouting lead for a new invite.
+                </AlertDescription>
+              </Alert>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="rounded-md">
+          <CardHeader>
+            <h2
+              ref={reviewHeading}
+              tabIndex={-1}
+              className="flex scroll-mt-20 items-center gap-2 text-xl font-semibold"
+            >
+              <FileJson className="size-5" />
+              Check your team
+            </h2>
+            <CardDescription>Check the name before joining as a scout.</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4">
+            {review ? (
+              <>
+                <JoinArtifactReviewPanel review={review} />
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <Field label="Device name" htmlFor="remote-sync-device-name">
+                    <Input
+                      id="remote-sync-device-name"
+                      value={deviceDisplayName}
+                      onChange={event => setDeviceDisplayName(event.target.value)}
+                    />
+                    <p className="text-sm text-muted-foreground">
+                      Pick a name like “Red 1 tablet”.
+                    </p>
+                  </Field>
+                  <Field label="Events to sync" htmlFor="remote-sync-scope">
+                    <SyncEventSelector
+                      id="remote-sync-scope"
+                      value={eventSyncScopeText}
+                      onChange={value => {
+                        setEventSyncScopeText(value);
+                        setScopeChange(null);
+                      }}
+                    />
+                  </Field>
                 </div>
-              </details>
 
-              {artifactIntake.error && (
-                <Alert variant="destructive">
-                  <AlertTitle>Artifact rejected</AlertTitle>
-                  <AlertDescription>{artifactIntake.error}</AlertDescription>
-                </Alert>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="rounded-md">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-xl">
-                <FileJson className="size-5" />
-                Join review
-              </CardTitle>
-              <CardDescription>
-                Confirm the Team dataset and edit this device&apos;s local defaults before joining.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-4">
-              {review ? (
-                <>
-                  <JoinArtifactReviewPanel review={review} />
-
-                  <Alert>
-                    <ShieldCheck />
-                    <AlertTitle>Scout join only</AlertTitle>
-                    <AlertDescription>
-                      This artifact does not grant cleanup or recovery authority.
-                    </AlertDescription>
-                  </Alert>
-
-                  <Separator />
-
-                  <div className="grid gap-4 md:grid-cols-2">
-                    <Field label="Device name" htmlFor="remote-sync-device-name">
-                      <Input
-                        id="remote-sync-device-name"
-                        value={deviceDisplayName}
-                        onChange={event => setDeviceDisplayName(event.target.value)}
-                      />
-                    </Field>
-                    <Field label="Event sync scope" htmlFor="remote-sync-scope">
-                      <Input
-                        id="remote-sync-scope"
-                        placeholder="2026miket"
-                        value={eventSyncScopeText}
-                        onChange={event => {
-                          setEventSyncScopeText(event.target.value);
-                          setScopeChange(null);
-                        }}
-                      />
-                    </Field>
+                {scopeChange?.status === 'confirmation-required' && (
+                  <div role="alert">
+                    <DestructiveAction
+                      title="Joining will remove work from this device"
+                      description={
+                        <>
+                          {scopeChange.reviewChanged && (
+                            <p>Your work changed. Check the new counts before you continue.</p>
+                          )}
+                          <p>
+                            Joining with these events will discard {scopeChange.unsyncedWriteCount}{' '}
+                            unsent change{scopeChange.unsyncedWriteCount === 1 ? '' : 's'} and
+                            remove {scopeChange.prunableRecordCount} scouting record
+                            {scopeChange.prunableRecordCount === 1 ? '' : 's'} from this device.
+                            Your team’s shared records will stay the same.
+                          </p>
+                        </>
+                      }
+                    >
+                      <div className="grid gap-2">
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          disabled={isAttaching}
+                          onClick={() => void handleAttachDevice(true)}
+                        >
+                          Remove work and join
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => setScopeChange(null)}
+                        >
+                          Keep my work
+                        </Button>
+                      </div>
+                    </DestructiveAction>
                   </div>
+                )}
 
-                  {scopeChange?.status === 'confirmation-required' && (
-                    <Alert variant="destructive">
-                      <AlertTitle>Local records need confirmation</AlertTitle>
-                      <AlertDescription className="space-y-3">
-                        {scopeChange.reviewChanged && (
-                          <p>Local data changed since your last review. Check the impact again.</p>
-                        )}
-                        <p>
-                          This Event sync scope would discard {scopeChange.unsyncedWriteCount}{' '}
-                          unsynced local write{scopeChange.unsyncedWriteCount === 1 ? '' : 's'} and
-                          prune {scopeChange.prunableRecordCount} local scouting record
-                          {scopeChange.prunableRecordCount === 1 ? '' : 's'} while joining. The Team
-                          dataset will not be changed.
-                        </p>
-                        <div className="flex flex-wrap gap-2">
-                          <Button
-                            type="button"
-                            variant="destructive"
-                            disabled={isAttaching}
-                            onClick={() => void handleAttachDevice(true)}
-                          >
-                            Confirm and join
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            onClick={() => setScopeChange(null)}
-                          >
-                            Keep local records
-                          </Button>
-                        </div>
-                      </AlertDescription>
-                    </Alert>
-                  )}
+                {joinError && (
+                  <Alert variant="destructive">
+                    <AlertTitle>Couldn’t join the team</AlertTitle>
+                    <AlertDescription>{joinError}</AlertDescription>
+                  </Alert>
+                )}
 
-                  {joinError && (
-                    <Alert variant="destructive">
-                      <AlertTitle>Join blocked</AlertTitle>
-                      <AlertDescription>{joinError}</AlertDescription>
-                    </Alert>
-                  )}
-
-                  <Button
-                    type="button"
-                    disabled={isAttaching}
-                    onClick={() => void handleAttachDevice()}
-                  >
-                    <CheckCircle2 />
-                    {isAttaching ? 'Joining...' : 'Join this Team dataset'}
-                  </Button>
-                </>
-              ) : (
-                <div className="flex min-h-64 flex-col items-center justify-center rounded-md border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-                  <FileJson className="mb-3 size-8" />
-                  Scan or import a join artifact to continue.
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </section>
-      </div>
-    </main>
+                <Button
+                  type="button"
+                  disabled={isAttaching}
+                  onClick={() => void handleAttachDevice()}
+                >
+                  <CheckCircle2 />
+                  {isAttaching ? 'Joining...' : 'Join team space'}
+                </Button>
+              </>
+            ) : (
+              <div className="flex min-h-64 flex-col items-center justify-center rounded-md border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+                <FileJson className="mb-3 size-8" />
+                Your team name will appear here once you open an invite.
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </section>
+    </>
   );
 }
 
 export function JoinArtifactReviewPanel({ review }: { review: JoinArtifactReview }) {
   return (
-    <dl className="grid gap-3 rounded-md border border-border p-3 text-sm">
-      <ReviewRow label="Team dataset" value={review.datasetName} />
-      <ReviewRow label="Dataset ID" value={review.datasetId} mono />
-      <ReviewRow
-        label="Recommended Event sync scope"
-        value={review.recommendedEventKeys?.join(', ') ?? 'All events'}
-      />
-    </dl>
+    <div className="rounded-md border border-border px-3 pt-3 text-sm">
+      <p className="font-semibold">{review.datasetName}</p>
+      <details>
+        <summary className="cursor-pointer py-2">Invite details</summary>
+        <dl className="grid gap-3 pb-3">
+          <ReviewRow label="Team space ID" value={review.datasetId} mono />
+          <ReviewRow
+            label="Suggested events"
+            value={review.recommendedEventKeys?.map(eventDisplayName).join(', ') || 'All events'}
+          />
+        </dl>
+        <p className="pb-3">
+          You can share reports. This invite doesn’t let you delete team records or restore backups.
+        </p>
+      </details>
+    </div>
   );
 }
 
@@ -354,9 +358,9 @@ function ReviewRow({
   mono?: boolean;
 }) {
   return (
-    <div className="grid gap-1 sm:grid-cols-[12rem_minmax(0,1fr)] sm:items-center">
+    <div className="grid grid-cols-1 gap-1 sm:grid-cols-[10rem_minmax(0,1fr)] sm:items-center">
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className={mono ? 'truncate font-mono text-xs' : 'truncate font-medium'}>{value}</dd>
+      <dd className={mono ? 'font-mono text-xs' : 'font-medium'}>{value}</dd>
     </div>
   );
 }

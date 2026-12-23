@@ -13,6 +13,7 @@ import {
   createFirebaseRecoveryDeploymentFingerprint,
   createFirebaseUtilitiesBackend,
   getFirebaseRemoteSyncConfigFromEnv,
+  type RemoteSyncFirebaseProjectConfig,
   serializeFirebaseCleanupProvisioningArtifact,
   serializeFirebaseJoinArtifact,
 } from '@/core/sync/firebase';
@@ -39,6 +40,8 @@ export interface RemoteSyncUtilitiesBinding {
   supportedBackendConnection: SupportedBackendConnection;
   getRecoveryDeploymentFingerprint(): Promise<string>;
   operator: DatasetOperatorClient;
+  versions?: ReturnType<typeof createFirebaseUtilitiesBackend>['versions'];
+  ownerAccess?: ReturnType<typeof createFirebaseUtilitiesBackend>['ownerAccess'];
   getCurrentSession(): RemoteSyncOperatorSession | null;
   observeSession(listener: (session: RemoteSyncOperatorSession | null) => void): () => void;
   signInWithGoogle(): Promise<RemoteSyncOperatorSession>;
@@ -49,14 +52,14 @@ export interface RemoteSyncUtilitiesBinding {
   getOwnedDataset(datasetId: string): Promise<TeamDataset>;
   listJoinedDevices(datasetId: string): Promise<JoinedDeviceIdentity[]>;
   listJoinCredentialMetadata(datasetId: string): Promise<RemoteSyncJoinCredentialMetadata[]>;
+  getOwnerInvite(
+    datasetId: string
+  ): Promise<{ credential: DatasetJoinCredential; recommendedEventKeys: string[] } | null>;
   createScoutClient(connection: SupportedBackendConnection): ScoutRemoteSyncClient;
-  decodeCleanupProvisioningArtifact(rawArtifact: string):
-    | { ok: true; artifact: CleanupProvisioningInvitation }
-    | { ok: false; error: string };
-  connectionsMatch(
-    left: SupportedBackendConnection,
-    right: SupportedBackendConnection
-  ): boolean;
+  decodeCleanupProvisioningArtifact(
+    rawArtifact: string
+  ): { ok: true; artifact: CleanupProvisioningInvitation } | { ok: false; error: string };
+  connectionsMatch(left: SupportedBackendConnection, right: SupportedBackendConnection): boolean;
   serializeJoinArtifact(input: {
     dataset: TeamDataset;
     credential: DatasetJoinCredential;
@@ -73,8 +76,10 @@ export function configureRemoteSyncComposition(): void {
   configureSupportedRemoteSyncBackend(firebaseSupportedRemoteSyncBackend);
 }
 
-export function createRemoteSyncUtilitiesBinding(): RemoteSyncUtilitiesBinding | null {
-  const config = getFirebaseRemoteSyncConfigFromEnv();
+export function createRemoteSyncUtilitiesBinding(
+  project?: RemoteSyncFirebaseProjectConfig
+): RemoteSyncUtilitiesBinding | null {
+  const config = project ? { firebase: project } : getFirebaseRemoteSyncConfigFromEnv();
   if (!config) return null;
 
   const utilitiesBackend = createFirebaseUtilitiesBackend(config);
@@ -87,9 +92,10 @@ export function createRemoteSyncUtilitiesBinding(): RemoteSyncUtilitiesBinding |
       : 'Hosted',
     authEmulatorEnabled: config.authEmulator !== undefined,
     supportedBackendConnection,
-    getRecoveryDeploymentFingerprint: () =>
-      createFirebaseRecoveryDeploymentFingerprint(config),
+    getRecoveryDeploymentFingerprint: () => createFirebaseRecoveryDeploymentFingerprint(config),
     operator: utilitiesBackend.operator,
+    versions: utilitiesBackend.versions,
+    ownerAccess: utilitiesBackend.ownerAccess,
     getCurrentSession: () => utilitiesBackend.getCurrentSession(),
     observeSession: listener => utilitiesBackend.observeSession(listener),
     signInWithGoogle: () => utilitiesBackend.signInWithGoogle(),
@@ -101,9 +107,10 @@ export function createRemoteSyncUtilitiesBinding(): RemoteSyncUtilitiesBinding |
     listOwnedDatasets: () => utilitiesBackend.listOwnedDatasets(),
     getOwnedDataset: datasetId => utilitiesBackend.getOwnedDataset(datasetId),
     listJoinedDevices: datasetId => utilitiesBackend.listJoinedDevices(datasetId),
-    listJoinCredentialMetadata: datasetId =>
-      utilitiesBackend.listJoinCredentialMetadata(datasetId),
-    createScoutClient: connection => firebaseSupportedRemoteSyncBackend.createScoutClient(connection),
+    getOwnerInvite: datasetId => utilitiesBackend.getOwnerInvite(datasetId),
+    listJoinCredentialMetadata: datasetId => utilitiesBackend.listJoinCredentialMetadata(datasetId),
+    createScoutClient: connection =>
+      firebaseSupportedRemoteSyncBackend.createScoutClient(connection),
     decodeCleanupProvisioningArtifact: rawArtifact =>
       firebaseSupportedRemoteSyncBackend.decodeCleanupProvisioningArtifact(rawArtifact),
     connectionsMatch: (left, right) =>

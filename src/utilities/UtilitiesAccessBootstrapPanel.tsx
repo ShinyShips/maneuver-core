@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { CreateFromBackup, type ImportRecovery } from './CreateFromBackup';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Copy, Database, Download, KeyRound, LogIn, LogOut, QrCode } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Alert, AlertDescription, AlertTitle } from '@/core/components/ui/alert';
@@ -13,6 +14,7 @@ import {
 import { Input } from '@/core/components/ui/input';
 import { Label } from '@/core/components/ui/label';
 import { Textarea } from '@/core/components/ui/textarea';
+import { SyncEventSelector } from '@/core/components/remote-sync/SyncEventSelector';
 import type {
   UtilitiesAccessBootstrapActions,
   UtilitiesAccessBootstrapState,
@@ -21,7 +23,11 @@ import type {
 export function UtilitiesAccessBootstrapPanel({
   state,
   actions,
+  destination,
+  recovery,
 }: {
+  recovery?: ImportRecovery;
+  destination?: string;
   state: UtilitiesAccessBootstrapState;
   actions: UtilitiesAccessBootstrapActions;
 }) {
@@ -29,25 +35,37 @@ export function UtilitiesAccessBootstrapPanel({
     <>
       {state.status && (
         <Alert>
-          <AlertTitle>Utilities status</AlertTitle>
+          <AlertTitle>Update</AlertTitle>
           <AlertDescription>{state.status}</AlertDescription>
         </Alert>
       )}
       {state.error && (
         <Alert variant="destructive">
-          <AlertTitle>Utilities action blocked</AlertTitle>
+          <AlertTitle>Something went wrong</AlertTitle>
           <AlertDescription>{state.error}</AlertDescription>
         </Alert>
       )}
 
       {!state.authReady ? (
-        <p className="text-sm text-muted-foreground">Checking operator session...</p>
+        <p className="text-sm text-muted-foreground">Checking if you’re signed in…</p>
       ) : !state.session ? (
         <OperatorSignIn state={state} actions={actions} />
       ) : (
         <>
           <AuthenticatedOperator state={state} actions={actions} />
-          <DatasetCreationCard state={state} actions={actions} />
+          <a
+            className="flex min-h-11 items-center justify-center rounded-md border px-3 text-center text-sm font-medium"
+            href="#owned-datasets"
+          >
+            Already have a team space? Find your invite
+          </a>
+          <DatasetCreationCard
+            key={state.workspaceKey}
+            state={state}
+            actions={actions}
+            destination={destination}
+            recovery={recovery}
+          />
         </>
       )}
     </>
@@ -65,11 +83,12 @@ function OperatorSignIn({
     <Card className="rounded-md">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <LogIn className="size-5" /> Operator sign-in
+          <LogIn className="size-5" /> Sign in to manage your team
         </CardTitle>
         <CardDescription>
-          Hosted deployments use the team-managed Google account. Emulator-only email/password
-          controls never create hosted accounts.
+          {state.authEmulatorEnabled
+            ? 'You’re in test mode. First time here? Enter a made-up email and a test password with at least 6 characters, then choose Create test account.'
+            : 'Use your team’s Google account. Scouts can join from My Device without signing in.'}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
@@ -77,8 +96,8 @@ function OperatorSignIn({
           <LogIn /> Sign in with Google
         </Button>
         {state.authEmulatorEnabled && (
-          <div className="grid gap-4 rounded-md border border-border p-4 md:grid-cols-2">
-            <Field label="Emulator operator email" htmlFor="operator-email">
+          <div className="grid gap-3 border-t border-border pt-4 md:grid-cols-2 md:gap-4 md:rounded-md md:border md:p-4">
+            <Field label="Test email" htmlFor="operator-email">
               <Input
                 id="operator-email"
                 type="email"
@@ -88,7 +107,7 @@ function OperatorSignIn({
                 onChange={event => actions.onEmailChange(event.target.value)}
               />
             </Field>
-            <Field label="Emulator operator password" htmlFor="operator-password">
+            <Field label="Test password" htmlFor="operator-password">
               <Input
                 id="operator-password"
                 type="password"
@@ -104,7 +123,7 @@ function OperatorSignIn({
               disabled={state.authBusy || !state.email.trim() || !state.password}
               onClick={actions.onSignInWithEmailPassword}
             >
-              Sign in to emulator
+              Sign in to test account
             </Button>
             <Button
               type="button"
@@ -112,7 +131,7 @@ function OperatorSignIn({
               disabled={state.authBusy || !state.email.trim() || state.password.length < 6}
               onClick={actions.onCreateEmulatorOperator}
             >
-              Create emulator operator
+              Create test account
             </Button>
           </div>
         )}
@@ -132,26 +151,29 @@ function AuthenticatedOperator({
   if (!session) return null;
   return (
     <Card className="rounded-md">
-      <CardHeader className="gap-3 md:flex-row md:items-start md:justify-between">
+      <CardHeader className="flex flex-row items-center justify-between gap-3">
         <div>
-          <CardTitle>Authenticated operator</CardTitle>
-          <CardDescription>
-            This non-anonymous identity owns Team datasets. It does not grant scout or Cleanup
-            authority.
+          <CardTitle>Signed in</CardTitle>
+          <p className="text-sm text-muted-foreground md:hidden">
+            {session.email ?? session.displayName ?? session.uid}
+          </p>
+          <CardDescription className="hidden md:block">
+            Use this account to manage your team’s invites. To scout, join from the scouting app.
           </CardDescription>
         </div>
         <Button
           type="button"
           variant="outline"
+          className="shrink-0 max-md:w-auto!"
           disabled={state.authBusy}
           onClick={actions.onSignOut}
         >
           <LogOut /> Sign out
         </Button>
       </CardHeader>
-      <CardContent>
+      <CardContent className="hidden md:block">
         <dl className="grid gap-3 text-sm sm:grid-cols-3">
-          <Summary label="UID" value={session.uid} mono />
+          <Summary label="Account ID" value={session.uid} mono />
           <Summary label="Name" value={session.displayName ?? 'Not provided'} />
           <Summary label="Email" value={session.email ?? 'Not provided'} />
         </dl>
@@ -163,80 +185,112 @@ function AuthenticatedOperator({
 function DatasetCreationCard({
   state,
   actions,
+  destination,
+  recovery,
 }: {
+  recovery?: ImportRecovery;
+  destination?: string;
   state: UtilitiesAccessBootstrapState;
   actions: UtilitiesAccessBootstrapActions;
 }) {
+  const [importing, setImporting] = useState(false);
+  const artifactRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (state.created && window.matchMedia?.('(max-width: 1023px)').matches) {
+      artifactRef.current?.scrollIntoView({ block: 'start' });
+    }
+  }, [state.created]);
+
   return (
     <Card className="rounded-md">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Database className="size-5" /> Create Team dataset
+          <Database className="size-5" /> Create a team space
         </CardTitle>
-        <CardDescription>
-          Dataset identity is operator-owned. Creation records both join and Cleanup credential
-          metadata; only the join artifact is distributable until a target device has joined.
-        </CardDescription>
+        {!importing && (
+          <CardDescription>
+            Give your team’s scouting data a name your scouts will recognize, like “Mustangs 2026”.
+            Only the name is required.
+          </CardDescription>
+        )}
       </CardHeader>
       <CardContent className="grid gap-5 lg:grid-cols-2">
-        <form
-          className="grid content-start gap-4"
-          onSubmit={event => {
-            event.preventDefault();
-            actions.onCreateDataset();
-          }}
-        >
-          <Field label="Dataset name" htmlFor="dataset-name">
-            <Input
-              id="dataset-name"
-              value={state.datasetDisplayName}
-              disabled={state.datasetBusy}
-              onChange={event => actions.onDatasetDisplayNameChange(event.target.value)}
-            />
-          </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Team number" htmlFor="team-number">
+        {importing && destination ? (
+          <CreateFromBackup
+            destination={destination}
+            recovery={recovery}
+            busy={state.datasetBusy}
+            onCreate={actions.onCreateDataset}
+            onCancel={() => setImporting(false)}
+          />
+        ) : (
+          <form
+            className="grid content-start gap-4"
+            onSubmit={event => {
+              event.preventDefault();
+              actions.onCreateDataset();
+            }}
+          >
+            <Field label="Team space name" htmlFor="dataset-name">
               <Input
-                id="team-number"
-                inputMode="numeric"
-                value={state.teamNumber}
+                id="dataset-name"
+                value={state.datasetDisplayName}
                 disabled={state.datasetBusy}
-                onChange={event => actions.onTeamNumberChange(event.target.value)}
+                onChange={event => actions.onDatasetDisplayNameChange(event.target.value)}
               />
             </Field>
-            <Field label="Season" htmlFor="season">
-              <Input
-                id="season"
-                inputMode="numeric"
-                value={state.season}
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Team number" htmlFor="team-number">
+                <Input
+                  id="team-number"
+                  inputMode="numeric"
+                  value={state.teamNumber}
+                  disabled={state.datasetBusy}
+                  onChange={event => actions.onTeamNumberChange(event.target.value)}
+                />
+              </Field>
+              <Field label="Season" htmlFor="season">
+                <Input
+                  id="season"
+                  inputMode="numeric"
+                  value={state.season}
+                  disabled={state.datasetBusy}
+                  onChange={event => actions.onSeasonChange(event.target.value)}
+                />
+              </Field>
+            </div>
+            <Field label="Suggested events (optional)" htmlFor="event-keys">
+              <SyncEventSelector
+                id="event-keys"
+                value={state.recommendedEventKeys}
                 disabled={state.datasetBusy}
-                onChange={event => actions.onSeasonChange(event.target.value)}
+                onChange={actions.onRecommendedEventKeysChange}
               />
             </Field>
-          </div>
-          <Field label="Recommended Event keys" htmlFor="event-keys">
-            <Input
-              id="event-keys"
-              value={state.recommendedEventKeys}
-              disabled={state.datasetBusy}
-              placeholder="2026miket, 2026oncmp"
-              onChange={event => actions.onRecommendedEventKeysChange(event.target.value)}
-            />
-          </Field>
-          <Button type="submit" disabled={state.datasetBusy || !state.datasetDisplayName.trim()}>
-            <KeyRound />
-            {state.datasetBusy ? 'Creating...' : 'Create dataset and access credentials'}
-          </Button>
-        </form>
-
-        {state.created ? (
-          <section className="grid gap-3 rounded-md border border-border p-4">
-            <div className="flex flex-col items-center gap-2">
-              <div
-                role="img"
-                aria-label="New Team dataset join artifact QR code"
-                className="bg-white p-2"
+            <Button type="submit" disabled={state.datasetBusy || !state.datasetDisplayName.trim()}>
+              <KeyRound />
+              {state.datasetBusy ? 'Creating...' : 'Create space and get QR code'}
+            </Button>
+            {destination && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={state.datasetBusy}
+                onClick={() => setImporting(true)}
               >
+                Create from backup
+              </Button>
+            )}
+          </form>
+        )}
+
+        {!importing && state.created ? (
+          <section
+            ref={artifactRef}
+            className="grid scroll-mt-4 gap-3 rounded-md border border-border p-2 sm:p-4"
+          >
+            <div className="flex flex-col items-center gap-2">
+              <div role="img" aria-label="QR code for scouts to join" className="bg-white p-2">
                 <QRCodeSVG
                   value={state.created.joinArtifact.json}
                   size={208}
@@ -245,40 +299,41 @@ function DatasetCreationCard({
                 />
               </div>
               <p className="text-sm font-medium">{state.created.dataset.displayName}</p>
-              <p className="font-mono text-xs text-muted-foreground">
-                {state.created.joinArtifact.credentialId}
+              <p className="text-center text-sm">
+                Have each scout open Remote Sync → My Device and scan this code. If the camera
+                doesn’t work, send them the invite to paste instead.
               </p>
             </div>
-            <Alert variant="destructive">
-              <AlertTitle>Save this artifact now</AlertTitle>
+            <Alert>
+              <AlertTitle>Need this QR code again?</AlertTitle>
               <AlertDescription>
-                Its admission secret is held only in memory and cannot be recovered after this
-                session.
+                Sign in with this account, open your team space, and choose Show invite details.
+                Anyone with the invite can join. Share it only with your team.
               </AlertDescription>
             </Alert>
-            <Textarea
-              aria-label="New Team dataset join artifact JSON"
-              className="min-h-40 resize-y font-mono text-xs"
-              readOnly
-              value={state.created.joinArtifact.json}
-            />
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="outline" onClick={actions.onCopyCreatedJoinArtifact}>
-                <Copy /> Copy join artifact
+                <Copy /> Copy invite
               </Button>
               <Button
                 type="button"
                 variant="outline"
                 onClick={actions.onDownloadCreatedJoinArtifact}
               >
-                <Download /> Download join artifact
+                <Download /> Download invite
               </Button>
             </div>
+            <Textarea
+              aria-label="Invite text for scouts"
+              className="artifact-json font-mono text-xs"
+              readOnly
+              value={state.created.joinArtifact.json}
+            />
           </section>
         ) : (
-          <div className="flex min-h-64 flex-col items-center justify-center gap-3 rounded-md border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+          <div className="hidden min-h-64 flex-col items-center justify-center gap-3 rounded-md border border-dashed border-border p-6 text-center text-sm text-muted-foreground lg:flex">
             <QrCode className="size-8" />
-            The newly created join artifact appears here for immediate secure distribution.
+            Your QR code will appear here. Scouts can scan it to join your team space.
           </div>
         )}
       </CardContent>

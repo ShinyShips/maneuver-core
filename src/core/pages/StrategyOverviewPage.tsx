@@ -180,7 +180,7 @@ export default function StrategyOverviewPage() {
     }
 
     return (
-        <div className="flex flex-col min-h-screen gap-6 px-4 pt-12 pb-24">
+        <div className="flex flex-col min-h-screen gap-6 px-4 pt-4 2xl:pt-12 pb-24">
             <StrategyHeader
                 filteredTeamCount={filteredTeamStats.length}
                 totalTeamCount={teamStats.length}

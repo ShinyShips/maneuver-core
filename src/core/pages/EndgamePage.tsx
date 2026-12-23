@@ -61,7 +61,7 @@ const EndgamePage = () => {
   };
 
   return (
-    <div className="h-full w-full flex flex-col items-center px-4 pt-12 pb-24">
+    <div className="h-full w-full flex flex-col items-center px-4 pt-4 2xl:pt-12 pb-24">
       <div className="w-full max-w-2xl">
         <h1 className="text-2xl font-bold pb-4">Endgame</h1>
       </div>

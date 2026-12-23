@@ -2,14 +2,10 @@ import { RotateCcw, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { Badge } from '@/core/components/ui/badge';
 import { Button } from '@/core/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/core/components/ui/card';
+import { CardContent } from '@/core/components/ui/card';
+import { OperatorCard } from './OperatorCard';
 import { Label } from '@/core/components/ui/label';
+import { OperatorSelect } from './OperatorSelect';
 import type {
   OperatorDatasetWorkspaceActions,
   OperatorDatasetWorkspaceState,
@@ -35,43 +31,34 @@ export function OperatorRejoinRecoveryPanel({
   );
 
   return (
-    <Card className="rounded-md">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-xl">
-          <ShieldCheck className="size-5" />
-          Pending rejoin recovery
-        </CardTitle>
-        <CardDescription>
-          Review post-revocation work separately before it can enter canonical shared state.
-        </CardDescription>
-      </CardHeader>
+    <OperatorCard
+      icon={ShieldCheck}
+      title="Review work after a scout rejoins"
+      description="If a scout kept working after their device lost access, check their entries before adding them to the team’s records."
+    >
       <CardContent className="flex flex-col gap-4">
         {!cleanupAuthorityReady ? (
           <p className="text-sm text-muted-foreground">
-            Provision this browser as a Cleanup-capable joined device before loading or reviewing
-            recovery batches.
+            Check Device permissions before reviewing entries.
           </p>
         ) : state.rejoinBatches.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            No rejoin recovery batches are awaiting operator review.
+            You’re all caught up. No entries need review.
           </p>
         ) : (
           <div className="grid gap-2">
-            <Label htmlFor="operator-rejoin-batch">Pending rejoin recovery batch</Label>
-            <select
+            <Label htmlFor="operator-rejoin-batch">Work to review</Label>
+            <OperatorSelect
               id="operator-rejoin-batch"
-              className="border-input bg-background h-9 rounded-md border px-3 text-sm"
               value={state.selectedRejoinBatchId}
+              placeholder="Choose work to review"
               disabled={busy || !cleanupAuthorityReady}
-              onChange={event => actions.onSelectedRejoinBatchIdChange(event.target.value)}
-            >
-              {state.rejoinBatches.map(batch => (
-                <option key={batch.batchId} value={batch.batchId}>
-                  {batch.submittedByDisplayName} / {batch.entryCount} entries /{' '}
-                  {formatBatchStatus(batch.status)}
-                </option>
-              ))}
-            </select>
+              onValueChange={actions.onSelectedRejoinBatchIdChange}
+              options={state.rejoinBatches.map(batch => ({
+                value: batch.batchId,
+                label: `${batch.submittedByDisplayName} / ${batch.entryCount} entries / ${formatBatchStatus(batch.status)}`,
+              }))}
+            />
           </div>
         )}
 
@@ -84,7 +71,7 @@ export function OperatorRejoinRecoveryPanel({
           />
         )}
       </CardContent>
-    </Card>
+    </OperatorCard>
   );
 }
 
@@ -109,7 +96,7 @@ function RecoveryBatchReview({
   return (
     <section className="space-y-4" aria-label="Selected rejoin recovery preview">
       <p className="text-sm text-muted-foreground">
-        Submitted by {preview.submittedByDisplayName} after revocation of{' '}
+        Submitted by {preview.submittedByDisplayName} after access was removed from{' '}
         {preview.revokedDeviceDisplayName}.
       </p>
       <p className="text-sm" role="status">
@@ -118,8 +105,8 @@ function RecoveryBatchReview({
         {preview.entries.filter(entry => entry.entryStatus === 'imported').length} imported
       </p>
       <p className="text-sm text-muted-foreground">
-        Select up to 5 entries for a batch decision. Conflicts need an individual comparison before
-        approval; they can be held together with other selected entries.
+        Choose up to 5 entries. If two versions disagree, compare them one at a time before
+        approving. You can save any entry for later.
       </p>
       <div className="flex flex-wrap gap-2">
         <Button
@@ -151,7 +138,7 @@ function RecoveryBatchReview({
             )
           }
         >
-          Approve selected smart merges
+          Combine selected entries
         </Button>
         <Button
           type="button"
@@ -166,7 +153,7 @@ function RecoveryBatchReview({
             )
           }
         >
-          Hold selected entries
+          Save selected entries for later
         </Button>
       </div>
       {preview.entries.map(entry => (
@@ -242,7 +229,7 @@ function RecoveryEntry({
       {entry.conflictReason && <p className="text-sm text-destructive">{entry.conflictReason}</p>}
       <details className="text-xs">
         <summary className="cursor-pointer font-medium">
-          Compare canonical and submitted data
+          Compare the team’s version with the scout’s version
         </summary>
         <div className="mt-2 grid gap-2 lg:grid-cols-2">
           <pre className="max-h-56 overflow-auto rounded bg-muted p-2">
@@ -261,7 +248,7 @@ function RecoveryEntry({
             onClick={() => onApprove('use-submitted')}
             aria-label={`Approve submitted recovery entry ${entry.documentId}`}
           >
-            Use submitted version
+            Use the scout’s version
           </Button>
         )}
         {entry.entryStatus === 'pending' && entry.previewStatus !== 'manual-conflict' && (
@@ -269,9 +256,9 @@ function RecoveryEntry({
             type="button"
             disabled={busy}
             onClick={() => onApprove('smart-merge')}
-            aria-label={`Approve smart merge for recovery entry ${entry.documentId}`}
+            aria-label={`Combine changes for recovery entry ${entry.documentId}`}
           >
-            Approve smart merge
+            Combine changes
           </Button>
         )}
         {entry.entryStatus === 'pending' && (
@@ -282,7 +269,7 @@ function RecoveryEntry({
             onClick={onHold}
             aria-label={`Hold recovery entry ${entry.documentId}`}
           >
-            Hold entry
+            Save for later
           </Button>
         )}
         {entry.entryStatus === 'held' && (
@@ -294,10 +281,10 @@ function RecoveryEntry({
             aria-label={`Reconsider held recovery entry ${entry.documentId}`}
           >
             <RotateCcw />
-            Reconsider held entry
+            Review again
           </Button>
         )}
-        {entry.entryStatus === 'imported' && <Badge>Imported into canonical state</Badge>}
+        {entry.entryStatus === 'imported' && <Badge>Added to team records</Badge>}
       </div>
     </article>
   );
@@ -308,7 +295,7 @@ function formatBatchStatus(status: 'pending' | 'partially-reviewed' | 'completed
 }
 
 function formatPreviewStatus(status: OperatorRejoinPreviewEntry['previewStatus']): string {
-  if (status === 'manual-conflict') return 'Manual conflict';
-  if (status === 'no-change') return 'No canonical change';
-  return 'Smart merge';
+  if (status === 'manual-conflict') return 'Versions disagree';
+  if (status === 'no-change') return 'Already matches';
+  return 'Can combine';
 }

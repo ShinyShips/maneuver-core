@@ -61,9 +61,9 @@ export function useOperatorSnapshotRecoveryController({
   const [state, setState] = useState(initialRecoveryState);
 
   const selectDataset = useCallback(
-    async (datasetId: string) => {
+    async (datasetId: string | null) => {
       const snapshots =
-        state.recoveryAgent.state === 'connected'
+        datasetId && state.recoveryAgent.state === 'connected'
           ? await recoveryPort.listSnapshots({ datasetId })
           : [];
       setState(current => ({
@@ -82,7 +82,7 @@ export function useOperatorSnapshotRecoveryController({
       const bearerToken = state.recoveryAgentToken;
       const nonce = state.recoveryAgentNonce;
       if (!endpoint || !bearerToken.trim() || !nonce.trim()) {
-        throw new Error('Enter the local recovery-agent endpoint, bearer token, and nonce.');
+        throw new Error('Enter the server address, access key, and connection code.');
       }
       try {
         const recoveryAgent = sanitizeRecoveryAgentStatus(
@@ -100,10 +100,10 @@ export function useOperatorSnapshotRecoveryController({
           recoveryAgentToken: '',
           recoveryAgentNonce: '',
         }));
-        return 'Connected to the team-run local recovery agent.';
+        return 'Connected to the backup tool.';
       } catch (error) {
         throw new Error(
-          redactSecrets(errorMessage(error, 'The local recovery agent connection failed.'), [
+          redactSecrets(errorMessage(error, 'We couldn’t connect to the backup tool.'), [
             bearerToken,
             nonce,
           ])
@@ -121,10 +121,10 @@ export function useOperatorSnapshotRecoveryController({
   const refreshRecoveryAgentStatus = useCallback(async () => {
     await runAction('refresh-recovery-agent', async () => {
       const endpoint = state.recoveryAgentEndpoint.trim();
-      if (!endpoint) throw new Error('Enter the local recovery-agent endpoint first.');
+      if (!endpoint) throw new Error('Enter the server address first.');
       const recoveryAgent = await recoveryPort.getStatus({ endpoint });
       setState(current => ({ ...current, recoveryAgent }));
-      return `Local recovery agent is ${recoveryAgent.state}.`;
+      return `Backup tool is ${recoveryAgent.state}.`;
     });
   }, [recoveryPort, runAction, state]);
 
@@ -133,7 +133,7 @@ export function useOperatorSnapshotRecoveryController({
       const dataset = requireDataset(activeDataset);
       requireConnectedRecoveryAgent(state);
       const label = state.snapshotLabel.trim();
-      if (!label) throw new Error('Enter an operator-visible snapshot label.');
+      if (!label) throw new Error('Give your backup a name.');
       await recoveryPort.createSnapshot({ datasetId: dataset.datasetId, label });
       const snapshots = await recoveryPort.listSnapshots({ datasetId: dataset.datasetId });
       setState(current => ({
@@ -141,7 +141,7 @@ export function useOperatorSnapshotRecoveryController({
         snapshotLabel: '',
         snapshots,
       }));
-      return `Created recovery snapshot "${label}".`;
+      return `Created backup "${label}".`;
     });
   }, [activeDataset, recoveryPort, runAction, state]);
 
@@ -151,7 +151,7 @@ export function useOperatorSnapshotRecoveryController({
       requireConnectedRecoveryAgent(state);
       const snapshots = await recoveryPort.listSnapshots({ datasetId: dataset.datasetId });
       setState(current => ({ ...current, snapshots }));
-      return `Refreshed recovery snapshots for ${dataset.displayName}.`;
+      return `Updated the backup list for ${dataset.displayName}.`;
     });
   }, [activeDataset, recoveryPort, runAction, state]);
 
@@ -169,7 +169,7 @@ export function useOperatorSnapshotRecoveryController({
           text: download.json,
           mediaType: 'application/json',
         });
-        return 'Recovery snapshot downloaded.';
+        return 'Backup downloaded.';
       });
     },
     [activeDataset, browserEffects, recoveryPort, runAction, state]
@@ -189,7 +189,7 @@ export function useOperatorSnapshotRecoveryController({
           emergencyRestoreAcknowledged: false,
           emergencyRestoreFailureMessage: undefined,
         }));
-        return `Inspected recovery snapshot ${importedSnapshot.snapshotId}.`;
+        return `Checked backup ${importedSnapshot.snapshotId}.`;
       });
     },
     [recoveryPort, runAction, state]
@@ -199,18 +199,18 @@ export function useOperatorSnapshotRecoveryController({
     await runAction('restore-snapshot', async () => {
       requireConnectedRecoveryAgent(state);
       const snapshot = state.importedSnapshot;
-      if (!snapshot) throw new Error('Import and inspect a recovery snapshot first.');
+      if (!snapshot) throw new Error('Choose a backup file first.');
       if (activeDataset && snapshot.datasetId !== activeDataset.datasetId) {
-        throw new Error('The imported snapshot belongs to a different Team dataset.');
+        throw new Error('This backup belongs to a different team space.');
       }
       const requiredDatasetName = activeDataset?.displayName ?? snapshot.datasetName;
       if (state.restoreConfirmation !== requiredDatasetName) {
-        throw new Error('Type the exact dataset name to authorize restore.');
+        throw new Error('Enter the exact team space name to restore the backup.');
       }
       const reason = state.restoreReason.trim();
-      if (!reason) throw new Error('Enter an attributed restore reason.');
+      if (!reason) throw new Error('Enter a restore reason.');
       if (state.emergencyRestoreRequired && !state.emergencyRestoreAcknowledged) {
-        throw new Error('Acknowledge the Recovery agent safety-snapshot failure before retrying.');
+        throw new Error('Confirm that you want to restore without a new backup.');
       }
       const restoreResult = await recoveryPort.restoreSnapshot({
         datasetId: snapshot.datasetId,
@@ -227,7 +227,7 @@ export function useOperatorSnapshotRecoveryController({
           emergencyRestoreAcknowledged: false,
           emergencyRestoreFailureMessage: restoreResult.message,
         }));
-        return 'Automatic pre-restore safety snapshot failed. Review the emergency retry warning.';
+        return 'We couldn’t save the current records. Read the warning before trying again.';
       }
       const restoredDatasetIsOwned = await onRestored(snapshot.datasetId);
       const snapshots = await recoveryPort.listSnapshots({ datasetId: snapshot.datasetId });
@@ -242,10 +242,10 @@ export function useOperatorSnapshotRecoveryController({
         emergencyRestoreFailureMessage: undefined,
       }));
       return state.emergencyRestoreRequired
-        ? 'Recovery snapshot restored.'
+        ? 'Backup restored.'
         : restoredDatasetIsOwned
-          ? 'Recovery snapshot restored and reopened.'
-          : 'Recovery snapshot restored. Sign in as the configured target owner to reopen it.';
+          ? 'Backup restored. Your team space is open.'
+          : 'Backup restored. Sign in with the owner’s account to open the team space.';
     });
   }, [activeDataset, onRestored, recoveryPort, runAction, state]);
 
@@ -285,7 +285,7 @@ export function useOperatorSnapshotRecoveryController({
     async (dataset: ActiveTeamDatasetSummary, confirmation: string) => {
       requireConnectedRecoveryAgent(state);
       if (confirmation !== dataset.displayName) {
-        throw new Error('Type the exact dataset name to authorize a global reset.');
+        throw new Error('Enter the exact team space name to disconnect everyone.');
       }
       return recoveryPort.globalResetAndRotate({
         datasetId: dataset.datasetId,
@@ -298,12 +298,11 @@ export function useOperatorSnapshotRecoveryController({
 }
 
 function requireDataset(dataset: ActiveTeamDatasetSummary | null): ActiveTeamDatasetSummary {
-  if (!dataset) throw new Error('Reopen an owned Team dataset first.');
+  if (!dataset) throw new Error('Open a team space first.');
   return dataset;
 }
 function requireConnectedRecoveryAgent(state: OperatorSnapshotRecoveryState): void {
-  if (state.recoveryAgent.state !== 'connected')
-    throw new Error('Connect the team-run local recovery agent first.');
+  if (state.recoveryAgent.state !== 'connected') throw new Error('Connect the backup tool first.');
 }
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;

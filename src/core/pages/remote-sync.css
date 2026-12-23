@@ -1,0 +1,25 @@
+@import '../components/remote-sync/sync-spacing.css';
+
+.remote-sync-page {
+  overflow-wrap: anywhere;
+}
+
+@media (width < 96rem) {
+  .remote-sync-page {
+    padding-bottom: 7rem;
+  }
+}
+
+.remote-sync-page :where(.grid > *, .flex > *, input, textarea) {
+  min-width: 0;
+}
+
+@media (width < 48rem) {
+  .remote-sync-page :where([data-slot='card-header'], [data-slot='card-content']) {
+    padding-inline: 1rem;
+  }
+
+  .remote-sync-page input:not([type='checkbox']) {
+    min-height: 2.75rem;
+  }
+}

@@ -1,6 +1,18 @@
+import { DestructiveAction } from './DestructiveAction';
 import { useEffect, useState, type ReactNode } from 'react';
 import { CheckCircle2, RefreshCw, Unplug } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/core/components/ui/alert';
+import {
+  AlertDialog,
+  AlertDialogTrigger,
+  AlertDialogContent,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogCancel,
+  AlertDialogAction,
+} from '@/core/components/ui/alert-dialog';
 import { Button } from '@/core/components/ui/button';
 import { Card, CardContent } from '@/core/components/ui/card';
 import { Input } from '@/core/components/ui/input';
@@ -8,6 +20,8 @@ import { Label } from '@/core/components/ui/label';
 import { Separator } from '@/core/components/ui/separator';
 import { useRemoteSyncRuntime } from '@/core/contexts/RemoteSyncRuntimeContext';
 import { useRemoteSyncQueueHealth } from '@/core/hooks/useRemoteSyncQueueHealth';
+import { SyncEventSelector } from './SyncEventSelector';
+import { eventDisplayName } from '@/core/data/eventCatalog';
 import { updateEventSyncScope, type EventSyncScopeChangeResult } from '@/core/sync/eventSyncScope';
 import { disconnectJoinedRemoteSyncDevice } from '@/core/sync/remoteSyncCleanupWorkflow';
 import type { RemoteSyncConnection } from '@/core/sync/remoteSyncConnection';
@@ -37,6 +51,7 @@ export function JoinedDatasetSessionWorkspace({
   const [replacementName, setReplacementName] = useState('');
   const [collisionError, setCollisionError] = useState<string | null>(null);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
+  const [disconnecting, setDisconnecting] = useState(false);
 
   useEffect(() => {
     const refreshCollisions = () => {
@@ -73,9 +88,7 @@ export function JoinedDatasetSessionWorkspace({
       });
       setScopeChange(result);
     } catch (error) {
-      setScopeError(
-        error instanceof Error ? error.message : 'Event sync scope could not be saved.'
-      );
+      setScopeError(error instanceof Error ? error.message : 'We couldn’t save your event list.');
     } finally {
       setIsSavingScope(false);
     }
@@ -108,60 +121,124 @@ export function JoinedDatasetSessionWorkspace({
       await handleSyncNow();
     } catch (error) {
       setCollisionError(
-        error instanceof Error ? error.message : 'Scout-name collision could not be resolved.'
+        error instanceof Error ? error.message : 'We couldn’t save your choice. Try again.'
       );
     }
   };
 
   const handleDisconnect = async () => {
+    setDisconnecting(true);
     setDisconnectError(null);
     try {
       await disconnectJoinedRemoteSyncDevice(connection);
     } catch (error) {
       setDisconnectError(
         error instanceof Error
-          ? `Cleanup authority could not be removed: ${error.message}`
-          : 'Cleanup authority could not be removed before disconnecting.'
+          ? `We couldn’t remove this device’s permission to manage team data. ${error.message}`
+          : 'We couldn’t remove this device’s permission to manage team data. Try disconnecting again.'
       );
+    } finally {
+      setDisconnecting(false);
     }
   };
 
   return (
     <>
       <Card className="rounded-md border-emerald-500/40">
-        <CardContent className="flex flex-col gap-5 pt-6">
-          <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-            <div className="space-y-1">
+        <CardContent className="flex flex-col gap-5">
+          <div className="flex flex-col gap-4">
+            <div className="min-w-0 space-y-3 wrap-anywhere">
               <div className="flex items-center gap-2">
-                <CheckCircle2 className="size-5 text-emerald-500" />
-                <h2 className="text-lg font-semibold">Joined to {connection.datasetName}</h2>
+                <CheckCircle2 className="size-5 shrink-0 text-emerald-500" />
+                <h2 className="text-lg font-semibold">Connected to {connection.datasetName}</h2>
               </div>
-              <p className="text-sm text-muted-foreground">
-                Device {connection.deviceDisplayName} / {formatEventSyncScope(connection)} /{' '}
-                {queueHealth.pendingWrites} queued change
-                {queueHealth.pendingWrites === 1 ? '' : 's'} / {formatQueueState(queueHealth.state)}
-              </p>
-              <p className="font-mono text-xs text-muted-foreground">
-                Device ID: {connection.deviceId}
-              </p>
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm font-medium [&>dt]:text-muted-foreground">
+                <dt>Device</dt>
+                <dd>{connection.deviceDisplayName}</dd>
+                <dt>Events</dt>
+                <dd>
+                  {connection.eventSyncScope.mode === 'all' ? (
+                    'All events'
+                  ) : (
+                    <ul className="space-y-1">
+                      {connection.eventSyncScope.eventKeys.map(key => (
+                        <li key={key}>{eventDisplayName(key)}</li>
+                      ))}
+                    </ul>
+                  )}
+                </dd>
+                <dt>Unsent</dt>
+                <dd
+                  className={
+                    queueHealth.pendingWrites > 0
+                      ? 'font-semibold text-amber-700 dark:text-amber-400'
+                      : undefined
+                  }
+                >
+                  {queueHealth.pendingWrites} change{queueHealth.pendingWrites === 1 ? '' : 's'}
+                </dd>
+                <dt>Sync status</dt>
+                <dd
+                  className={
+                    queueHealth.state === 'blocked' || queueHealth.state === 'error'
+                      ? 'font-semibold text-destructive'
+                      : 'font-semibold'
+                  }
+                >
+                  {formatQueueState(queueHealth.state)}
+                </dd>
+              </dl>
+              <details className="min-w-0 text-sm text-muted-foreground">
+                <summary className="cursor-pointer">Show device ID</summary>
+                <code className="block rounded-md bg-muted p-3 text-xs leading-relaxed break-all">
+                  {connection.deviceId}
+                </code>
+              </details>
             </div>
-            <div className="flex flex-col gap-2 sm:flex-row">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <Button
                 type="button"
                 onClick={() => void handleSyncNow()}
-                disabled={syncState.phase === 'syncing'}
+                disabled={syncState.phase === 'syncing' || disconnecting}
               >
                 {syncState.phase === 'syncing' ? (
                   <RefreshCw className="animate-spin" />
                 ) : (
                   <RefreshCw />
                 )}
-                Sync now
+                {syncState.phase === 'syncing' ? 'Syncing…' : 'Sync now'}
               </Button>
-              <Button type="button" variant="outline" onClick={() => void handleDisconnect()}>
-                <Unplug />
-                Disconnect
-              </Button>
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={disconnecting || syncState.phase === 'syncing'}
+                  >
+                    <Unplug />
+                    {disconnecting ? 'Disconnecting…' : 'Disconnect'}
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent className="max-w-[calc(100%-2rem)] [overflow-wrap:anywhere]">
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>Disconnect from {connection.datasetName}?</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      This device will stop syncing. You’ll need an invite to join again.
+                      {queueHealth.pendingWrites > 0 &&
+                        ' You have unsent changes. Cancel and tap Sync now to share them first.'}
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel className="h-auto min-h-11 py-3">Cancel</AlertDialogCancel>
+                    <AlertDialogAction
+                      className="h-auto min-h-11 py-3"
+                      onClick={() => void handleDisconnect()}
+                    >
+                      Disconnect this device
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
             </div>
           </div>
 
@@ -169,25 +246,26 @@ export function JoinedDatasetSessionWorkspace({
 
           {pendingCollisions[0] && (
             <Alert variant="destructive">
-              <AlertTitle>Scout-name collision</AlertTitle>
+              <AlertTitle>Is this your scout profile?</AlertTitle>
               <AlertDescription className="space-y-3">
                 <p>
-                  Local Scout profile <strong>{pendingCollisions[0].localName}</strong> matches the
-                  existing Team dataset profile <strong>{pendingCollisions[0].remoteName}</strong>.
-                  Choose explicitly before profile sync continues.
+                  Your name on this device, <strong>{pendingCollisions[0].localName}</strong>,
+                  matches <strong>{pendingCollisions[0].remoteName}</strong> in the team space. If
+                  that’s you, use that profile. Otherwise, enter a different name to keep your
+                  reports separate.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <Button
                     type="button"
                     onClick={() => void handleCollisionResolution('join-existing')}
                   >
-                    Join existing profile
+                    That’s my profile
                   </Button>
                 </div>
                 <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
                   <Input
-                    aria-label="Replacement Scout name"
-                    placeholder="Use another Scout name"
+                    aria-label="New scout name"
+                    placeholder="Enter a different name"
                     value={replacementName}
                     onChange={event => setReplacementName(event.target.value)}
                   />
@@ -205,77 +283,82 @@ export function JoinedDatasetSessionWorkspace({
             </Alert>
           )}
 
-          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
-            <Field label="Event sync scope" htmlFor="joined-remote-sync-scope">
-              <Input
-                id="joined-remote-sync-scope"
-                placeholder="All events, or comma-separated event keys"
-                value={scopeText}
-                onChange={event => {
-                  setScopeText(event.target.value);
-                  setScopeChange(null);
-                }}
-              />
-            </Field>
-            <Button
-              type="button"
-              variant="outline"
+          <Field label="Events to sync" htmlFor="joined-remote-sync-scope">
+            <SyncEventSelector
+              id="joined-remote-sync-scope"
+              value={scopeText}
               disabled={isSavingScope}
-              onClick={() => void handleScopeUpdate()}
-            >
-              Save local scope
-            </Button>
-          </div>
+              onChange={value => {
+                setScopeText(value);
+                setScopeChange(null);
+              }}
+              action={
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={isSavingScope}
+                  className="md:col-start-2 md:row-start-1"
+                  onClick={() => void handleScopeUpdate()}
+                >
+                  Save events
+                </Button>
+              }
+            />
+          </Field>
           <p className="text-xs text-muted-foreground">
-            Blank means all events. Narrowing this device&apos;s scope prunes out-of-scope scouting
-            records locally; it never deletes records from the shared Team dataset.
+            Removing an event clears its records from this device. Your team keeps its copy.
           </p>
 
           {scopeChange?.status === 'confirmation-required' && (
-            <Alert variant="destructive">
-              <AlertTitle>Destructive scope change</AlertTitle>
-              <AlertDescription className="space-y-3">
-                {scopeChange.reviewChanged && (
-                  <p>Local data changed since your last review. Check the impact again.</p>
-                )}
-                <p>
-                  This local-only change would discard {scopeChange.unsyncedWriteCount} unsynced
-                  local write{scopeChange.unsyncedWriteCount === 1 ? '' : 's'} and prune{' '}
-                  {scopeChange.prunableRecordCount} local scouting record
-                  {scopeChange.prunableRecordCount === 1 ? '' : 's'}. Team dataset records are not
-                  deleted.
-                </p>
-                <div className="flex flex-wrap gap-2">
+            <div role="alert">
+              <DestructiveAction
+                title="Changing events will remove work from this device"
+                description={
+                  <>
+                    {scopeChange.reviewChanged && (
+                      <p>Your work changed. Check the new counts before you continue.</p>
+                    )}
+                    <p>
+                      Changing events will discard {scopeChange.unsyncedWriteCount} unsent change
+                      {scopeChange.unsyncedWriteCount === 1 ? '' : 's'} and remove{' '}
+                      {scopeChange.prunableRecordCount} scouting record
+                      {scopeChange.prunableRecordCount === 1 ? '' : 's'} from this device. Your
+                      team’s shared records will stay the same.
+                    </p>
+                  </>
+                }
+              >
+                <div className="grid gap-2">
                   <Button
                     type="button"
                     variant="destructive"
                     disabled={isSavingScope}
                     onClick={() => void handleScopeUpdate(true)}
                   >
-                    Confirm local pruning
+                    Remove work and save events
                   </Button>
                   <Button type="button" variant="outline" onClick={() => setScopeChange(null)}>
-                    Keep current scope
+                    Keep current events
                   </Button>
                 </div>
-              </AlertDescription>
-            </Alert>
+              </DestructiveAction>
+            </div>
           )}
 
           {scopeChange?.status === 'applied' && (
             <Alert>
-              <AlertTitle>Local scope updated</AlertTitle>
+              <AlertTitle>Events saved</AlertTitle>
               <AlertDescription>
-                Pruned {scopeChange.prunedRecordCount} local record
-                {scopeChange.prunedRecordCount === 1 ? '' : 's'}. Team dataset contents were not
-                changed.
+                Removed {scopeChange.prunedRecordCount} record
+                {scopeChange.prunedRecordCount === 1 ? '' : 's'} from this device. Your team’s
+                shared records stayed the same.
               </AlertDescription>
             </Alert>
           )}
 
           {scopeError && (
             <Alert variant="destructive">
-              <AlertTitle>Scope update blocked</AlertTitle>
+              <AlertTitle>Couldn’t save events</AlertTitle>
               <AlertDescription>{scopeError}</AlertDescription>
             </Alert>
           )}
@@ -284,15 +367,22 @@ export function JoinedDatasetSessionWorkspace({
 
       {disconnectError && (
         <Alert variant="destructive">
-          <AlertTitle>Disconnect blocked</AlertTitle>
+          <AlertTitle>Couldn’t disconnect</AlertTitle>
           <AlertDescription>{disconnectError}</AlertDescription>
         </Alert>
       )}
 
       {syncState.phase === 'error' && syncState.error && (
         <Alert variant="destructive">
-          <AlertTitle>Sync blocked</AlertTitle>
-          <AlertDescription>{syncState.error}</AlertDescription>
+          <AlertTitle>Couldn’t sync</AlertTitle>
+          <AlertDescription>
+            Check your connection and tap Sync now again. If it still fails, show these details to
+            your scouting lead.
+            <details>
+              <summary className="cursor-pointer">Show error details</summary>
+              {syncState.error}
+            </details>
+          </AlertDescription>
         </Alert>
       )}
 
@@ -300,9 +390,9 @@ export function JoinedDatasetSessionWorkspace({
         <Alert>
           <AlertTitle>Sync complete</AlertTitle>
           <AlertDescription>
-            Pushed {syncState.lastResult.pushedCount} queued change
-            {syncState.lastResult.pushedCount === 1 ? '' : 's'} and applied{' '}
-            {syncState.lastResult.pulledCount} remote change
+            Sent {syncState.lastResult.pushedCount} change
+            {syncState.lastResult.pushedCount === 1 ? '' : 's'} and received{' '}
+            {syncState.lastResult.pulledCount} team update
             {syncState.lastResult.pulledCount === 1 ? '' : 's'}.
           </AlertDescription>
         </Alert>
@@ -331,17 +421,17 @@ function Field({
 function formatQueueState(state: string): string {
   switch (state) {
     case 'idle':
-      return 'Queue idle';
+      return 'No changes waiting';
     case 'healthy':
-      return 'Queue healthy';
+      return 'Ready to sync';
     case 'offline':
-      return 'Ready when connected';
+      return 'Offline — sync when you’re back online';
     case 'blocked':
-      return 'Queue blocked';
+      return 'Can’t send changes';
     case 'error':
       return 'Needs attention';
     default:
-      return 'Queue pending';
+      return 'Waiting to sync';
   }
 }
 
@@ -353,19 +443,8 @@ function parseEventKeys(value: string): string[] | undefined {
   return eventKeys.length > 0 ? eventKeys : undefined;
 }
 
-function formatEventSyncScope(connection: RemoteSyncConnection): string {
-  return formatEventSyncScopeValue(connection, 'All events');
-}
-
 function formatEventSyncScopeInput(connection: RemoteSyncConnection): string {
-  return formatEventSyncScopeValue(connection, '');
-}
-
-function formatEventSyncScopeValue(
-  connection: RemoteSyncConnection,
-  allEventsValue: string
-): string {
   return connection.eventSyncScope.mode === 'all'
-    ? allEventsValue
+    ? ''
     : connection.eventSyncScope.eventKeys.join(', ');
 }

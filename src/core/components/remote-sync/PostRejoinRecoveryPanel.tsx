@@ -20,20 +20,19 @@ export function PostRejoinRecoveryPanel({
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-xl">
           <RotateCcw className="size-5 text-amber-500" />
-          Recover work after rejoin
+          Share work saved while disconnected
         </CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <Alert>
-          <AlertTitle>{prepared.documents.length} recoverable local entries</AlertTitle>
+          <AlertTitle>{prepared.documents.length} entries saved on this device</AlertTitle>
           <AlertDescription>
-            This work was kept locally after the former device was revoked. It will be submitted as
-            a separate batch for operator review and will not enter normal Remote sync
-            automatically.
+            This device saved your work after it lost access. Send it to your scouting lead for
+            review. Your team will see it once it’s approved.
           </AlertDescription>
         </Alert>
         <Button type="button" disabled={busy || prepared.documents.length === 0} onClick={onSubmit}>
-          Submit for operator review
+          Send for review
         </Button>
       </CardContent>
     </Card>

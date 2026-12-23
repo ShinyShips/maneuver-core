@@ -1,4 +1,7 @@
-import { Activity, Database, RefreshCw } from 'lucide-react';
+import { BrowserRecoveryPanel } from './BrowserRecoveryPanel';
+import type { BrowserRestoreStore } from '@/core/sync/browserRestore';
+import { useRef } from 'react';
+import { Activity, Database, QrCode, RefreshCw } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/core/components/ui/alert';
 import { Badge } from '@/core/components/ui/badge';
 import { Button } from '@/core/components/ui/button';
@@ -10,6 +13,7 @@ import {
   CardTitle,
 } from '@/core/components/ui/card';
 import { Label } from '@/core/components/ui/label';
+import { OperatorSelect } from './OperatorSelect';
 import { OperatorDatasetAccessPanel } from './OperatorDatasetAccessPanel';
 import { OperatorDatasetMaintenancePanel } from './OperatorDatasetMaintenancePanel';
 import { OperatorRejoinRecoveryPanel } from './OperatorRejoinRecoveryPanel';
@@ -39,13 +43,28 @@ export type {
 } from './operatorWorkspaceTypes';
 
 export function OperatorDatasetWorkspace({
-  state,
+  versions,
+  localScout,
+  state: workspace,
   actions,
 }: {
+  versions?: BrowserRestoreStore;
+  localScout?: { datasetId: string; deviceId: string };
   state: OperatorDatasetWorkspaceState;
   actions: OperatorDatasetWorkspaceActions;
 }) {
+  const state =
+    localScout && localScout.datasetId === workspace.activeDataset?.datasetId
+      ? {
+          ...workspace,
+          joinedDevices: workspace.joinedDevices.map(device =>
+            device.deviceId === localScout.deviceId ? { ...device, isThisDevice: true } : device
+          ),
+        }
+      : workspace;
   const busy = Boolean(state.busyAction);
+  const openPermissions = useRef<() => void>(null);
+  const openBackup = useRef<() => void>(null);
 
   return (
     <section
@@ -54,57 +73,55 @@ export function OperatorDatasetWorkspace({
     >
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
         <header className="space-y-2">
-          <Badge variant="outline">Maneuver Utilities</Badge>
           <h2 id="team-dataset-operations-title" className="text-2xl font-semibold md:text-3xl">
-            Team dataset operations
+            Manage a team space
           </h2>
-          <p className="max-w-3xl text-sm text-muted-foreground md:text-base">
-            Reopen an owned dataset, issue scout join artifacts, inspect health, and perform
-            attributed operator recovery from this separate Utilities surface.
+          <p className="hidden max-w-3xl text-muted-foreground md:block">
+            Open a space to check connected devices, invite scouts, or fix a problem.
           </p>
         </header>
 
         {state.status && (
-          <Alert>
-            <AlertTitle>Operator status</AlertTitle>
+          <Alert role="status">
+            <AlertTitle>Update</AlertTitle>
             <AlertDescription>{state.status}</AlertDescription>
           </Alert>
         )}
         {state.error && (
           <Alert variant="destructive">
-            <AlertTitle>Operator action blocked</AlertTitle>
+            <AlertTitle>Something went wrong</AlertTitle>
             <AlertDescription>{state.error}</AlertDescription>
           </Alert>
         )}
 
-        <section className="grid gap-4 lg:grid-cols-2">
+        <section
+          id="owned-datasets"
+          className={`grid scroll-mt-4 gap-4 ${state.activeDataset ? 'lg:grid-cols-2' : ''}`}
+        >
           <Card className="rounded-md">
             <CardHeader>
               <CardTitle className="flex items-center gap-2 text-xl">
                 <Database className="size-5" />
-                Owned Team datasets
+                Your team spaces
               </CardTitle>
               <CardDescription>
-                Select a dataset previously created or granted to this signed-in operator.
+                Choose a space you manage. If the list is empty, create one above.
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               <div className="grid gap-2">
-                <Label htmlFor="owned-team-dataset">Owned Team dataset</Label>
-                <select
+                <Label htmlFor="owned-team-dataset">Team space</Label>
+                <OperatorSelect
                   id="owned-team-dataset"
-                  className="border-input bg-background h-9 rounded-md border px-3 text-sm"
                   value={state.selectedOwnedDatasetId}
+                  placeholder="Choose a team space"
                   disabled={busy || state.ownedDatasets.length === 0}
-                  onChange={event => actions.onSelectedOwnedDatasetIdChange(event.target.value)}
-                >
-                  <option value="">Select an owned dataset</option>
-                  {state.ownedDatasets.map(dataset => (
-                    <option key={dataset.datasetId} value={dataset.datasetId}>
-                      {formatDatasetOption(dataset)}
-                    </option>
-                  ))}
-                </select>
+                  onValueChange={actions.onSelectedOwnedDatasetIdChange}
+                  options={state.ownedDatasets.map(dataset => ({
+                    value: dataset.datasetId,
+                    label: formatDatasetOption(dataset),
+                  }))}
+                />
               </div>
               <Button
                 type="button"
@@ -112,70 +129,98 @@ export function OperatorDatasetWorkspace({
                 onClick={actions.onReopenDataset}
               >
                 <Database />
-                Reopen selected Team dataset
+                {state.busyAction === 'reopen-dataset' ? 'Opening team space…' : 'Open team space'}
               </Button>
               {state.activeDataset && (
-                <Alert>
-                  <AlertTitle>Active dataset: {state.activeDataset.displayName}</AlertTitle>
-                  <AlertDescription className="font-mono text-xs">
-                    {state.activeDataset.datasetId}
+                <Alert role="status">
+                  <AlertTitle>Now managing {state.activeDataset.displayName}</AlertTitle>
+                  <AlertDescription>
+                    <Button asChild variant="outline">
+                      <a href="#scout-invite">
+                        <QrCode />
+                        {state.currentJoinArtifact || state.replacementJoinArtifact
+                          ? 'Show invite details'
+                          : 'Get a new invite'}
+                      </a>
+                    </Button>
+                    <details className="w-full min-w-0 text-sm">
+                      <summary className="cursor-pointer">Show team space ID</summary>
+                      <code className="block rounded-md bg-muted p-3 text-xs leading-relaxed break-all">
+                        {state.activeDataset.datasetId}
+                      </code>
+                    </details>
                   </AlertDescription>
                 </Alert>
               )}
             </CardContent>
           </Card>
 
-          <Card className="rounded-md">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-xl">
-                <Activity className="size-5" />
-                Dataset health
-              </CardTitle>
-              <CardDescription>
-                Refresh the current canonical and membership summary.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <Badge variant={state.health.state === 'available' ? 'default' : 'outline'}>
-                  {formatHealthState(state.health.state)}
-                </Badge>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={busy || !state.activeDataset || state.health.state === 'loading'}
-                  onClick={actions.onRefreshHealth}
-                >
-                  <RefreshCw />
-                  Refresh dataset health
-                </Button>
-              </div>
-              {state.health.state === 'available' && (
-                <dl className="grid gap-3 sm:grid-cols-2">
-                  <HealthMetric label="Canonical documents" value={state.health.documentCount} />
-                  <HealthMetric label="Joined devices" value={state.health.joinedDeviceCount} />
-                  <HealthMetric label="Current cursor" value={state.health.currentCursor} />
-                  <HealthMetric
-                    label="Checked"
-                    value={
-                      state.health.checkedAt === undefined
-                        ? undefined
-                        : new Date(state.health.checkedAt).toLocaleString()
-                    }
-                  />
-                </dl>
-              )}
-              {state.health.message && (
-                <p className="text-sm text-muted-foreground">{state.health.message}</p>
-              )}
-            </CardContent>
-          </Card>
+          {state.activeDataset && (
+            <Card className="rounded-md">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-xl">
+                  <Activity className="size-5" />
+                  Team space status
+                </CardTitle>
+                <CardDescription>
+                  See how many devices have joined and how many records your team has saved.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <Badge variant={state.health.state === 'available' ? 'default' : 'outline'}>
+                    {formatHealthState(state.health.state)}
+                  </Badge>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy || !state.activeDataset || state.health.state === 'loading'}
+                    onClick={actions.onRefreshHealth}
+                  >
+                    <RefreshCw />
+                    Refresh status
+                  </Button>
+                </div>
+                {state.health.state === 'available' && (
+                  <dl className="grid gap-3 sm:grid-cols-2">
+                    <HealthMetric label="Shared records" value={state.health.documentCount} />
+                    <HealthMetric label="Joined devices" value={state.health.joinedDeviceCount} />
+                    <HealthMetric label="Latest sync number" value={state.health.currentCursor} />
+                    <HealthMetric
+                      label="Checked"
+                      value={
+                        state.health.checkedAt === undefined
+                          ? undefined
+                          : new Date(state.health.checkedAt).toLocaleString()
+                      }
+                    />
+                  </dl>
+                )}
+                {state.health.message && (
+                  <p className="text-sm text-muted-foreground">{state.health.message}</p>
+                )}
+              </CardContent>
+            </Card>
+          )}
         </section>
 
-        <OperatorDatasetAccessPanel state={state} actions={actions} />
-        <OperatorDatasetMaintenancePanel state={state} actions={actions} />
-        <OperatorRejoinRecoveryPanel state={state} actions={actions} />
-        <OperatorSnapshotRecoveryPanel state={state} actions={actions} />
+        {state.activeDataset && (
+          <>
+            {versions && (
+              <BrowserRecoveryPanel key={state.activeDataset.datasetId} store={versions}
+                target={state.activeDataset} disabled={busy} refresh={actions.onRefreshHealth} />
+            )}
+            <OperatorDatasetAccessPanel state={state} actions={actions} openRef={openPermissions} />
+            <OperatorDatasetMaintenancePanel
+              state={state}
+              actions={actions}
+              onOpenPermissions={() => openPermissions.current?.()}
+              onOpenBackup={() => openBackup.current?.()}
+            />
+            <OperatorRejoinRecoveryPanel state={state} actions={actions} />
+          </>
+        )}
+        <OperatorSnapshotRecoveryPanel state={state} actions={actions} openRef={openBackup} />
       </div>
     </section>
   );

@@ -97,7 +97,6 @@ export function transitionOperatorDatasetWorkspace(
         currentJoinArtifact: null,
         replacementJoinArtifact: transition.replacementJoinArtifact,
         ...clearedCleanupProvisioning(),
-        cleanupAuthority: { state: 'unprovisioned' },
         globalResetConfirmation: '',
       };
   }

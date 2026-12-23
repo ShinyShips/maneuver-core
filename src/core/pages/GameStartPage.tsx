@@ -310,7 +310,7 @@ const GameStartPage = () => {
   }, [matchNumber]);
 
   return (
-    <div className="min-h-screen pt-12 w-full flex flex-col items-center px-4 pb-24 2xl:pb-6">
+    <div className="min-h-screen pt-4 2xl:pt-12 w-full flex flex-col items-center px-4 pb-24 2xl:pb-6">
       <div className="w-full max-w-2xl">
         <h1 className="text-2xl font-bold pb-4">Game Start</h1>
       </div>

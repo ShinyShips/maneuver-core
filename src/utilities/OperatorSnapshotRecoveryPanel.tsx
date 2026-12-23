@@ -1,14 +1,10 @@
+import { DestructiveAction } from '@/core/components/remote-sync/DestructiveAction';
 import { Download, HardDrive, RefreshCw, RotateCcw, Upload } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/core/components/ui/alert';
 import { Badge } from '@/core/components/ui/badge';
 import { Button } from '@/core/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/core/components/ui/card';
+import { CardContent } from '@/core/components/ui/card';
+import { OperatorCard, type OpenOperatorCard } from './OperatorCard';
 import { Input } from '@/core/components/ui/input';
 import { Label } from '@/core/components/ui/label';
 import { Separator } from '@/core/components/ui/separator';
@@ -18,9 +14,11 @@ import type {
 } from './operatorWorkspaceTypes';
 
 export function OperatorSnapshotRecoveryPanel({
+  openRef,
   state,
   actions,
 }: {
+  openRef: OpenOperatorCard;
   state: OperatorDatasetWorkspaceState;
   actions: OperatorDatasetWorkspaceActions;
 }) {
@@ -38,26 +36,21 @@ export function OperatorSnapshotRecoveryPanel({
     !state.emergencyRestoreRequired || state.emergencyRestoreAcknowledged;
 
   return (
-    <Card className="rounded-md">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-xl">
-          <HardDrive className="size-5" />
-          Server-local snapshots and restore
-        </CardTitle>
-        <CardDescription>
-          These operations use the team-run local recovery agent, never a Maneuver-operated hosted
-          service.
-        </CardDescription>
-      </CardHeader>
+    <OperatorCard
+      openRef={openRef}
+      icon={HardDrive}
+      title="Back up or restore team data"
+      description="A backup saves a copy of your team’s records. To use these tools, ask whoever runs the team’s server to start the recovery agent on this computer and give you the three details below."
+    >
       <CardContent className="flex flex-col gap-6">
         <section className="space-y-3" aria-labelledby="recovery-agent-title">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 id="recovery-agent-title" className="font-semibold">
-                Local recovery agent
+                Backup tool
               </h3>
               <p className="text-sm text-muted-foreground">
-                {state.recoveryAgent.endpoint ?? 'No loopback endpoint reported'}
+                {state.recoveryAgent.endpoint ?? 'No address yet'}
               </p>
             </div>
             <Badge variant={state.recoveryAgent.state === 'connected' ? 'default' : 'outline'}>
@@ -69,9 +62,7 @@ export function OperatorSnapshotRecoveryPanel({
           )}
           <div className="grid gap-3 md:grid-cols-3">
             <div className="grid gap-2">
-              <Label htmlFor="operator-recovery-agent-endpoint">
-                Local recovery agent endpoint
-              </Label>
+              <Label htmlFor="operator-recovery-agent-endpoint">Server address (endpoint)</Label>
               <Input
                 id="operator-recovery-agent-endpoint"
                 type="url"
@@ -82,9 +73,7 @@ export function OperatorSnapshotRecoveryPanel({
               />
             </div>
             <div className="grid gap-2">
-              <Label htmlFor="operator-recovery-agent-token">
-                Local recovery agent bearer token
-              </Label>
+              <Label htmlFor="operator-recovery-agent-token">Access key (bearer token)</Label>
               <Input
                 id="operator-recovery-agent-token"
                 type="password"
@@ -95,7 +84,7 @@ export function OperatorSnapshotRecoveryPanel({
               />
             </div>
             <div className="grid gap-2">
-              <Label htmlFor="operator-recovery-agent-nonce">Local recovery agent nonce</Label>
+              <Label htmlFor="operator-recovery-agent-nonce">Connection code (nonce)</Label>
               <Input
                 id="operator-recovery-agent-nonce"
                 type="password"
@@ -117,7 +106,7 @@ export function OperatorSnapshotRecoveryPanel({
               }
               onClick={actions.onConnectRecoveryAgent}
             >
-              Connect to local recovery agent
+              Connect to backup tool
             </Button>
             <Button
               type="button"
@@ -126,7 +115,7 @@ export function OperatorSnapshotRecoveryPanel({
               onClick={actions.onRefreshRecoveryAgentStatus}
             >
               <RefreshCw />
-              Check local recovery agent
+              Check connection
             </Button>
           </div>
         </section>
@@ -136,15 +125,15 @@ export function OperatorSnapshotRecoveryPanel({
         <section className="space-y-4" aria-labelledby="snapshot-list-title">
           <div>
             <h3 id="snapshot-list-title" className="font-semibold">
-              Recovery snapshots
+              Saved backups
             </h3>
             <p className="text-sm text-muted-foreground">
-              Capture a portable copy before cleanup, reset, or migration. The Recovery agent lists
-              snapshots persisted for this dataset across Utilities and agent restarts.
+              Make a backup before deleting records or moving data. Give it a name so you can find
+              it later.
             </p>
           </div>
           <div className="grid gap-2">
-            <Label htmlFor="operator-snapshot-label">Snapshot label</Label>
+            <Label htmlFor="operator-snapshot-label">Backup name</Label>
             <Input
               id="operator-snapshot-label"
               value={state.snapshotLabel}
@@ -163,10 +152,10 @@ export function OperatorSnapshotRecoveryPanel({
                 !state.snapshotLabel.trim()
               }
               onClick={actions.onCreateSnapshot}
-              aria-label={`Create recovery snapshot labeled ${state.snapshotLabel.trim() || 'unnamed'}`}
+              aria-label={`Create backup named ${state.snapshotLabel.trim() || 'unnamed'}`}
             >
               <HardDrive />
-              Create recovery snapshot
+              Create backup
             </Button>
             <Button
               type="button"
@@ -175,11 +164,11 @@ export function OperatorSnapshotRecoveryPanel({
               onClick={actions.onRefreshSnapshots}
             >
               <RefreshCw />
-              Refresh recovery snapshots
+              Refresh backup list
             </Button>
           </div>
           {state.snapshots.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No snapshots are available.</p>
+            <p className="text-sm text-muted-foreground">No backups found.</p>
           ) : (
             <ul className="space-y-2">
               {state.snapshots.map(snapshot => (
@@ -198,10 +187,10 @@ export function OperatorSnapshotRecoveryPanel({
                     variant="outline"
                     disabled={busy || state.recoveryAgent.state !== 'connected'}
                     onClick={() => actions.onDownloadSnapshot(snapshot.snapshotId)}
-                    aria-label={`Download recovery snapshot ${snapshot.label}`}
+                    aria-label={`Download backup ${snapshot.label}`}
                   >
                     <Download />
-                    Download snapshot
+                    Download backup
                   </Button>
                 </li>
               ))}
@@ -215,16 +204,15 @@ export function OperatorSnapshotRecoveryPanel({
           <div>
             <h3 id="snapshot-restore-title" className="flex items-center gap-2 font-semibold">
               <Upload className="size-4" />
-              Import and restore snapshot
+              Restore from a backup
             </h3>
             <p className="mt-1 text-sm text-muted-foreground">
-              Import first to inspect its identity and document count before authorizing restore. If
-              no dataset is open, the Recovery agent may bootstrap this snapshot into an absent
-              target only when it was started with the target operator UID.
+              Choose a backup file to check the team name and record count. Choosing a file won’t
+              change any data.
             </p>
           </div>
           <div className="grid gap-2">
-            <Label htmlFor="operator-snapshot-file">Portable recovery snapshot file</Label>
+            <Label htmlFor="operator-snapshot-file">Backup file</Label>
             <Input
               id="operator-snapshot-file"
               type="file"
@@ -241,95 +229,94 @@ export function OperatorSnapshotRecoveryPanel({
             <>
               <div className="grid gap-2 rounded-md border border-border p-4 text-sm sm:grid-cols-2">
                 <Summary label="File" value={state.importedSnapshot.fileName} />
-                <Summary label="Snapshot" value={state.importedSnapshot.snapshotId} />
-                <Summary label="Dataset" value={state.importedSnapshot.datasetName} />
-                <Summary
-                  label="Documents"
-                  value={state.importedSnapshot.documentCount.toString()}
-                />
+                <Summary label="Backup ID" value={state.importedSnapshot.snapshotId} />
+                <Summary label="Team space" value={state.importedSnapshot.datasetName} />
+                <Summary label="Records" value={state.importedSnapshot.documentCount.toString()} />
               </div>
-              <Alert variant="destructive">
-                <AlertTitle>Restore replaces canonical dataset state</AlertTitle>
-                <AlertDescription>
-                  {state.activeDataset
-                    ? 'This snapshot must match the active dataset. The Recovery agent first attempts an automatic pre-restore safety snapshot, then replaces canonical state. Confirm the active dataset name on every attempt.'
-                    : 'This creates the absent Team dataset from the imported snapshot. The Recovery agent must have been started with the target operator UID. There is no prior dataset to safety-snapshot. Confirm the snapshot dataset name.'}
-                </AlertDescription>
-              </Alert>
-              <div className="grid gap-2">
-                <Label htmlFor="operator-restore-confirmation">
-                  Type dataset name to authorize restore
-                </Label>
-                <Input
-                  id="operator-restore-confirmation"
-                  autoComplete="off"
-                  value={state.restoreConfirmation}
-                  disabled={busy}
-                  onChange={event => actions.onRestoreConfirmationChange(event.target.value)}
-                  placeholder={datasetName}
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="operator-restore-reason">Restore reason</Label>
-                <Input
-                  id="operator-restore-reason"
-                  value={state.restoreReason}
-                  disabled={busy}
-                  onChange={event => actions.onRestoreReasonChange(event.target.value)}
-                  placeholder="Rollback corrupted scouting imports"
-                />
-              </div>
-              {state.emergencyRestoreRequired && (
-                <>
-                  <Alert variant="destructive">
-                    <AlertTitle>Automatic safety snapshot failed</AlertTitle>
-                    <AlertDescription>
-                      {state.emergencyRestoreFailureMessage ??
-                        'The Recovery agent requires an explicitly acknowledged emergency retry.'}
-                    </AlertDescription>
-                  </Alert>
-                  <label className="flex items-start gap-3 rounded-md border border-destructive/40 p-3 text-sm">
-                    <input
-                      type="checkbox"
-                      className="mt-1 size-4"
-                      checked={state.emergencyRestoreAcknowledged}
-                      disabled={busy}
-                      onChange={event =>
-                        actions.onEmergencyRestoreAcknowledgedChange(event.target.checked)
-                      }
-                    />
-                    <span>
-                      I understand the Recovery agent could not create its automatic safety
-                      snapshot. Retry using the emergency override retained inside the local agent.
-                    </span>
-                  </label>
-                </>
-              )}
-              <Button
-                type="button"
-                variant="destructive"
-                disabled={
-                  busy ||
-                  !state.importedSnapshot ||
-                  state.recoveryAgent.state !== 'connected' ||
-                  !restoreAuthorized ||
-                  !emergencyRetryAuthorized
+              <DestructiveAction
+                title="Restore backup?"
+                description={
+                  state.activeDataset
+                    ? 'Restoring replaces the records in this team space with the backup. You may lose newer work. The backup tool will try to save a copy of the current records first. Check the name each time.'
+                    : 'This creates a missing team space from the backup. The person running the backup tool must start it with the new owner’s account ID. Check the name in the file.'
                 }
-                onClick={actions.onRestoreImportedSnapshot}
-                aria-label={`Restore imported snapshot into ${datasetName}${
-                  state.emergencyRestoreRequired && state.emergencyRestoreAcknowledged
-                    ? ' with emergency override'
-                    : ''
-                }`}
               >
-                <RotateCcw />
-                Restore imported snapshot
-              </Button>
+                <div className="grid gap-2">
+                  <Label htmlFor="operator-restore-confirmation">
+                    Type the team space name to restore
+                  </Label>
+                  <Input
+                    id="operator-restore-confirmation"
+                    autoComplete="off"
+                    value={state.restoreConfirmation}
+                    disabled={busy}
+                    onChange={event => actions.onRestoreConfirmationChange(event.target.value)}
+                    placeholder={datasetName}
+                  />
+                </div>
+                <div className="grid gap-2">
+                  <Label htmlFor="operator-restore-reason">Restore reason</Label>
+                  <Input
+                    id="operator-restore-reason"
+                    value={state.restoreReason}
+                    disabled={busy}
+                    onChange={event => actions.onRestoreReasonChange(event.target.value)}
+                    placeholder="Rollback corrupted scouting imports"
+                  />
+                </div>
+                {state.emergencyRestoreRequired && (
+                  <>
+                    <Alert variant="destructive">
+                      <AlertTitle>We couldn’t back up the current records</AlertTitle>
+                      <AlertDescription>
+                        {state.emergencyRestoreFailureMessage ??
+                          'Only continue if you’re prepared to lose the current records.'}
+                      </AlertDescription>
+                    </Alert>
+                    <label className="flex cursor-pointer items-center gap-3">
+                      <input
+                        type="checkbox"
+                        className="size-4 shrink-0"
+                        checked={state.emergencyRestoreAcknowledged}
+                        disabled={busy}
+                        onChange={event =>
+                          actions.onEmergencyRestoreAcknowledgedChange(event.target.checked)
+                        }
+                      />
+                      <span>
+                        I understand there’s no new backup. Restore anyway, even if I lose the
+                        current records.
+                      </span>
+                    </label>
+                  </>
+                )}
+                <Button
+                  type="button"
+                  variant="destructive"
+                  className="w-full"
+                  disabled={
+                    busy ||
+                    !state.importedSnapshot ||
+                    state.recoveryAgent.state !== 'connected' ||
+                    !restoreAuthorized ||
+                    !emergencyRetryAuthorized
+                  }
+                  onClick={actions.onRestoreImportedSnapshot}
+                  aria-label={`Restore backup into ${datasetName}${
+                    state.emergencyRestoreRequired && state.emergencyRestoreAcknowledged
+                      ? ' without a new backup'
+                      : ''
+                  }`}
+                >
+                  <RotateCcw />
+                  Restore backup
+                </Button>
+              </DestructiveAction>
             </>
           )}
         </section>
       </CardContent>
-    </Card>
+    </OperatorCard>
   );
 }
 

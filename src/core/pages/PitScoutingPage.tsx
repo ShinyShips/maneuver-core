@@ -157,7 +157,7 @@ export function PitScoutingPage({
   };
 
   return (
-    <div className="min-h-screen bg-background px-4 pt-12 pb-24">
+    <div className="min-h-screen bg-background px-4 pt-4 2xl:pt-12 pb-24">
       <div className="mx-auto max-w-2xl space-y-4">
         {/* Header */}
         <div className="flex items-center gap-4">

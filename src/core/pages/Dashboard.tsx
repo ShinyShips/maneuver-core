@@ -22,12 +22,10 @@ export default function Dashboard() {
             }
         >
             <AppSidebar variant="inset" />
-            <SidebarInset>
+            <SidebarInset className="scroll-pt-(--header-height)">
                 <SiteHeader />
                 <ScrollToTop />
-                <div
-                    className="2xl:pb-0 !2xl:pt-0"
-                >
+                <div>
                     <Outlet />
                 </div>
                 <BottomNavigation />

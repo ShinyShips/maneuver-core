@@ -47,12 +47,17 @@ export function createBrowserUtilitiesOperatorService(
   operatorDeviceId: string
 ): UtilitiesOperatorService {
   const datasets = new Map<string, TeamDataset>();
+  const importRequests = new WeakMap<object, string>();
   const pendingDatasetBootstraps = new Map<string, PendingDatasetBootstrap>();
-  const joinArtifacts = new Map<string, OperatorJoinArtifact>();
   const cleanupCredentials = new Map<
     string,
     Awaited<ReturnType<typeof binding.operator.createCleanupCredential>>
   >();
+  let owner: { datasetId: string; uid: string } | undefined;
+  const currentOwner = (datasetId?: string) =>
+    owner && owner.datasetId === datasetId && owner.uid === binding.getCurrentSession()?.uid
+      ? binding.ownerAccess
+      : undefined;
   let cleanupSession: CleanupSession | null = null;
   let cleanupDisconnect: { session: CleanupSession; promise: Promise<void> } | null = null;
   let sensitiveGeneration = 0;
@@ -71,7 +76,10 @@ export function createBrowserUtilitiesOperatorService(
     return dataset;
   };
 
-  const requireCleanupSession = (datasetId: string): CleanupSession => {
+  const requireCleanupSession = (datasetId: string) => {
+    const access = currentOwner(datasetId);
+    if (access)
+      return { client: access.client, invitation: { provisionedDeviceId: access.actorId } };
     if (cleanupSession && cleanupSession.expiresAt <= Date.now()) {
       cleanupSession = null;
     }
@@ -197,7 +205,14 @@ export function createBrowserUtilitiesOperatorService(
   return {
     async createDataset(input): Promise<CreatedOperatorDataset> {
       const generation = sensitiveGeneration;
+      const versions = binding.versions;
+      if (input.backup && !versions)
+        throw new Error('This connection cannot create a space from backup.');
+      if (input.backup && !importRequests.has(input.backup))
+        importRequests.set(input.backup, crypto.randomUUID());
       const requestKey = JSON.stringify([
+        input.resumeImportId,
+        input.backup ? importRequests.get(input.backup) : null,
         input.displayName,
         input.operatorDeviceId,
         input.teamNumber,
@@ -221,34 +236,50 @@ export function createBrowserUtilitiesOperatorService(
       const complete = async (): Promise<CreatedOperatorDataset> => {
         const dataset =
           attempt.dataset ??
-          (await binding.operator.createDataset({
-            displayName: input.displayName,
-            operatorDeviceId: input.operatorDeviceId,
-            ...(input.teamNumber === undefined ? {} : { teamNumber: input.teamNumber }),
-            ...(input.season === undefined ? {} : { season: input.season }),
-          }));
+          (input.backup && versions
+            ? await versions.createFromBackup(
+                input.backup,
+                input.operatorDeviceId,
+                input.resumeImportId
+              )
+            : await binding.operator.createDataset({
+                displayName: input.displayName,
+                operatorDeviceId: input.operatorDeviceId,
+                ...(input.teamNumber === undefined ? {} : { teamNumber: input.teamNumber }),
+                ...(input.season === undefined ? {} : { season: input.season }),
+              }));
         assertCurrentAttempt();
+        // A retry may follow a committed invitation whose response was lost.
+        if (input.backup && attempt.dataset && !attempt.joinCredential) {
+          const invite = await binding.getOwnerInvite(dataset.datasetId);
+          assertCurrentAttempt();
+          if (invite) attempt.joinCredential = invite.credential;
+        }
         attempt.dataset = dataset;
         datasets.set(dataset.datasetId, dataset);
         const credential =
           attempt.joinCredential ??
           (await binding.operator.createJoinCredential({
+            ownerInvite: { recommendedEventKeys: input.recommendedEventKeys },
             datasetId: dataset.datasetId,
             operatorDeviceId: input.operatorDeviceId,
           }));
         assertCurrentAttempt();
         attempt.joinCredential = credential;
-        const cleanupCredential =
-          attempt.cleanupCredential?.expiresAt !== undefined &&
-          attempt.cleanupCredential.expiresAt > Date.now() + CLEANUP_CREDENTIAL_REFRESH_WINDOW_MS
-            ? attempt.cleanupCredential
-            : await binding.operator.createCleanupCredential({
-                datasetId: dataset.datasetId,
-                operatorDeviceId: input.operatorDeviceId,
-                expiresAt: nextCleanupCredentialExpiry(),
-              });
-        assertCurrentAttempt();
-        attempt.cleanupCredential = cleanupCredential;
+        if (!binding.ownerAccess) {
+          const cleanupCredential =
+            attempt.cleanupCredential?.expiresAt !== undefined &&
+            attempt.cleanupCredential.expiresAt > Date.now() + CLEANUP_CREDENTIAL_REFRESH_WINDOW_MS
+              ? attempt.cleanupCredential
+              : await binding.operator.createCleanupCredential({
+                  datasetId: dataset.datasetId,
+                  operatorDeviceId: input.operatorDeviceId,
+                  expiresAt: nextCleanupCredentialExpiry(),
+                });
+          assertCurrentAttempt();
+          attempt.cleanupCredential = cleanupCredential;
+          cleanupCredentials.set(dataset.datasetId, cleanupCredential);
+        }
         const joinArtifact: OperatorJoinArtifact = {
           credentialId: credential.credentialId,
           createdAt: credential.createdAt,
@@ -259,8 +290,7 @@ export function createBrowserUtilitiesOperatorService(
           }),
         };
         datasets.set(dataset.datasetId, dataset);
-        joinArtifacts.set(dataset.datasetId, joinArtifact);
-        cleanupCredentials.set(dataset.datasetId, cleanupCredential);
+
         pendingDatasetBootstraps.delete(requestKey);
         return { dataset: toActiveDataset(dataset), joinArtifact };
       };
@@ -283,16 +313,23 @@ export function createBrowserUtilitiesOperatorService(
 
     async openDataset({ datasetId }) {
       const generation = sensitiveGeneration;
-      const [dataset, devices] = await Promise.all([
+      const uid = binding.getCurrentSession()?.uid;
+      const [dataset, devices, grants] = await Promise.all([
         readDataset(datasetId, generation),
         binding.listJoinedDevices(datasetId),
+        binding.ownerAccess?.list(datasetId),
       ]);
       assertCurrentGeneration(generation);
+      if (binding.ownerAccess && uid && uid === binding.getCurrentSession()?.uid)
+        owner = { datasetId, uid };
       return {
         dataset: toActiveDataset(dataset),
         joinedDevices: devices
           .filter(device => device.revokedAt === undefined)
-          .map(toOperatorDevice),
+          .map(device => ({
+            ...toOperatorDevice(device),
+            management: grants?.get(device.deviceId),
+          })),
       };
     },
 
@@ -308,7 +345,18 @@ export function createBrowserUtilitiesOperatorService(
     },
 
     async serializeCurrentJoinArtifact({ datasetId }) {
-      return joinArtifacts.get(datasetId) ?? null;
+      const generation = sensitiveGeneration;
+      const uid = binding.getCurrentSession()?.uid;
+      if (!uid) return null;
+      const invite = await binding.getOwnerInvite(datasetId);
+      assertCurrentGeneration(generation);
+      if (!invite || binding.getCurrentSession()?.uid !== uid) return null;
+      const dataset = await readDataset(datasetId, generation);
+      return {
+        credentialId: invite.credential.credentialId,
+        createdAt: invite.credential.createdAt,
+        json: binding.serializeJoinArtifact({ dataset, ...invite }),
+      };
     },
 
     async rotateJoinCredential({ datasetId }) {
@@ -329,19 +377,62 @@ export function createBrowserUtilitiesOperatorService(
             datasetId,
             operatorDeviceId,
             previousCredentialId: active[0].credentialId,
+            ownerInvite: {},
           })
-        : await binding.operator.createJoinCredential({ datasetId, operatorDeviceId });
+        : await binding.operator.createJoinCredential({
+            datasetId,
+            operatorDeviceId,
+            ownerInvite: {},
+          });
       assertCurrentGeneration(generation);
       const artifact: OperatorJoinArtifact = {
         credentialId: replacement.credentialId,
         createdAt: replacement.createdAt,
         json: binding.serializeJoinArtifact({ dataset, credential: replacement }),
       };
-      joinArtifacts.set(datasetId, artifact);
       return artifact;
     },
 
+    disconnectEveryone: binding.ownerAccess
+      ? async ({ datasetId, confirmation }) => {
+          const generation = sensitiveGeneration;
+          const access = currentOwner(datasetId);
+          if (!access) throw new Error('Sign in as the owner and reopen this team space.');
+          const dataset = await readDataset(datasetId, generation);
+          if (dataset.displayName !== confirmation)
+            throw new Error('Enter the exact team space name to disconnect everyone.');
+          const { credential, recommendedEventKeys } = await access.disconnectEveryone(
+            datasetId,
+            confirmation
+          );
+          assertCurrentGeneration(generation);
+          if (!currentOwner(datasetId))
+            throw new Error('Reopen this team space to see the current invite.');
+          return {
+            credentialId: credential.credentialId,
+            createdAt: credential.createdAt,
+            json: binding.serializeJoinArtifact({ dataset, credential, recommendedEventKeys }),
+          };
+        }
+      : undefined,
+
+    setDeviceAccess: binding.ownerAccess
+      ? async ({ datasetId, deviceId, enabled, expiresAt }) => {
+          const access = currentOwner(datasetId);
+          if (!access) throw new Error('Sign in as the owner and reopen this team space.');
+          await access.set(datasetId, deviceId, enabled, expiresAt);
+        }
+      : undefined,
+
     getCleanupAuthorityState(): OperatorCleanupAuthorityState {
+      const access = currentOwner(owner?.datasetId);
+      if (owner && access)
+        return {
+          state: 'ready',
+          datasetId: owner.datasetId,
+          deviceId: access.actorId,
+          deviceDisplayName: 'Team owner',
+        };
       if (!cleanupSession) return { state: 'unprovisioned' };
       if (cleanupSession.expiresAt <= Date.now()) {
         cleanupSession = null;
@@ -403,21 +494,27 @@ export function createBrowserUtilitiesOperatorService(
         delete attempt.cleanupCredential;
         delete attempt.promise;
       }
-      joinArtifacts.delete(datasetId);
       cleanupCredentials.delete(datasetId);
       if (cleanupSession?.invitation.datasetId === datasetId) cleanupSession = null;
     },
 
     async clearSensitiveState() {
+      owner = undefined;
       sensitiveGeneration += 1;
       pendingDatasetBootstraps.clear();
       datasets.clear();
-      joinArtifacts.clear();
       cleanupCredentials.clear();
       await Promise.allSettled([...pendingCleanupProvisions]);
       await disconnectCleanupAuthority();
     },
 
+    listCleanupRecords: binding.ownerAccess?.client.listCleanupRecords
+      ? async datasetId => {
+          const list = currentOwner(datasetId)?.client.listCleanupRecords;
+          if (!list) throw new Error('Open this space as the owner to browse records.');
+          return list(datasetId);
+        }
+      : undefined,
     async cleanupCanonicalDocuments({ datasetId, targets, reason }) {
       const session = requireCleanupSession(datasetId);
       if (targets.length === 0 || targets.length > 5) {

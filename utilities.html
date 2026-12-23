@@ -3,10 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Maneuver Utilities</title>
+    <title>Manage Sync</title>
+    <script>
+      location.replace('/remote-sync/manage' + location.search + location.hash);
+    </script>
   </head>
   <body>
-    <div id="utilities-root" class="w-full"></div>
-    <script type="module" src="/src/utilities/main.tsx"></script>
+    <a href="/remote-sync/manage">Open Manage Sync</a>
   </body>
 </html>

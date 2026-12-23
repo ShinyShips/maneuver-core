@@ -1,6 +1,7 @@
 import { Binoculars, ChevronRight, Home, type LucideIcon } from "lucide-react"
 
 import { useEffect } from "react";
+import { useLocation } from "react-router-dom";
 import {
   Collapsible,
   CollapsibleContent,
@@ -47,6 +48,8 @@ export function NavMain({
 }) {
 
   const { playerStation, setPlayerStation } = useScout();
+  const { pathname } = useLocation();
+  const isCurrent = (url: string) => pathname === url || pathname.startsWith(url + '/');
 
   const handlePlayerStationChange = (value: string) => {
     setPlayerStation(value);
@@ -148,7 +151,7 @@ export function NavMain({
             <Collapsible
               key={item.title}
               asChild
-              defaultOpen={item.isActive}
+              defaultOpen={item.isActive || item.items?.some(subItem => isCurrent(subItem.url))}
               className="group/collapsible"
             >
 
@@ -164,7 +167,7 @@ export function NavMain({
                   <SidebarMenuSub>
                     {item.items?.map((subItem) => (
                       <SidebarMenuSubItem key={subItem.title}>
-                        <SidebarMenuSubButton asChild>
+                        <SidebarMenuSubButton asChild isActive={isCurrent(subItem.url)}>
                           <button onClick={() => handleSubItemClick(subItem.url)}>
                             <span>{subItem.title}</span>
                           </button>

@@ -10,11 +10,15 @@ import type {
   OperatorRecoveryDecision,
 } from './operatorWorkspaceTypes';
 import type {
-  CanonicalCleanupTarget,
   OperatorBrowserEffects,
   UtilitiesOperatorService,
   UtilitiesRecoveryAgentPort,
 } from './utilitiesOperatorService';
+import {
+  deleteInBatches,
+  parseCanonicalCleanupTargets,
+} from '@/core/sync/parseCanonicalCleanupTargets';
+export { parseCanonicalCleanupTargets } from '@/core/sync/parseCanonicalCleanupTargets';
 import { useOperatorSnapshotRecoveryController } from './useOperatorSnapshotRecoveryController';
 import { defaultOperatorBrowserEffects } from './operatorBrowserEffects';
 
@@ -24,7 +28,8 @@ export interface OperatorDatasetWorkspaceController {
 }
 
 export interface OperatorDatasetWorkspaceControllerOptions {
-  onGlobalResetAcknowledged(input: { datasetId: string }): void;
+  onGlobalResetAcknowledged: UtilitiesOperatorService['acknowledgeGlobalReset'];
+  onInviteReplaced?(datasetId: string): void;
   browserEffects?: OperatorBrowserEffects;
 }
 
@@ -33,6 +38,7 @@ export function useOperatorDatasetWorkspaceController(
   recoveryPort: UtilitiesRecoveryAgentPort,
   {
     onGlobalResetAcknowledged,
+    onInviteReplaced,
     browserEffects = defaultOperatorBrowserEffects,
   }: OperatorDatasetWorkspaceControllerOptions
 ): OperatorDatasetWorkspaceController {
@@ -62,7 +68,7 @@ export function useOperatorDatasetWorkspaceController(
         setState(current => ({
           ...current,
           busyAction: undefined,
-          error: errorMessage(error, 'Owned Team datasets could not be loaded.'),
+          error: errorMessage(error, 'Your team spaces could not be loaded.'),
         }));
       });
     return () => {
@@ -85,7 +91,7 @@ export function useOperatorDatasetWorkspaceController(
         setState(current => ({
           ...current,
           busyAction: undefined,
-          error: errorMessage(error, 'The operator action failed.'),
+          error: errorMessage(error, 'Something went wrong. Try again.'),
         }));
       }
     },
@@ -101,7 +107,13 @@ export function useOperatorDatasetWorkspaceController(
       const cleanupAuthority = service.getCleanupAuthorityState();
       const rejoinBatches =
         cleanupAuthority.state === 'ready' && cleanupAuthority.datasetId === datasetId
-          ? await service.listRejoinBatches({ datasetId })
+          ? await service.listRejoinBatches({ datasetId }).catch(error => {
+              if (service.setDeviceAccess && error?.code === 'permission-denied') {
+                cleanupAuthority.state = 'unprovisioned';
+                return [];
+              }
+              throw error;
+            })
           : [];
       const selectedRejoinBatchId = rejoinBatches.some(batch => batch.batchId === preferredBatchId)
         ? preferredBatchId
@@ -154,7 +166,7 @@ export function useOperatorDatasetWorkspaceController(
   const reopenDataset = useCallback(async () => {
     await runAction('reopen-dataset', async () => {
       const datasetId = state.selectedOwnedDatasetId;
-      if (!datasetId) throw new Error('Select an owned Team dataset before reopening it.');
+      if (!datasetId) throw new Error('Choose a team space first.');
       const [projection, currentJoinArtifact] = await Promise.all([
         readDatasetProjection(datasetId),
         service.serializeCurrentJoinArtifact({ datasetId }),
@@ -174,9 +186,13 @@ export function useOperatorDatasetWorkspaceController(
   const refreshHealth = useCallback(async () => {
     await runAction('refresh-health', async () => {
       const dataset = requireActiveDataset(state);
-      const health = await service.getDatasetHealth({ datasetId: dataset.datasetId });
-      setState(current => ({ ...current, health }));
-      return `Refreshed health for ${dataset.displayName}.`;
+      const { datasetId } = dataset;
+      const [health, opened] = await Promise.all([
+        service.getDatasetHealth({ datasetId }),
+        service.openDataset({ datasetId }),
+      ]);
+      setState(current => ({ ...current, health, joinedDevices: opened.joinedDevices }));
+      return `Updated the status for ${dataset.displayName}.`;
     });
   }, [runAction, service, state]);
 
@@ -185,7 +201,7 @@ export function useOperatorDatasetWorkspaceController(
       await runAction(`copy-${kind}-artifact`, async () => {
         const artifact = requireArtifact(state, kind);
         await browserEffects.copyText(artifact.json);
-        return `${capitalize(kind)} join artifact copied.`;
+        return `${capitalize(kind)} invite copied.`;
       });
     },
     [browserEffects, runAction, state]
@@ -201,7 +217,7 @@ export function useOperatorDatasetWorkspaceController(
           text: artifact.json,
           mediaType: 'application/json',
         });
-        return `${capitalize(kind)} join artifact downloaded.`;
+        return `${capitalize(kind)} invite downloaded.`;
       });
     },
     [browserEffects, runAction, state]
@@ -211,11 +227,18 @@ export function useOperatorDatasetWorkspaceController(
     await runAction('rotate-join-credential', async () => {
       const dataset = requireActiveDataset(state);
       if (!state.rotationAcknowledged) {
-        throw new Error('Acknowledge that active join artifacts will be invalidated.');
+        throw new Error('Confirm that old invites will stop working.');
       }
       const replacementJoinArtifact = await service.rotateJoinCredential({
         datasetId: dataset.datasetId,
       });
+      onInviteReplaced?.(dataset.datasetId);
+      setState(current => ({
+        ...current,
+        currentJoinArtifact: null,
+        replacementJoinArtifact,
+        rotationAcknowledged: false,
+      }));
       const projection = await readDatasetProjection(
         dataset.datasetId,
         state.selectedRejoinBatchId
@@ -227,22 +250,21 @@ export function useOperatorDatasetWorkspaceController(
           replacementJoinArtifact,
         })
       );
-      return 'Join access issued. If an active credential existed, it was rotated and invalidated.';
+      return 'New invite ready. Any old invite has stopped working.';
     });
-  }, [readDatasetProjection, runAction, service, state]);
+  }, [onInviteReplaced, readDatasetProjection, runAction, service, state]);
 
   const createCleanupProvisioningArtifact = useCallback(async () => {
     await runAction('create-cleanup-provisioning-artifact', async () => {
       const dataset = requireActiveDataset(state);
       const deviceId = state.cleanupProvisioningTargetDeviceId.trim();
-      if (!deviceId)
-        throw new Error('Select the joined device that will receive cleanup authority.');
+      if (!deviceId) throw new Error('Choose a device to give permission to.');
       const cleanupProvisioningArtifact = await service.createCleanupProvisioningArtifact({
         datasetId: dataset.datasetId,
         deviceId,
       });
       setState(current => ({ ...current, cleanupProvisioningArtifact }));
-      return 'Device-targeted cleanup provisioning artifact created. Transfer it securely.';
+      return 'Permission code ready. Only share it with the device you chose.';
     });
   }, [runAction, service, state]);
 
@@ -250,7 +272,7 @@ export function useOperatorDatasetWorkspaceController(
     await runAction('copy-cleanup-provisioning-artifact', async () => {
       const artifact = requireCleanupProvisioningArtifact(state);
       await browserEffects.copyText(artifact.json);
-      return 'Cleanup provisioning artifact copied.';
+      return 'Permission code copied.';
     });
   }, [browserEffects, runAction, state]);
 
@@ -265,7 +287,7 @@ export function useOperatorDatasetWorkspaceController(
         text: artifact.json,
         mediaType: 'application/json',
       });
-      return 'Cleanup provisioning artifact downloaded.';
+      return 'Permission code downloaded.';
     });
   }, [browserEffects, runAction, state]);
 
@@ -273,7 +295,7 @@ export function useOperatorDatasetWorkspaceController(
     await runAction('provision-cleanup-authority', async () => {
       const dataset = requireActiveDataset(state);
       const artifactJson = state.cleanupProvisioningArtifactJson.trim();
-      if (!artifactJson) throw new Error('Paste a device-targeted cleanup provisioning artifact.');
+      if (!artifactJson) throw new Error('Paste the permission code for this device.');
       let cleanupAuthority: OperatorDatasetWorkspaceState['cleanupAuthority'];
       try {
         cleanupAuthority = await service.provisionCleanupAuthority({ artifactJson });
@@ -286,7 +308,7 @@ export function useOperatorDatasetWorkspaceController(
       }
       if (cleanupAuthority.datasetId !== dataset.datasetId) {
         await service.disconnectCleanupAuthority();
-        throw new Error('The cleanup provisioning artifact belongs to another Team dataset.');
+        throw new Error('This permission code is for a different team space.');
       }
       const projection = await readDatasetProjection(dataset.datasetId);
       setState(current => ({
@@ -295,7 +317,7 @@ export function useOperatorDatasetWorkspaceController(
         cleanupAuthority,
         cleanupProvisioningArtifactJson: '',
       }));
-      return `Cleanup authority provisioned for ${cleanupAuthority.deviceDisplayName ?? cleanupAuthority.deviceId}.`;
+      return `Permission granted to ${cleanupAuthority.deviceDisplayName ?? cleanupAuthority.deviceId}.`;
     });
   }, [readDatasetProjection, runAction, service, state]);
 
@@ -313,7 +335,7 @@ export function useOperatorDatasetWorkspaceController(
       setState(current =>
         transitionOperatorDatasetWorkspace(current, { type: 'cleanup-disconnected' })
       );
-      return 'Cleanup authority disconnected from this browser session.';
+      return 'This browser can no longer manage team data.';
     });
   }, [runAction, service]);
 
@@ -323,37 +345,65 @@ export function useOperatorDatasetWorkspaceController(
       requireCleanupAuthority(state, dataset.datasetId);
       const targets = parseCanonicalCleanupTargets(state.cleanupTargetsText);
       const reason = state.cleanupReason.trim();
-      if (!reason) throw new Error('Enter an attributed cleanup reason.');
+      if (!reason) throw new Error('Explain why you’re deleting these records.');
       if (!state.cleanupAcknowledged) {
-        throw new Error('Acknowledge that cleanup is replicated to every joined device.');
+        throw new Error('Confirm that the records will be deleted for everyone.');
       }
-      await service.cleanupCanonicalDocuments({
-        datasetId: dataset.datasetId,
-        targets,
-        reason,
-      });
-      const projection = await readDatasetProjection(
-        dataset.datasetId,
-        state.selectedRejoinBatchId
-      );
-      setState(current => ({
-        ...current,
-        ...projection,
-        cleanupTargetsText: '',
-        cleanupReason: '',
-        cleanupAcknowledged: false,
-      }));
-      return `Removed ${targets.length} canonical document${targets.length === 1 ? '' : 's'}.`;
+      const datasetId = dataset.datasetId;
+      try {
+        await deleteInBatches(
+          targets,
+          batch => service.cleanupCanonicalDocuments({ datasetId, targets: batch, reason }),
+          (cleanupProgress, cleanupTargetsText) =>
+            setState(current => ({
+              ...current,
+              cleanupProgress,
+              cleanupTargetsText,
+              cleanupAcknowledged: false,
+            }))
+        );
+      } finally {
+        setState(current => ({ ...current, cleanupProgress: undefined }));
+      }
+      setState(current => ({ ...current, cleanupReason: '' }));
+      try {
+        const projection = await readDatasetProjection(datasetId, state.selectedRejoinBatchId);
+        setState(current => ({ ...current, ...projection }));
+      } catch {
+        return 'Deleted all selected records. Refresh status to see the latest team data.';
+      }
+      return `Removed ${targets.length} shared record${targets.length === 1 ? '' : 's'}.`;
     });
   }, [readDatasetProjection, runAction, service, state]);
+
+  const setDeviceAccess = useCallback(
+    (deviceId: string, enabled: boolean, hours?: number) => {
+      void runAction('set-device-access', async () => {
+        const { datasetId } = requireActiveDataset(state);
+        if (!service.setDeviceAccess) throw new Error('Device permissions unavailable.');
+        await service.setDeviceAccess({
+          datasetId,
+          deviceId,
+          enabled,
+          expiresAt: hours ? Date.now() + hours * 3600000 : undefined,
+        });
+        const projection = await readDatasetProjection(datasetId, state.selectedRejoinBatchId);
+        setState(current => ({ ...current, ...projection }));
+        return enabled
+          ? 'Permission granted. Tap Sync now on that device to show the controls.'
+          : 'Permission removed. The device can still sync.';
+      });
+    },
+    [runAction, service, state, readDatasetProjection]
+  );
 
   const revokeDevice = useCallback(async () => {
     await runAction('revoke-device', async () => {
       const dataset = requireActiveDataset(state);
       requireCleanupAuthority(state, dataset.datasetId);
-      if (!state.revocationTargetDeviceId) throw new Error('Select a joined device to revoke.');
+      if (!state.revocationTargetDeviceId) throw new Error('Choose a device to disconnect.');
       if (!state.revocationAcknowledged) {
-        throw new Error('Acknowledge that the selected device will lose Remote sync access.');
+        throw new Error('Confirm that this device will stop syncing.');
       }
       const deviceId = state.revocationTargetDeviceId;
       await service.revokeJoinedDevice({ datasetId: dataset.datasetId, deviceId });
@@ -367,18 +417,33 @@ export function useOperatorDatasetWorkspaceController(
         revocationTargetDeviceId: '',
         revocationAcknowledged: false,
       }));
-      return `Revoked joined device ${deviceId}.`;
+      return `Disconnected device ${deviceId}.`;
     });
   }, [readDatasetProjection, runAction, service, state]);
 
   const globalResetAndRotate = useCallback(async () => {
     await runAction('global-reset-and-rotate', async () => {
       const dataset = requireActiveDataset(state);
-      const replacementJoinArtifact = await recovery.resetAccess(
-        dataset,
-        state.globalResetConfirmation
-      );
+      if (service.disconnectEveryone && state.globalResetConfirmation !== dataset.displayName)
+        throw new Error('Enter the exact team space name to disconnect everyone.');
+      const replacementJoinArtifact = service.disconnectEveryone
+        ? await service.disconnectEveryone({
+            datasetId: dataset.datasetId,
+            confirmation: state.globalResetConfirmation,
+          })
+        : await recovery.resetAccess(dataset, state.globalResetConfirmation);
       onGlobalResetAcknowledged({ datasetId: dataset.datasetId });
+      // The reset is committed even if refreshing the device list fails.
+      setState(current => ({
+        ...current,
+        currentJoinArtifact: null,
+        replacementJoinArtifact,
+        joinedDevices: [],
+        globalResetConfirmation: '',
+        cleanupProvisioningArtifact: null,
+        cleanupProvisioningArtifactJson: '',
+        cleanupProvisioningTargetDeviceId: '',
+      }));
       const projection = await readDatasetProjection(dataset.datasetId);
       setState(current =>
         transitionOperatorDatasetWorkspace(current, {
@@ -387,9 +452,9 @@ export function useOperatorDatasetWorkspaceController(
           replacementJoinArtifact,
         })
       );
-      return 'Global reset completed. Every scout must use the replacement join artifact.';
+      return 'Everyone is disconnected. Share the new invite so scouts can join again.';
     });
-  }, [onGlobalResetAcknowledged, readDatasetProjection, recovery, runAction, state]);
+  }, [onGlobalResetAcknowledged, readDatasetProjection, recovery, runAction, service, state]);
 
   const selectRejoinBatch = useCallback(
     async (batchId: string) => {
@@ -401,7 +466,7 @@ export function useOperatorDatasetWorkspaceController(
           ? await service.previewRejoinBatch({ datasetId: dataset.datasetId, batchId })
           : null;
         setState(current => ({ ...current, selectedRejoinBatchId: batchId, rejoinPreview }));
-        return batchId ? 'Rejoin recovery preview loaded.' : 'No recovery batch selected.';
+        return batchId ? 'Entries are ready to review.' : 'Choose work to review.';
       });
     },
     [runAction, service, state]
@@ -416,7 +481,7 @@ export function useOperatorDatasetWorkspaceController(
         await service.reviewRejoinEntries({ datasetId: dataset.datasetId, batchId, decisions });
         const projection = await readDatasetProjection(dataset.datasetId, batchId);
         setState(current => ({ ...current, ...projection }));
-        return 'Recovery decisions saved and dataset projections refreshed.';
+        return 'Your decisions are saved.';
       });
     },
     [readDatasetProjection, runAction, service, state]
@@ -435,16 +500,24 @@ export function useOperatorDatasetWorkspaceController(
         });
         const projection = await readDatasetProjection(dataset.datasetId, batchId);
         setState(current => ({ ...current, ...projection }));
-        return 'Held recovery entry returned to pending operator review.';
+        return 'This entry is ready to review again.';
       });
     },
     [readDatasetProjection, runAction, service, state]
   );
 
+  const { selectDataset, actions: recoveryActions } = recovery;
   const actions = useMemo<OperatorDatasetWorkspaceActions>(
     () => ({
-      onSelectedOwnedDatasetIdChange: selectedOwnedDatasetId =>
-        setState(current => ({ ...current, selectedOwnedDatasetId })),
+      onSelectedOwnedDatasetIdChange: selectedOwnedDatasetId => {
+        // Close the previous space before another selection can be acted on.
+        void selectDataset(null);
+        setState(current => ({
+          ...createInitialOperatorDatasetWorkspaceState(),
+          ownedDatasets: current.ownedDatasets,
+          selectedOwnedDatasetId,
+        }));
+      },
       onReopenDataset: () => void reopenDataset(),
       onRefreshHealth: () => void refreshHealth(),
       onCopyJoinArtifact: kind => void copyArtifact(kind),
@@ -461,16 +534,22 @@ export function useOperatorDatasetWorkspaceController(
       onRotationAcknowledgedChange: rotationAcknowledged =>
         setState(current => ({ ...current, rotationAcknowledged })),
       onRotateJoinCredential: () => void rotateJoinCredential(),
+      listCleanupRecords: service.listCleanupRecords,
       onCleanupTargetsTextChange: cleanupTargetsText =>
-        setState(current => ({ ...current, cleanupTargetsText })),
+        setState(current => ({ ...current, cleanupTargetsText, cleanupAcknowledged: false })),
       onCleanupReasonChange: cleanupReason => setState(current => ({ ...current, cleanupReason })),
       onCleanupAcknowledgedChange: cleanupAcknowledged =>
         setState(current => ({ ...current, cleanupAcknowledged })),
       onCleanupCanonicalDocuments: () => void cleanupCanonicalDocuments(),
       onRevocationTargetDeviceIdChange: revocationTargetDeviceId =>
-        setState(current => ({ ...current, revocationTargetDeviceId })),
+        setState(current => ({
+          ...current,
+          revocationTargetDeviceId,
+          revocationAcknowledged: false,
+        })),
       onRevocationAcknowledgedChange: revocationAcknowledged =>
         setState(current => ({ ...current, revocationAcknowledged })),
+      onSetDeviceAccess: service.setDeviceAccess ? setDeviceAccess : undefined,
       onRevokeDevice: () => void revokeDevice(),
       onGlobalResetConfirmationChange: globalResetConfirmation =>
         setState(current => ({ ...current, globalResetConfirmation })),
@@ -478,11 +557,12 @@ export function useOperatorDatasetWorkspaceController(
       onSelectedRejoinBatchIdChange: batchId => void selectRejoinBatch(batchId),
       onReviewRejoinEntries: decisions => void reviewRejoinEntries(decisions),
       onReconsiderHeldRejoinEntry: entryId => void reconsiderHeldRejoinEntry(entryId),
-      ...recovery.actions,
+      ...recoveryActions,
     }),
     [
       cleanupCanonicalDocuments,
-      recovery.actions,
+      recoveryActions,
+      selectDataset,
       copyArtifact,
       copyCleanupProvisioningArtifact,
       createCleanupProvisioningArtifact,
@@ -495,6 +575,8 @@ export function useOperatorDatasetWorkspaceController(
       reopenDataset,
       provisionCleanupAuthority,
       reviewRejoinEntries,
+      service,
+      setDeviceAccess,
       revokeDevice,
       rotateJoinCredential,
       selectRejoinBatch,
@@ -505,7 +587,7 @@ export function useOperatorDatasetWorkspaceController(
 }
 
 function requireActiveDataset(state: OperatorDatasetWorkspaceState) {
-  if (!state.activeDataset) throw new Error('Reopen an owned Team dataset first.');
+  if (!state.activeDataset) throw new Error('Open a team space first.');
   return state.activeDataset;
 }
 
@@ -514,7 +596,7 @@ function requireArtifact(
   kind: 'current' | 'replacement'
 ): OperatorJoinArtifact {
   const artifact = kind === 'current' ? state.currentJoinArtifact : state.replacementJoinArtifact;
-  if (!artifact) throw new Error(`No ${kind} join artifact is available.`);
+  if (!artifact) throw new Error(`No ${kind} invite is available.`);
   return artifact;
 }
 
@@ -522,7 +604,7 @@ function requireCleanupProvisioningArtifact(
   state: OperatorDatasetWorkspaceState
 ): NonNullable<OperatorDatasetWorkspaceState['cleanupProvisioningArtifact']> {
   if (!state.cleanupProvisioningArtifact) {
-    throw new Error('No cleanup provisioning artifact is available.');
+    throw new Error('Make a permission code first.');
   }
   return state.cleanupProvisioningArtifact;
 }
@@ -530,45 +612,14 @@ function requireCleanupProvisioningArtifact(
 function requireCleanupAuthority(state: OperatorDatasetWorkspaceState, datasetId: string): void {
   if (state.cleanupAuthority.state !== 'ready' || state.cleanupAuthority.datasetId !== datasetId) {
     throw new Error(
-      'Provision this same-origin joined device with a device-targeted Cleanup artifact first.'
+      'Join in the scouting app using this browser, then enter the permission code for this device.'
     );
   }
 }
 
 function requireSelectedRejoinBatch(state: OperatorDatasetWorkspaceState): string {
-  if (!state.selectedRejoinBatchId) throw new Error('Select a rejoin recovery batch first.');
+  if (!state.selectedRejoinBatchId) throw new Error('Choose work to review first.');
   return state.selectedRejoinBatchId;
-}
-
-export function parseCanonicalCleanupTargets(value: string): CanonicalCleanupTarget[] {
-  const targets = value
-    .split(/\r?\n/)
-    .map(line => line.trim())
-    .filter(Boolean)
-    .map(line => {
-      const separator = line.indexOf('|');
-      const documentType = line.slice(0, separator).trim();
-      const documentId = line.slice(separator + 1).trim();
-      if (separator <= 0 || !isCanonicalDocumentType(documentType) || !documentId) {
-        throw new Error(
-          `Invalid canonical cleanup target "${line}". Use match-scouting-entry, pit-scouting-entry, or scout-profile followed by |document-id.`
-        );
-      }
-      return { documentType, documentId };
-    });
-  if (targets.length === 0) throw new Error('Enter at least one canonical document target.');
-  if (targets.length > 5) {
-    throw new Error(
-      'A Cleanup-capable device can remove at most 5 canonical documents per action.'
-    );
-  }
-  return targets;
-}
-
-function isCanonicalDocumentType(value: string): value is CanonicalCleanupTarget['documentType'] {
-  return (
-    value === 'match-scouting-entry' || value === 'pit-scouting-entry' || value === 'scout-profile'
-  );
 }
 
 function errorMessage(error: unknown, fallback: string): string {

@@ -1,17 +1,11 @@
-import { RotateCcw, ShieldAlert, Trash2, UserX } from 'lucide-react';
-import { Alert, AlertDescription, AlertTitle } from '@/core/components/ui/alert';
+import { DestructiveAction } from '@/core/components/remote-sync/DestructiveAction';
+import { RotateCcw, ShieldAlert } from 'lucide-react';
 import { Button } from '@/core/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/core/components/ui/card';
+import { CardContent } from '@/core/components/ui/card';
+import { OperatorCard } from './OperatorCard';
 import { Input } from '@/core/components/ui/input';
 import { Label } from '@/core/components/ui/label';
-import { Separator } from '@/core/components/ui/separator';
-import { Textarea } from '@/core/components/ui/textarea';
+import { MaintenanceControls } from '@/core/components/remote-sync/MaintenanceControls';
 import type {
   OperatorDatasetWorkspaceActions,
   OperatorDatasetWorkspaceState,
@@ -20,198 +14,100 @@ import type {
 export function OperatorDatasetMaintenancePanel({
   state,
   actions,
+  onOpenPermissions,
+  onOpenBackup,
 }: {
   state: OperatorDatasetWorkspaceState;
   actions: OperatorDatasetWorkspaceActions;
+  onOpenPermissions(): void;
+  onOpenBackup(): void;
 }) {
   const datasetName = state.activeDataset?.displayName ?? 'selected dataset';
   const busy = Boolean(state.busyAction);
   const cleanupAuthorityReady = Boolean(
     state.activeDataset &&
-      state.cleanupAuthority.state === 'ready' &&
-      state.cleanupAuthority.datasetId === state.activeDataset.datasetId
+    state.cleanupAuthority.state === 'ready' &&
+    state.cleanupAuthority.datasetId === state.activeDataset.datasetId
   );
-  const cleanupReady = Boolean(
-    cleanupAuthorityReady &&
-    state.cleanupTargetsText.trim() &&
-    state.cleanupReason.trim() &&
-    state.cleanupAcknowledged
-  );
-  const revocationReady = Boolean(
-    cleanupAuthorityReady && state.revocationTargetDeviceId && state.revocationAcknowledged
-  );
+  const canReset = Boolean(actions.onSetDeviceAccess) || state.recoveryAgent.state === 'connected';
   const globalResetReady =
-    Boolean(state.activeDataset) &&
-    state.recoveryAgent.state === 'connected' &&
-    state.globalResetConfirmation === datasetName;
+    Boolean(state.activeDataset) && canReset && state.globalResetConfirmation === datasetName;
 
   return (
-    <Card className="rounded-md">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-xl">
-          <ShieldAlert className="size-5" />
-          Dataset maintenance
-        </CardTitle>
-        <CardDescription>
-          Joined-device Cleanup authority performs targeted maintenance. Dataset-wide reset uses only
-          the connected server-local Recovery agent.
-        </CardDescription>
-      </CardHeader>
+    <OperatorCard
+      icon={ShieldAlert}
+      title="Delete records or disconnect devices"
+      description={`These actions affect the team space “${datasetName}”.`}
+    >
       <CardContent className="flex flex-col gap-6">
-        <section className="space-y-4" aria-labelledby="canonical-cleanup-title">
-          <div>
-            <h3 id="canonical-cleanup-title" className="flex items-center gap-2 font-semibold">
-              <Trash2 className="size-4" />
-              Canonical document cleanup
-            </h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Enter up to five documents per action, one per line as document-type|document-id.
+        {!cleanupAuthorityReady ? (
+          actions.onSetDeviceAccess ? (
+            <p role="alert">
+              Check that the latest Maneuver rules are published in Firestore, then reopen this team
+              space.
             </p>
-          </div>
-          <Alert variant="destructive">
-            <AlertTitle>Writes replicated tombstones</AlertTitle>
-            <AlertDescription>
-              Cleanup removes these documents from normal shared state on every joined device.
-            </AlertDescription>
-          </Alert>
-          <div className="grid gap-2">
-            <Label htmlFor="operator-cleanup-targets">Canonical document targets</Label>
-            <Textarea
-              id="operator-cleanup-targets"
-              className="min-h-28 font-mono text-xs"
-              value={state.cleanupTargetsText}
-              disabled={busy || !cleanupAuthorityReady}
-              onChange={event => actions.onCleanupTargetsTextChange(event.target.value)}
-              placeholder="match-scouting-entry|2026miket::qm1::3314::red"
-            />
-          </div>
-          <div className="grid gap-2">
-            <Label htmlFor="operator-cleanup-reason">Cleanup reason</Label>
-            <Input
-              id="operator-cleanup-reason"
-              value={state.cleanupReason}
-              disabled={busy || !cleanupAuthorityReady}
-              onChange={event => actions.onCleanupReasonChange(event.target.value)}
-              placeholder="Why should these shared documents be removed?"
-            />
-          </div>
-          <label className="flex items-start gap-3 text-sm">
-            <input
-              type="checkbox"
-              className="mt-1 size-4"
-              checked={state.cleanupAcknowledged}
-              disabled={busy || !cleanupAuthorityReady}
-              onChange={event => actions.onCleanupAcknowledgedChange(event.target.checked)}
-            />
-            <span>I understand this cleanup is replicated to every joined device.</span>
-          </label>
-          <Button
-            type="button"
-            variant="destructive"
-            disabled={busy || !cleanupReady}
-            onClick={actions.onCleanupCanonicalDocuments}
-            aria-label={`Delete canonical documents from ${datasetName}`}
-          >
-            <Trash2 />
-            Delete canonical documents
-          </Button>
-        </section>
+          ) : (
+            <section className="space-y-3 rounded-lg border p-4">
+              <h3 className="font-semibold">Device permission required</h3>
+              <p className="text-sm text-muted-foreground">
+                To delete shared records or disconnect one device, this browser must join the team
+                space through My Device and have a permission code for this device.
+              </p>
+              <Button type="button" variant="outline" onClick={onOpenPermissions}>
+                Open device permissions
+              </Button>
+            </section>
+          )
+        ) : (
+          <MaintenanceControls
+            key={state.activeDataset?.datasetId}
+            datasetId={state.activeDataset?.datasetId}
+            state={state}
+            actions={actions}
+            datasetName={datasetName}
+            busy={busy}
+          />
+        )}
 
-        <Separator />
-
-        <section className="space-y-4" aria-labelledby="device-revocation-title">
-          <div>
-            <h3 id="device-revocation-title" className="flex items-center gap-2 font-semibold">
-              <UserX className="size-4" />
-              Revoke one joined device
-            </h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              The selected device is disconnected and must complete the normal join flow again.
-            </p>
-          </div>
-          <div className="grid gap-2">
-            <Label htmlFor="operator-revocation-target">Joined device to revoke</Label>
-            <select
-              id="operator-revocation-target"
-              className="border-input bg-background h-9 rounded-md border px-3 text-sm"
-              value={state.revocationTargetDeviceId}
-              disabled={busy || !cleanupAuthorityReady}
-              onChange={event => actions.onRevocationTargetDeviceIdChange(event.target.value)}
-            >
-              <option value="">Select a joined device</option>
-              {state.joinedDevices.map(device => (
-                <option key={device.deviceId} value={device.deviceId}>
-                  {device.displayName} ({device.deviceId})
-                </option>
-              ))}
-            </select>
-          </div>
-          <label className="flex items-start gap-3 text-sm">
-            <input
-              type="checkbox"
-              className="mt-1 size-4"
-              checked={state.revocationAcknowledged}
-              disabled={busy || !state.revocationTargetDeviceId}
-              onChange={event => actions.onRevocationAcknowledgedChange(event.target.checked)}
-            />
-            <span>I understand this device will lose Remote sync access immediately.</span>
-          </label>
-          <Button
-            type="button"
-            variant="destructive"
-            disabled={busy || !revocationReady}
-            onClick={actions.onRevokeDevice}
-            aria-label={`Revoke selected device from ${datasetName}`}
-          >
-            <UserX />
-            Revoke selected device
-          </Button>
-        </section>
-
-        <Separator />
-
-        <section className="space-y-4" aria-labelledby="global-reset-title">
-          <div>
-            <h3 id="global-reset-title" className="flex items-center gap-2 font-semibold">
-              <RotateCcw className="size-4" />
-              Global reset and rejoin
-            </h3>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Revokes every joined device and active join credential, then creates one replacement
-              join artifact.
-            </p>
-          </div>
-          <Alert variant="destructive">
-            <AlertTitle>Every scout must rejoin</AlertTitle>
-            <AlertDescription>
-              Connect the loopback Recovery agent, then type the exact dataset name to authorize this
-              dataset-wide reset: {datasetName}
-            </AlertDescription>
-          </Alert>
+        <DestructiveAction
+          title="Disconnect everyone?"
+          description="All devices will stop syncing and old invites will stop working. Device permissions will be removed. Team records stay in place. Every scout must rejoin with the new invite. Keep local data for review."
+        >
+          <p>
+            {canReset
+              ? `Enter the team space name exactly as shown here — ${datasetName}`
+              : 'Connect the backup tool on this computer to enable this action.'}
+          </p>
+          {!canReset && (
+            <Button type="button" variant="outline" onClick={onOpenBackup}>
+              Open backup tool settings
+            </Button>
+          )}
           <div className="grid gap-2">
             <Label htmlFor="operator-global-reset-confirmation">
-              Type dataset name to authorize global reset
+              Type the team space name to disconnect everyone
             </Label>
             <Input
               id="operator-global-reset-confirmation"
               autoComplete="off"
               value={state.globalResetConfirmation}
-              disabled={busy || !state.activeDataset || state.recoveryAgent.state !== 'connected'}
+              disabled={busy || !state.activeDataset || !canReset}
               onChange={event => actions.onGlobalResetConfirmationChange(event.target.value)}
             />
           </div>
           <Button
             type="button"
             variant="destructive"
+            className="w-full"
             disabled={busy || !globalResetReady}
             onClick={actions.onGlobalResetAndRotate}
-            aria-label={`Globally reset ${datasetName} and require every device to rejoin`}
+            aria-label={`Disconnect all devices from ${datasetName} and require every device to rejoin`}
           >
             <RotateCcw />
-            Reset all devices and rotate join credential
+            Disconnect everyone and get a new invite
           </Button>
-        </section>
+        </DestructiveAction>
       </CardContent>
-    </Card>
+    </OperatorCard>
   );
 }

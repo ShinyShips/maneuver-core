@@ -1,3 +1,5 @@
+import type { CleanupProgress } from '@/core/sync/parseCanonicalCleanupTargets';
+import type { LoadCleanupRecords } from '@/core/sync/types';
 export interface OwnedTeamDatasetSummary {
   datasetId: string;
   displayName: string;
@@ -42,6 +44,8 @@ export interface OperatorCleanupAuthorityState {
 }
 
 export interface OperatorJoinedDevice {
+  isThisDevice?: boolean;
+  management?: { expiresAt?: number };
   deviceId: string;
   displayName: string;
   joinedAt?: number;
@@ -107,6 +111,7 @@ export interface OperatorDatasetWorkspaceState {
   cleanupProvisioningArtifactJson: string;
   cleanupAuthority: OperatorCleanupAuthorityState;
   rotationAcknowledged: boolean;
+  cleanupProgress?: CleanupProgress;
   cleanupTargetsText: string;
   cleanupReason: string;
   cleanupAcknowledged: boolean;
@@ -155,12 +160,14 @@ export interface OperatorDatasetWorkspaceActions {
   onDisconnectCleanupAuthority(): void;
   onRotationAcknowledgedChange(acknowledged: boolean): void;
   onRotateJoinCredential(): void;
+  listCleanupRecords?: LoadCleanupRecords;
   onCleanupTargetsTextChange(value: string): void;
   onCleanupReasonChange(value: string): void;
   onCleanupAcknowledgedChange(acknowledged: boolean): void;
   onCleanupCanonicalDocuments(): void;
   onRevocationTargetDeviceIdChange(deviceId: string): void;
   onRevocationAcknowledgedChange(acknowledged: boolean): void;
+  onSetDeviceAccess?(deviceId: string, enabled: boolean, durationHours?: number): void;
   onRevokeDevice(): void;
   onGlobalResetConfirmationChange(value: string): void;
   onGlobalResetAndRotate(): void;

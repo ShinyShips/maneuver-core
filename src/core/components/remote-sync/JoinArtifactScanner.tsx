@@ -47,12 +47,16 @@ export function JoinArtifactScanner({
             },
           }}
           onScan={handleScan}
-          onError={() => setScannerError('Camera access failed. Import or paste the artifact instead.')}
+          onError={() =>
+            setScannerError(
+              'Allow camera access in your browser, or open the invite file or paste the invite below.'
+            )
+          }
         />
       </div>
       {scannerError && (
         <Alert variant="destructive">
-          <AlertTitle>QR scanner unavailable</AlertTitle>
+          <AlertTitle>Can’t use the camera</AlertTitle>
           <AlertDescription>{scannerError}</AlertDescription>
         </Alert>
       )}

@@ -1,3 +1,4 @@
+import type { BrowserBackup } from '@/core/sync/browserBackup';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   RemoteSyncOperatorSession,
@@ -51,10 +52,11 @@ export interface UtilitiesAccessBootstrapActions {
   onTeamNumberChange(value: string): void;
   onSeasonChange(value: string): void;
   onRecommendedEventKeysChange(value: string): void;
-  onCreateDataset(): void;
+  onCreateDataset(backup?: BrowserBackup, resumeImportId?: string): void;
   onCopyCreatedJoinArtifact(): void;
   onDownloadCreatedJoinArtifact(): void;
-  onGlobalResetAcknowledged(input: { datasetId: string }): void;
+  onGlobalResetAcknowledged: UtilitiesOperatorService['acknowledgeGlobalReset'];
+  onInviteReplaced(datasetId: string): void;
 }
 
 export interface UtilitiesAccessBootstrapController {
@@ -85,7 +87,7 @@ export function useUtilitiesAccessBootstrapController({
     email: 'operator@maneuver.local',
     password: '',
     authBusy: false,
-    datasetDisplayName: 'Team dataset',
+    datasetDisplayName: 'Team scouting',
     teamNumber: '',
     season: new Date().getFullYear().toString(),
     recommendedEventKeys: '',
@@ -144,7 +146,7 @@ export function useUtilitiesAccessBootstrapController({
           if (active && revision === observationRevision) {
             setState(current => ({
               ...current,
-              error: 'The previous operator session ended, but remote deprovisioning failed.',
+              error: 'You signed out, but the server couldn’t remove this device’s permission.',
             }));
           }
         });
@@ -196,7 +198,7 @@ export function useUtilitiesAccessBootstrapController({
         if (!mountedRef.current || revision !== authActionRevisionRef.current) return;
         setState(current => ({
           ...current,
-          error: errorMessage(error, 'Operator authentication failed.'),
+          error: errorMessage(error, 'We couldn’t sign you in. Try again.'),
         }));
       } finally {
         if (mountedRef.current && revision === authActionRevisionRef.current) {
@@ -231,14 +233,14 @@ export function useUtilitiesAccessBootstrapController({
       setState(current => ({
         ...current,
         session: null,
-        status: 'Operator signed out. In-memory access artifacts were cleared.',
+        status: 'Signed out. This page no longer shows your invites.',
       }));
     } catch (error) {
       observedOperatorUidRef.current = auth.getCurrentSession()?.uid ?? null;
       if (!mountedRef.current || revision !== authActionRevisionRef.current) return;
       setState(current => ({
         ...current,
-        error: errorMessage(error, 'Operator sign-out failed.'),
+        error: errorMessage(error, 'We couldn’t sign you out. Try again.'),
       }));
     } finally {
       if (mountedRef.current && revision === authActionRevisionRef.current) {
@@ -247,61 +249,73 @@ export function useUtilitiesAccessBootstrapController({
     }
   }, [auth, recoveryPort, service]);
 
-  const createDataset = useCallback(async (): Promise<void> => {
-    const sessionRevision = sessionRevisionRef.current;
-    setState(current => ({
-      ...current,
-      datasetBusy: true,
-      error: undefined,
-      status: undefined,
-    }));
-    try {
-      if (!state.session) throw new Error('Sign in as an operator before creating a Team dataset.');
-      const result = await service.createDataset({
-        displayName: state.datasetDisplayName.trim() || 'Team dataset',
-        operatorDeviceId,
-        teamNumber: parseOptionalNumber(state.teamNumber),
-        season: parseOptionalNumber(state.season),
-        recommendedEventKeys: parseEventKeys(state.recommendedEventKeys),
-      });
-      if (!mountedRef.current || sessionRevision !== sessionRevisionRef.current) return;
-      createdArtifactRevisionRef.current += 1;
-      createdRef.current = result;
+  const createDataset = useCallback(
+    async (backup?: BrowserBackup, resumeImportId?: string): Promise<void> => {
+      const sessionRevision = sessionRevisionRef.current;
       setState(current => ({
         ...current,
-        created: result,
-        status: 'Team dataset created. Save the join artifact before leaving this session.',
-        workspaceKey: current.workspaceKey + 1,
+        datasetBusy: true,
+        error: undefined,
+        status: undefined,
       }));
-    } catch (error) {
-      if (!mountedRef.current || sessionRevision !== sessionRevisionRef.current) return;
-      setState(current => ({
-        ...current,
-        error: errorMessage(error, 'Team dataset creation failed.'),
-      }));
-    } finally {
-      if (mountedRef.current && sessionRevision === sessionRevisionRef.current) {
-        setState(current => ({ ...current, datasetBusy: false }));
+      try {
+        if (!state.session) throw new Error('Sign in to create a team space.');
+        const result = await service.createDataset(
+          backup
+            ? {
+                displayName: backup.snapshot.dataset.displayName,
+                operatorDeviceId,
+                backup,
+                resumeImportId,
+              }
+            : {
+                displayName: state.datasetDisplayName.trim() || 'Team scouting',
+                operatorDeviceId,
+                teamNumber: parseOptionalNumber(state.teamNumber),
+                season: parseOptionalNumber(state.season),
+                recommendedEventKeys: parseEventKeys(state.recommendedEventKeys),
+              }
+        );
+        if (!mountedRef.current || sessionRevision !== sessionRevisionRef.current) return;
+        createdArtifactRevisionRef.current += 1;
+        createdRef.current = result;
+        setState(current => ({
+          ...current,
+          created: result,
+          status: 'Your team space is ready. Share the invite with your scouts.',
+          workspaceKey: current.workspaceKey + 1,
+        }));
+      } catch (error) {
+        if (!mountedRef.current || sessionRevision !== sessionRevisionRef.current) return;
+        setState(current => ({
+          ...current,
+          error: errorMessage(error, 'We couldn’t create your team space.'),
+        }));
+      } finally {
+        if (mountedRef.current && sessionRevision === sessionRevisionRef.current) {
+          setState(current => ({ ...current, datasetBusy: false }));
+        }
       }
-    }
-  }, [operatorDeviceId, service, state]);
+    },
+    [operatorDeviceId, service, state]
+  );
 
   const copyCreatedJoinArtifact = useCallback(async (): Promise<void> => {
     const created = createdRef.current;
     if (!created) {
-      setState(current => ({ ...current, error: 'No newly created join artifact is available.' }));
+      setState(current => ({ ...current, error: 'Create a team space first to get an invite.' }));
       return;
     }
     const revision = createdArtifactRevisionRef.current;
     try {
       await browserEffects.copyText(created.joinArtifact.json);
       if (!mountedRef.current || revision !== createdArtifactRevisionRef.current) return;
-      setState(current => ({ ...current, error: undefined, status: 'Join artifact copied.' }));
+      setState(current => ({ ...current, error: undefined, status: 'Invite copied.' }));
     } catch (error) {
       if (!mountedRef.current || revision !== createdArtifactRevisionRef.current) return;
       setState(current => ({
         ...current,
-        error: errorMessage(error, 'The join artifact could not be copied.'),
+        error: errorMessage(error, 'We couldn’t copy the invite. Try downloading it.'),
       }));
     }
   }, [browserEffects]);
@@ -309,7 +323,7 @@ export function useUtilitiesAccessBootstrapController({
   const downloadCreatedJoinArtifact = useCallback((): void => {
     const created = createdRef.current;
     if (!created) {
-      setState(current => ({ ...current, error: 'No newly created join artifact is available.' }));
+      setState(current => ({ ...current, error: 'Create a team space first to get an invite.' }));
       return;
     }
     try {
@@ -318,29 +332,36 @@ export function useUtilitiesAccessBootstrapController({
         text: created.joinArtifact.json,
         mediaType: 'application/json',
       });
-      setState(current => ({ ...current, error: undefined, status: 'Join artifact downloaded.' }));
+      setState(current => ({ ...current, error: undefined, status: 'Invite downloaded.' }));
     } catch (error) {
       setState(current => ({
         ...current,
-        error: errorMessage(error, 'The join artifact could not be downloaded.'),
+        error: errorMessage(error, 'We couldn’t download the invite. Try copying it.'),
       }));
     }
   }, [browserEffects]);
 
-  const acknowledgeGlobalReset = useCallback(
-    (input: { datasetId: string }): void => {
+  const clearCreatedInvite = useCallback((datasetId: string, status: string): void => {
+    if (createdRef.current?.dataset.datasetId !== datasetId) return;
+    createdArtifactRevisionRef.current += 1;
+    createdRef.current = null;
+    setState(current => ({
+      ...current,
+      created: null,
+      status,
+      error: undefined,
+    }));
+  }, []);
+
+  const acknowledgeGlobalReset = useCallback<UtilitiesOperatorService['acknowledgeGlobalReset']>(
+    input => {
       service.acknowledgeGlobalReset(input);
-      if (createdRef.current?.dataset.datasetId !== input.datasetId) return;
-      createdArtifactRevisionRef.current += 1;
-      createdRef.current = null;
-      setState(current => ({
-        ...current,
-        created: null,
-        status: 'Global reset acknowledged. Stale Utilities access artifacts were cleared.',
-        error: undefined,
-      }));
+      clearCreatedInvite(
+        input.datasetId,
+        'Everyone needs to join again. Share the new invite with your team.'
+      );
     },
-    [service]
+    [service, clearCreatedInvite]
   );
 
   const actions = useMemo<UtilitiesAccessBootstrapActions>(
@@ -348,19 +369,16 @@ export function useUtilitiesAccessBootstrapController({
       onEmailChange: email => setState(current => ({ ...current, email })),
       onPasswordChange: password => setState(current => ({ ...current, password })),
       onSignInWithGoogle: () =>
-        void runAuthAction(
-          () => auth.signInWithGoogle(),
-          'Signed in with the team operator account.'
-        ),
+        void runAuthAction(() => auth.signInWithGoogle(), 'Signed in with your team account.'),
       onSignInWithEmailPassword: () =>
         void runAuthAction(
           () => auth.signInWithEmailPassword(state.email.trim(), state.password),
-          'Signed in with the emulator operator account.'
+          'Signed in to your test account.'
         ),
       onCreateEmulatorOperator: () =>
         void runAuthAction(
           () => auth.createEmulatorOperator(state.email.trim(), state.password),
-          'Created and signed in to the emulator operator account.'
+          'Your test account is ready. You’re signed in.'
         ),
       onSignOut: () => void signOut(),
       onDatasetDisplayNameChange: datasetDisplayName =>
@@ -369,13 +387,16 @@ export function useUtilitiesAccessBootstrapController({
       onSeasonChange: season => setState(current => ({ ...current, season })),
       onRecommendedEventKeysChange: recommendedEventKeys =>
         setState(current => ({ ...current, recommendedEventKeys })),
-      onCreateDataset: () => void createDataset(),
+      onCreateDataset: (backup, id) => void createDataset(backup, id),
       onCopyCreatedJoinArtifact: () => void copyCreatedJoinArtifact(),
       onDownloadCreatedJoinArtifact: downloadCreatedJoinArtifact,
       onGlobalResetAcknowledged: acknowledgeGlobalReset,
+      onInviteReplaced: datasetId =>
+        clearCreatedInvite(datasetId, 'Use the new invite under Invite scouts.'),
     }),
     [
       acknowledgeGlobalReset,
+      clearCreatedInvite,
       auth,
       copyCreatedJoinArtifact,
       createDataset,

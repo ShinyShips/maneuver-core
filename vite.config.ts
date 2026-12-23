@@ -1,13 +1,21 @@
 import path from 'path';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react-swc';
 import { VitePWA } from 'vite-plugin-pwa';
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(async ({ command }) => ({
+  // Production uses esbuild and does not need the native SWC development binding.
+  esbuild:
+    command === 'build'
+      ? {
+          jsx: 'automatic',
+          jsxImportSource: 'react',
+          tsconfigRaw: { compilerOptions: { useDefineForClassFields: true } },
+        }
+      : undefined,
   plugins: [
-    react(),
+    command === 'serve' && (await import('@vitejs/plugin-react-swc')).default(),
     tailwindcss(),
     VitePWA({
       registerType: 'prompt',
@@ -21,6 +29,8 @@ export default defineConfig({
         'android-chrome-512x512.png',
       ],
       workbox: {
+        // Serve the legacy bookmark redirect even when the app is offline.
+        navigateFallbackDenylist: [/^\/utilities\.html(?:\?|$)/],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024, // 3 MB (increase from default 2 MB)
         runtimeCaching: [
           {
@@ -66,9 +76,28 @@ export default defineConfig({
   },
   build: {
     rollupOptions: {
+      onwarn(warning, warn) {
+        // Match the React plugin's handling of module directives and their source maps.
+        if (
+          warning.code === 'SOURCEMAP_ERROR' &&
+          warning.pos === 0 &&
+          warning.message.includes('resolve original location')
+        )
+          return;
+        if (
+          warning.code === 'MODULE_LEVEL_DIRECTIVE' &&
+          /use (client|server)/.test(warning.message)
+        )
+          return;
+        warn(warning);
+      },
       input: {
         app: path.resolve(__dirname, 'index.html'),
         utilities: path.resolve(__dirname, 'utilities.html'),
+      },
+      output: {
+        // Keep each asset within the offline cache limit now that both views share the shell.
+        manualChunks: { firebase: ['firebase/app', 'firebase/auth', 'firebase/firestore'] },
       },
     },
   },
@@ -79,4 +108,4 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src'),
     },
   },
-});
+}));

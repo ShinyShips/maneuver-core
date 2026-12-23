@@ -48,7 +48,7 @@ export function RejoinRecoveryWorkspace({ connection }: RejoinRecoveryWorkspaceP
         setError(
           preparationError instanceof Error
             ? preparationError.message
-            : 'Local rejoin recovery could not be prepared.'
+            : 'We couldn’t load the work saved on this device.'
         )
       );
   }, [connection]);
@@ -58,7 +58,7 @@ export function RejoinRecoveryWorkspace({ connection }: RejoinRecoveryWorkspaceP
       setError(
         statusError instanceof Error
           ? statusError.message
-          : 'Submitted recovery status could not be refreshed.'
+          : 'We couldn’t check whether your work was approved.'
       )
     );
   }, [refreshOriginatingDeviceStatus]);
@@ -72,19 +72,21 @@ export function RejoinRecoveryWorkspace({ connection }: RejoinRecoveryWorkspaceP
         preparedRecovery ?? undefined
       );
       const remaining = loadRejoinRecoveryContext();
-      setPreparedRecovery(remaining?.datasetId === connection.datasetId
-        ? await preparePostRejoinRecoveryBatch()
-        : null);
+      setPreparedRecovery(
+        remaining?.datasetId === connection.datasetId
+          ? await preparePostRejoinRecoveryBatch()
+          : null
+      );
       const entryCount = batches.reduce((count, batch) => count + batch.entries.length, 0);
       setStatus(
-        `Submitted ${entryCount} local entr${entryCount === 1 ? 'y' : 'ies'} in ${batches.length} review batch${batches.length === 1 ? '' : 'es'}.`
+        `Sent ${entryCount} entr${entryCount === 1 ? 'y' : 'ies'} to your scouting lead for review.`
       );
       await refreshOriginatingDeviceStatus();
     } catch (submissionError) {
       setError(
         submissionError instanceof Error
           ? submissionError.message
-          : 'Local recovery batch could not be submitted.'
+          : 'We couldn’t send your work for review.'
       );
     } finally {
       setBusy(false);
@@ -95,12 +97,12 @@ export function RejoinRecoveryWorkspace({ connection }: RejoinRecoveryWorkspaceP
     setError(null);
     try {
       setPreparedRecovery(prepareRejectedRejoinRecoveryEntries(entry.batchId, [entry.entryId]));
-      setStatus('Held recovery entry prepared for a new operator review submission.');
+      setStatus('Your entry is ready. Tap Send for review to try again.');
     } catch (preparationError) {
       setError(
         preparationError instanceof Error
           ? preparationError.message
-          : 'Held recovery entry could not be prepared.'
+          : 'We couldn’t get this entry ready to send again.'
       );
     }
   };
@@ -116,11 +118,11 @@ export function RejoinRecoveryWorkspace({ connection }: RejoinRecoveryWorkspaceP
       )}
       {rejectedEntries.length > 0 && (
         <Alert variant="destructive">
-          <AlertTitle>Held recovery entries</AlertTitle>
+          <AlertTitle>Entries set aside for later</AlertTitle>
           <AlertDescription className="space-y-3">
             <p>
-              Operators kept these entries out of normal shared state. They remain in a separate
-              local holding area until you intentionally prepare one for another operator review.
+              Your scouting lead set these entries aside. They’re still on this device. Choose an
+              entry below if you want to send it for review again.
             </p>
             <ul className="space-y-2">
               {rejectedEntries.map(entry => (
@@ -137,7 +139,7 @@ export function RejoinRecoveryWorkspace({ connection }: RejoinRecoveryWorkspaceP
                     size="sm"
                     onClick={() => handlePrepareRejectedEntry(entry)}
                   >
-                    Prepare again
+                    Get ready to resend
                   </Button>
                 </li>
               ))}
@@ -147,13 +149,13 @@ export function RejoinRecoveryWorkspace({ connection }: RejoinRecoveryWorkspaceP
       )}
       {status && (
         <Alert>
-          <AlertTitle>Recovery status</AlertTitle>
+          <AlertTitle>Review update</AlertTitle>
           <AlertDescription>{status}</AlertDescription>
         </Alert>
       )}
       {error && (
         <Alert variant="destructive">
-          <AlertTitle>Recovery blocked</AlertTitle>
+          <AlertTitle>Couldn’t finish the review request</AlertTitle>
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       )}

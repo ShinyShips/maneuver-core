@@ -87,7 +87,7 @@ The utility will create a JSON file in the correct format:
 **Then:**
 
 1. Move the generated `events_2027.json` to `src/core/data/`
-2. Update `EventNameSelector.tsx` import path
+2. Update the import in `eventCatalog.ts`
 3. Done!
 
 #### Option 2: Manual from TBA Website
@@ -151,11 +151,8 @@ with open(f'events_{YEAR}.json', 'w', encoding='utf-8') as f:
 
 1. **Generate the events JSON** using one of the methods above
 2. **Save the file** as `events_YYYY.json` in this directory
-3. **Update EventNameSelector.tsx:**
-   - Update the import path: `import eventsYYYY from "@/core/data/events_YYYY.json"`
-   - Update the interface name if desired (optional)
-   - Update the variable name: `const officialEvents = eventsYYYY as EventYYYY[]`
-4. **Test** by selecting events in the GameStartPage
+3. Update the import in `eventCatalog.ts` to use the new file.
+4. Test selection in Game Start, Remote sync and Utilities.
 
 ### Notes
 

@@ -45,6 +45,7 @@ import { GameProvider } from '@/core/contexts/GameContext';
 import { RemoteSyncRuntimeProvider } from '@/core/contexts/RemoteSyncRuntimeContext';
 import { ensureStrategySnapshotsCurrent } from '@/core/lib/strategySnapshotCache';
 import RemoteSyncPage from '@/core/pages/RemoteSyncPage';
+import RemoteSyncLayout, { RemoteSyncHome } from '@/core/pages/RemoteSyncLayout';
 import type { ScoutingEntryBase } from '@/types/scouting-entry';
 import type {
   DataTransformation,
@@ -129,7 +130,17 @@ function buildFrameworkRoutes<T extends ScoutingEntryBase>({
       <Route path="/json-transfer" element={<JSONDataTransferPage />} />
       <Route path="/peer-transfer" element={<PeerTransferPage />} />
       <Route path="/qr-transfer" element={<QRDataTransferPage />} />
-      <Route path="/remote-sync" element={<RemoteSyncPage />} />
+      <Route path="/remote-sync" element={<RemoteSyncLayout />}>
+        <Route index element={<RemoteSyncHome />} />
+        <Route path="device" element={<RemoteSyncPage />} />
+        <Route
+          path="manage"
+          lazy={async () => {
+            const { UtilitiesApp } = await import('@/utilities/UtilitiesApp');
+            return { Component: UtilitiesApp };
+          }}
+        />
+      </Route>
       <Route path="/team-stats" element={<TeamStatsPage />} />
       <Route path="/strategy-overview" element={<StrategyOverviewPage />} />
       <Route path="/match-strategy" element={<MatchStrategyPage />} />
