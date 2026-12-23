@@ -239,6 +239,19 @@ const binding: RemoteSyncUtilitiesBinding = {
     record('operator-list-devices', input);
     return structuredClone(devices);
   },
+  async getOwnerInvite(datasetId) {
+    if (!activeJoinId || activeJoinId === 'join-rotated') return null;
+    return {
+      credential: {
+        datasetId,
+        credentialKind: 'join',
+        credentialId: activeJoinId,
+        createdAt: 110 + joinCounter,
+        secret: 'join-secret-' + joinCounter,
+      },
+      recommendedEventKeys: ['2026miket'],
+    };
+  },
   async listJoinCredentialMetadata(input) {
     record('operator-list-join-metadata', input);
     return activeJoinId ? [{ credentialId: activeJoinId, createdAt: 110 }] : [];
@@ -331,6 +344,11 @@ assert.equal(
   'join-1'
 );
 
+const otherDevice = createBrowserUtilitiesOperatorService(binding, 'another-owner-device');
+assert.deepEqual(
+  await otherDevice.serializeCurrentJoinArtifact({ datasetId: dataset.datasetId }),
+  created.joinArtifact
+);
 const cleanupArtifact = await service.createCleanupProvisioningArtifact({
   datasetId: dataset.datasetId,
   deviceId: 'utilities-scout',
@@ -510,6 +528,7 @@ assert.deepEqual(calls.find(call => call.method === 'operator-rotate-join')?.inp
   datasetId: dataset.datasetId,
   operatorDeviceId: 'operator-runtime-device',
   previousCredentialId: 'join-1',
+  ownerInvite: {},
 });
 activeJoinId = '';
 const initialMigratedArtifact = await service.rotateJoinCredential({
@@ -524,6 +543,7 @@ assert.equal(
 const deprovisionsBeforeGlobalResetAcknowledgement = calls.filter(
   call => call.method === 'deprovision-cleanup'
 ).length;
+activeJoinId = '';
 service.acknowledgeGlobalReset({ datasetId: dataset.datasetId });
 assert.equal(await service.serializeCurrentJoinArtifact({ datasetId: dataset.datasetId }), null);
 assert.equal(service.getCleanupAuthorityState().state, 'unprovisioned');

@@ -72,7 +72,7 @@ function intercept<K extends keyof JoinedDatasetClient>(
   return new Proxy(adapter, {
     get(target, key: keyof JoinedDatasetClient) {
       if (key === method) return replacement;
-      return target[key].bind(target);
+      return target[key]?.bind(target);
     },
   });
 }
@@ -149,7 +149,7 @@ await test('a profile upload can retry after its successful response is lost', a
 
 for (const pullNumber of [1, 2]) {
   await test(`scope widening during pull ${pullNumber} preserves catch-up for newly included history`, async () => {
-    const { adapter, dataset } = await fixture(['2026miket']);
+    const { adapter, dataset, profiles } = await fixture(['2026miket']);
     const entry = {
       id: '2026oncmp::qm1::3314::red',
       scoutName: 'Scout A',
@@ -177,6 +177,8 @@ for (const pullNumber of [1, 2]) {
     });
     await syncScoutingEntries(adapter);
     assert.equal(await db.scoutingData.count(), 0);
+    // A read-only poll has one pull. Queue a real write to exercise the post-push race.
+    if (pullNumber === 2) await profiles.saveLocalProfile(profile(1));
     let pulls = 0;
     const racingAdapter = intercept(
       adapter,
@@ -190,6 +192,7 @@ for (const pullNumber of [1, 2]) {
     await syncScoutingEntries(racingAdapter).catch(error => {
       assert.match(error.message, /scope.*changed/i);
     });
+    assert.equal(pulls, pullNumber, 'the intended scope change ran');
     assert.equal(
       loadSyncCursor(dataset.datasetId),
       0,

@@ -978,11 +978,11 @@ async function runContract(): Promise<void> {
     createElement(JoinedDatasetOverviewPanel, { overview: overviewWithRestore })
   );
   for (const visibleText of [
-    'Dataset health',
-    '1 canonical document',
+    'Team space status',
+    '1 shared record',
     '1 joined device',
     'client-a',
-    'Cleanup capable',
+    'Can delete records',
     'Before qualification 12',
     'snapshot-good-state',
     'Undo accidental duplicate import',
@@ -1719,7 +1719,7 @@ async function runContract(): Promise<void> {
   const cleanupHistoryMarkup = renderToStaticMarkup(
     createElement(JoinedDatasetOverviewPanel, { overview: overviewAfterCleanup })
   );
-  assert.match(cleanupHistoryMarkup, /Recent shared cleanups/);
+  assert.match(cleanupHistoryMarkup, /Recently deleted records/);
   assert.match(cleanupHistoryMarkup, /client-a/);
   assert.match(cleanupHistoryMarkup, /Remove invalid shared scouting entry/);
 
@@ -1800,7 +1800,7 @@ async function runContract(): Promise<void> {
   const revocationHistoryMarkup = renderToStaticMarkup(
     createElement(JoinedDatasetOverviewPanel, { overview: overviewAfterTargetedRevocation })
   );
-  assert.match(revocationHistoryMarkup, /Recent device revocations/);
+  assert.match(revocationHistoryMarkup, /Recently disconnected devices/);
   assert.match(revocationHistoryMarkup, /Revocation target/);
   assert.match(revocationHistoryMarkup, /client-a/);
   const expiringCleanupCredential = await adapter.createCleanupCredential({
@@ -2033,8 +2033,8 @@ async function runContract(): Promise<void> {
       onSubmit: () => undefined,
     })
   );
-  assert.match(preparationMarkup, /3 recoverable local entries/);
-  assert.match(preparationMarkup, /Submit for operator review/);
+  assert.match(preparationMarkup, /3 entries saved on this device/);
+  assert.match(preparationMarkup, /Send for review/);
   const partiallyApprovedRecovery = await adapter.reviewRejoinRecoveryBatch({
     datasetId: dataset.datasetId,
     deviceId: joinedDeviceId,

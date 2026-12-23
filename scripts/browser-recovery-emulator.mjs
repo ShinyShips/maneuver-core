@@ -1,0 +1,426 @@
+import assert from 'node:assert/strict';
+import { deleteApp, getApp, getApps } from 'firebase/app';
+import { getAuth } from 'firebase/auth';
+import { createServer } from 'vite';
+import { matchScoutingPayload } from './remote-sync-document-fixtures.mjs';
+
+export let sourceBackupJson;
+const projectId = 'demo-browser-recovery';
+assert.equal(process.env.GCLOUD_PROJECT, projectId);
+const host = '127.0.0.1';
+assert.equal(process.env.FIRESTORE_EMULATOR_HOST, host + ':18080');
+assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, host + ':19099');
+const config = {
+  firebase: { projectId, apiKey: 'local-dev-api-key', appId: 'recovery-test' },
+  firestoreEmulator: { host, port: 18080 },
+  authEmulator: { host, port: 19099 },
+};
+const vite = await createServer({
+  appType: 'custom',
+  configFile: false,
+  logLevel: 'error',
+  resolve: { alias: { '@': process.cwd().replaceAll('\\', '/') + '/src' } },
+  optimizeDeps: { noDiscovery: true },
+  server: { middlewareMode: true, hmr: false, ws: false },
+});
+
+try {
+  const { createFirebaseUtilitiesBackend } = await vite.ssrLoadModule(
+    '/src/core/sync/firebase/firebaseUtilitiesBackend.ts'
+  );
+  const { createFirebaseScoutRemoteSyncClient, createFirebaseCleanupDeviceClient } =
+    await vite.ssrLoadModule('/src/core/sync/firebase/firebaseRemoteSyncAdapter.ts');
+  const owner = createFirebaseUtilitiesBackend({ ...config, appName: 'owner' });
+  await owner.createEmulatorOperator('owner@example.test', 'test-password');
+  const operatorDeviceId = 'owner-console';
+  const { datasetId } = await owner.operator.createDataset({
+    displayName: 'Recovery test',
+    teamNumber: 6328,
+    season: 2026,
+    operatorDeviceId,
+  });
+  const invite = await owner.operator.createJoinCredential({ datasetId, operatorDeviceId });
+  const scout = createFirebaseScoutRemoteSyncClient({ ...config, appName: 'scout' });
+  const deviceId = 'scout-device';
+  await scout.joinDataset({
+    datasetId,
+    deviceId,
+    deviceDisplayName: 'Scout',
+    credentialId: invite.credentialId,
+    credentialSecret: invite.secret,
+  });
+  const push = (...ids) =>
+    scout.pushDocuments({
+      datasetId,
+      deviceId,
+      documents: ids.map(documentId => ({
+        documentId,
+        documentType: 'match-scouting-entry',
+        scopeKey: '2026miket',
+        tombstone: false,
+        payload: matchScoutingPayload(documentId),
+      })),
+    });
+  await push('a', 'b');
+  const root = 'projects/' + projectId + '/databases/(default)/documents';
+  const path = '/datasets/' + datasetId;
+  const token = await getAuth(getApp('owner')).currentUser.getIdToken();
+  const scoutToken = await getAuth(getApp('scout')).currentUser.getIdToken();
+  async function rest(route, body, expected = 200, identity = token) {
+    const response = await fetch('http://127.0.0.1:18080/v1/' + root + route, {
+      method: body ? 'POST' : 'GET',
+      headers: { Authorization: 'Bearer ' + identity, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json();
+    assert.equal(response.status, expected, JSON.stringify(data));
+    return data;
+  }
+  const cursor = await rest(path + '/metadata/cursor');
+  const page = (offset, readTime) =>
+    rest(path + ':runQuery', {
+      structuredQuery: {
+        from: [{ collectionId: 'documents' }],
+        orderBy: [{ field: { fieldPath: '__name__' }, direction: 'ASCENDING' }],
+        limit: 1,
+        offset,
+      },
+      readTime,
+    });
+  const first = await page(0, cursor.updateTime);
+  await push('aa');
+  const second = await page(1, cursor.updateTime);
+  assert.equal((await page(1))[0].document.fields.documentId.stringValue, 'aa');
+  assert.deepEqual(
+    [first, second].map(rows => rows[0].document.fields.documentId.stringValue),
+    ['a', 'b']
+  );
+
+  const versions = owner.versions;
+  const manager = createFirebaseCleanupDeviceClient({ ...config, appName: 'scout' });
+  await assert.rejects(() => manager.captureBackup(datasetId), /permission.denied/i);
+  await owner.ownerAccess.set(datasetId, deviceId, true);
+  const delegated = await manager.captureBackup(datasetId);
+  assert.equal(delegated.cursor, 3);
+  assert.equal(delegated.documents.length, 3);
+  assert.ok(Math.abs(Date.now() - delegated.cutoff) < 60000);
+  assert.ok(!('ownerUid' in delegated.dataset));
+  await owner.ownerAccess.set(datasetId, deviceId, false);
+  await assert.rejects(() => manager.captureBackup(datasetId), /permission.denied/i);
+  const captured = await versions.capture(datasetId);
+  assert.equal(captured.dataset.datasetId, datasetId);
+  assert.equal(captured.source, projectId);
+  const snapshot = await versions.read(datasetId);
+  const attempt = await versions.stage(snapshot, 'backup-1', 'Test backup');
+  const staged = path + '/versions/' + attempt.id + '/documents/match-scouting-entry_a';
+  await rest(staged, undefined, 403, scoutToken);
+  await push('c');
+  assert.equal(await versions.activate(attempt), 'changed');
+  const latest = await versions.read(datasetId);
+  assert.equal(latest.cursor, 4);
+  assert.equal(latest.version, null);
+  await versions.abandon(attempt);
+  await assert.rejects(() => versions.activate(attempt), /not sealed/);
+  await assert.rejects(
+    () => versions.stage(latest, 'bad', 'Incomplete', latest.documents.slice(1)),
+    /incomplete/
+  );
+  const replacement = latest.documents.map(record =>
+    record.documentId === 'a'
+      ? { ...record, payload: { ...record.payload, comments: 'Restored from file' } }
+      : record
+  );
+  await scout.pullChanges({ datasetId, deviceId, afterCursor: 4 });
+  const retry = await versions.stage(latest, 'backup-1', 'Test backup', replacement);
+  const pointer = root + path + '/metadata/cursor';
+  const switchWrite = {
+    update: {
+      name: pointer,
+      fields: {
+        activeVersion: { stringValue: retry.id },
+        currentCursor: { integerValue: '8' },
+      },
+    },
+  };
+  await rest(':commit', { writes: [switchWrite] }, 403, scoutToken);
+  await rest(':commit', { writes: [switchWrite] }, 403);
+  const legacyChange = await rest(path + '/document_changes/4');
+
+  const other = await versions.stage(latest, 'backup-2', 'Other tab');
+  assert.equal(await versions.activate(retry), 'activated');
+  assert.equal(await versions.activate(retry), 'activated');
+  assert.equal(await versions.activate(other), 'changed');
+  await rest(path + '/documents/match-scouting-entry_a', undefined, 403, scoutToken);
+  // A pre-upgrade writer can still have the old paths and cached record.
+  const oldFields = legacyChange.fields.document.mapValue.fields;
+  const oldRecord = {
+    ...oldFields,
+    documentId: { stringValue: 'stale' },
+    updatedAt: { integerValue: String(Date.now()) },
+    lastChangeCursor: { integerValue: '9' },
+  };
+  oldRecord.payload.mapValue.fields.id = oldRecord.documentId;
+  const oldChange = {
+    ...legacyChange.fields,
+    document: { mapValue: { fields: oldRecord } },
+    documentId: oldRecord.documentId,
+    changedAt: oldRecord.updatedAt,
+    cursor: oldRecord.lastChangeCursor,
+  };
+  await rest(
+    ':commit',
+    {
+      writes: [
+        {
+          update: {
+            name: root + path + '/documents/match-scouting-entry_stale',
+            fields: oldRecord,
+          },
+        },
+        { update: { name: root + path + '/document_changes/9', fields: oldChange } },
+        { update: { name: pointer, fields: { currentCursor: oldChange.cursor } } },
+      ],
+    },
+    403,
+    scoutToken
+  );
+  const pull = afterCursor => scout.pullChanges({ datasetId, deviceId, afterCursor });
+  await assert.rejects(() => push('stale-client'), /restored during sync/);
+  const restored = await pull(4);
+  assert.deepEqual(restored.changes.map(row => row.documentId).sort(), ['a', 'aa', 'b', 'c']);
+  assert.ok(restored.changes.every(row => row.authoritativeReplacement?.sourceId === 'backup-1'));
+  assert.equal(
+    restored.changes.find(row => row.documentId === 'a').document.payload.comments,
+    'Restored from file'
+  );
+  assert.equal(restored.nextCursor, 8);
+  await push('new');
+  assert.deepEqual(
+    (await pull(8)).changes.map(row => row.documentId),
+    ['new']
+  );
+  assert.equal(
+    (await scout.getJoinedDatasetOverview({ datasetId, deviceId })).recentRestoreEvents.length,
+    1
+  );
+  const again = await versions.read(datasetId);
+  assert.equal(again.version, retry.id);
+  assert.equal(again.cursor, 9);
+  assert.equal(again.documents.length, 5);
+  assert.equal(
+    await versions.activate(await versions.stage(again, 'backup-3', 'Third')),
+    'activated'
+  );
+  assert.equal((await pull(9)).changes.length, 5);
+  async function checkLiveCount(expected) {
+    const health = await owner.operator.getDatasetHealth(datasetId);
+    const overview = await scout.getJoinedDatasetOverview({ datasetId, deviceId });
+    assert.equal(health.documentCount, expected, 'Owner count excludes tombstones');
+    assert.equal(overview.summary.documentCount, expected, 'Scout count excludes tombstones');
+  }
+  await checkLiveCount(5);
+  await owner.ownerAccess.client.cleanupCanonicalDocuments({
+    datasetId,
+    deviceId: 'team-owner',
+    targets: again.documents.map(({ documentType, documentId }) => ({ documentType, documentId })),
+  });
+  const cleanup = await pull(14);
+  assert.equal(cleanup.changes.length, 5);
+  assert.ok(cleanup.changes.every(row => row.operation === 'tombstone'));
+  assert.equal((await owner.ownerAccess.client.listCleanupRecords(datasetId)).length, 0);
+  await checkLiveCount(0);
+  const { makeBackup, parseBackup, serializeBackup } = await vite.ssrLoadModule(
+    '/src/core/sync/browserBackup.ts'
+  );
+  const { prepareRestore } = await vite.ssrLoadModule('/src/core/sync/browserRestore.ts');
+  sourceBackupJson = serializeBackup(makeBackup(captured));
+  const file = parseBackup(sourceBackupJson);
+  const session = await prepareRestore(
+    versions,
+    captured.dataset,
+    file,
+    captured.dataset.displayName
+  );
+  await push('during-restore');
+  await session.commit('saved');
+  const after = await versions.read(datasetId);
+  assert.deepEqual(
+    after.documents
+      .filter(row => !row.tombstone)
+      .map(row => row.documentId)
+      .sort(),
+    ['a', 'aa', 'b', 'during-restore']
+  );
+  await pull(19);
+  const correction = async comments =>
+    scout.pushDocuments({
+      datasetId,
+      deviceId,
+      documents: [
+        {
+          documentId: 'a',
+          documentType: 'match-scouting-entry',
+          scopeKey: '2026miket',
+          tombstone: false,
+          payload: matchScoutingPayload('a', {
+            comments,
+            isCorrected: true,
+            correctionCount: 2,
+            timestamp: Date.now(),
+          }),
+        },
+      ],
+    });
+  const race = await prepareRestore(versions, captured.dataset, file, captured.dataset.displayName);
+  await correction('Late edit');
+  await race.commit('saved');
+  const reviews = versions.reviews;
+  const [pending] = await reviews.list(datasetId);
+  assert.equal(pending.proposed.payload.comments, 'Late edit');
+  assert.equal(pending.current.payload.comments, undefined);
+  await assert.rejects(() => manager.reviews.list(datasetId), /permission.denied/i);
+  await owner.ownerAccess.set(datasetId, deviceId, true);
+  const [delegatedReview] = await manager.reviews.list(datasetId);
+  await owner.ownerAccess.set(datasetId, deviceId, false);
+  await assert.rejects(
+    () => manager.reviews.decide(delegatedReview, 'accept'),
+    /permission.denied/i
+  );
+  await owner.ownerAccess.set(datasetId, deviceId, true);
+  await manager.reviews.decide(delegatedReview, 'accept');
+  await assert.rejects(() => reviews.decide(pending, 'reject'));
+  assert.equal((await reviews.list(datasetId)).length, 0);
+  assert.equal(
+    (await versions.read(datasetId)).documents.find(row => row.documentId === 'a').payload.comments,
+    'Late edit'
+  );
+  await pull(0);
+  const proposal = {
+    documentType: 'match-scouting-entry',
+    documentId: 'a',
+    scopeKey: '2026miket',
+    payload: matchScoutingPayload('a', { comments: 'Offline edit' }),
+    submissionId: crypto.randomUUID(),
+  };
+  await scout.submitRestoreEdit(datasetId, deviceId, proposal);
+  await scout.submitRestoreEdit(datasetId, deviceId, proposal);
+  await assert.rejects(
+    () =>
+      scout.submitRestoreEdit(datasetId, deviceId, {
+        ...proposal,
+        payload: matchScoutingPayload('a', { comments: 'Changed retry' }),
+      }),
+    /already used/
+  );
+  const pendingOffline = await reviews.list(datasetId);
+  assert.equal(pendingOffline.length, 1);
+  await correction('A newer correction');
+  await assert.rejects(() => reviews.decide(pendingOffline[0], 'accept'), /changed/);
+  const [fresh] = await reviews.list(datasetId);
+  assert.equal(fresh.current.payload.comments, 'A newer correction');
+  await reviews.decide(fresh, 'reject');
+  assert.equal((await reviews.list(datasetId)).length, 0);
+  await scout.submitRestoreEdit(datasetId, deviceId, proposal);
+  assert.equal((await reviews.list(datasetId)).length, 0);
+  assert.equal(
+    (await versions.read(datasetId)).documents.find(row => row.documentId === 'a').payload.comments,
+    'A newer correction'
+  );
+  const deletionSession = await prepareRestore(
+    versions,
+    captured.dataset,
+    file,
+    captured.dataset.displayName
+  );
+  await owner.ownerAccess.client.cleanupCanonicalDocuments({
+    datasetId,
+    deviceId: 'team-owner',
+    targets: [{ documentType: 'match-scouting-entry', documentId: 'b' }],
+  });
+  await deletionSession.commit('saved');
+  const [deletion] = await manager.reviews.list(datasetId);
+  assert.equal(deletion.proposed.tombstone, true);
+  await manager.reviews.decide(deletion, 'accept');
+  assert.ok(
+    (await versions.read(datasetId)).documents.find(row => row.documentId === 'b').tombstone
+  );
+  await pull(0);
+  const twice = await prepareRestore(
+    versions,
+    captured.dataset,
+    file,
+    captured.dataset.displayName
+  );
+  await correction('First correction');
+  await correction('Second correction');
+  await twice.commit('saved');
+  const changes = await reviews.list(datasetId);
+  assert.deepEqual(changes.map(row => row.proposed.payload.comments).sort(), [
+    'First correction',
+    'Second correction',
+  ]);
+  const later = await prepareRestore(
+    versions,
+    captured.dataset,
+    file,
+    captured.dataset.displayName
+  );
+  await later.commit('saved');
+  assert.equal((await reviews.list(datasetId)).length, 2);
+  await assert.rejects(() => reviews.decide(changes[0], 'accept'), /changed|permission.denied/i);
+  const interrupted = await prepareRestore(
+    versions,
+    captured.dataset,
+    file,
+    captured.dataset.displayName
+  );
+  const originalStage = versions.reviews.stage.bind(versions.reviews);
+  versions.reviews.stage = async (...args) => {
+    await originalStage(...args);
+    throw new Error('Closed tab');
+  };
+  await pull(0);
+  await correction('During staging');
+  await assert.rejects(interrupted.commit('saved'), /Closed tab/);
+  const restarted = new versions.constructor(
+    (await import('firebase/firestore')).getFirestore(getApp('owner'))
+  );
+  const unfinished = await restarted.unfinished(datasetId);
+  const interruptedAttempt = unfinished.find(item => item.digest && item.state === 'staging');
+  assert.ok(interruptedAttempt);
+  await push('late');
+  const resume = await prepareRestore(
+    restarted,
+    captured.dataset,
+    file,
+    captured.dataset.displayName,
+    interruptedAttempt
+  );
+  await resume.commit('saved');
+  const resumedView = await restarted.read(datasetId);
+  assert.ok(resumedView.documents.some(d => d.documentId === 'late' && !d.tombstone));
+  assert.ok(
+    (await reviews.list(datasetId)).some(r => r.proposed.payload.comments === 'During staging')
+  );
+  await assert.rejects(restarted.discard({ datasetId, id: resumedView.version }), /published/i);
+  const deleteRow = (id, expected, auth) =>
+    rest(':commit', {
+      writes: [{ delete: root + path + '/versions/' + id + '/documents/match-scouting-entry_a' }],
+    }, expected, auth);
+  await deleteRow(resumedView.version, 403, token);
+  await deleteRow(interruptedAttempt.id, 403, scoutToken);
+  // Simulate closing the tab after just one deletion.
+  await deleteRow(interruptedAttempt.id, 200, token);
+  await restarted.discard(interruptedAttempt);
+  await restarted.discard(interruptedAttempt);
+  assert.ok(
+    !(await restarted.unfinished(datasetId)).some(item => item.id === interruptedAttempt.id)
+  );
+  assert.deepEqual(await restarted.read(datasetId), resumedView);
+  assert.equal((await reviews.list(datasetId)).length, 3);
+  console.log('Interrupted restore, reconciliation and cleanup passed.');
+  console.log('Versioned restore and continued sync passed.');
+} finally {
+  await Promise.all(getApps().map(deleteApp));
+  await vite.close();
+}

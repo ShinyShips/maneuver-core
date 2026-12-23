@@ -78,6 +78,7 @@ function artifact(credentialId: string) {
   };
 }
 
+let failCleanupAt = 0;
 const service: UtilitiesOperatorService = {
   async createDataset(input) {
     record('create-dataset', input);
@@ -164,6 +165,7 @@ const service: UtilitiesOperatorService = {
   },
   async cleanupCanonicalDocuments(input) {
     record('cleanup', input);
+    if (countCalls('cleanup') === failCleanupAt) throw new Error('Connection lost');
   },
   async revokeJoinedDevice(input) {
     record('revoke', input);
@@ -332,7 +334,7 @@ assert.equal(accessHook.result.current.state.session?.uid, 'operator-one');
 act(() => accessHook.result.current.actions.onSignInWithGoogle());
 await waitFor(() => {
   assert.equal(accessHook.result.current.state.authBusy, false);
-  assert.equal(accessHook.result.current.state.status, 'Signed in with the team operator account.');
+  assert.equal(accessHook.result.current.state.status, 'Signed in with your team account.');
 });
 act(() => {
   accessHook.result.current.actions.onDatasetDisplayNameChange('Mechanical Mustangs 2026');
@@ -425,17 +427,30 @@ assert.deepEqual(lastInput('serialize-current-artifact'), { datasetId: 'dataset-
 assert.equal(
   result.current.state.currentJoinArtifact,
   null,
-  'secure reopened credentials do not reveal their original artifact secret'
+  'a legacy space without a saved invite still opens'
 );
 assert.equal(result.current.state.selectedRejoinBatchId, 'rejoin-a');
 
+act(() => result.current.actions.onRotationAcknowledgedChange(true));
+act(() => result.current.actions.onSelectedOwnedDatasetIdChange('dataset-9999'));
+assert.equal(result.current.state.activeDataset, null);
+assert.equal(result.current.state.rotationAcknowledged, false);
+assert.equal(result.current.state.selectedRejoinBatchId, '');
+const previousRotations = countCalls('rotate');
+act(() => result.current.actions.onRotateJoinCredential());
+await waitFor(() => assert.match(result.current.state.error ?? '', /Open a team space/));
+assert.equal(countCalls('rotate'), previousRotations);
+act(() => result.current.actions.onSelectedOwnedDatasetIdChange('dataset-3314'));
+act(() => result.current.actions.onReopenDataset());
+await waitFor(() => assert.equal(result.current.state.activeDataset?.datasetId, 'dataset-3314'));
+
 act(() => result.current.actions.onRefreshHealth());
-await waitFor(() => assert.match(result.current.state.status ?? '', /Refreshed health/));
+await waitFor(() => assert.match(result.current.state.status ?? '', /Updated the status/));
 assert.deepEqual(lastInput('health'), { datasetId: 'dataset-3314' });
 
 const rotationsBeforeGate = countCalls('rotate');
 act(() => result.current.actions.onRotateJoinCredential());
-await waitFor(() => assert.match(result.current.state.error ?? '', /Acknowledge/));
+await waitFor(() => assert.match(result.current.state.error ?? '', /Confirm/));
 assert.equal(
   countCalls('rotate'),
   rotationsBeforeGate,
@@ -484,6 +499,32 @@ assert.deepEqual(lastInput('cleanup'), {
 });
 assert.ok(countCalls('health') > healthBeforeCleanup, 'cleanup refreshes dataset projections');
 assert.equal(result.current.state.cleanupTargetsText, '');
+const lines = Array.from({ length: 12 }, (_, i) => 'scout-profile|scout' + i);
+act(() => {
+  result.current.actions.onCleanupTargetsTextChange(lines.join('\n'));
+  result.current.actions.onCleanupReasonChange('Duplicates');
+  result.current.actions.onCleanupAcknowledgedChange(true);
+});
+failCleanupAt = countCalls('cleanup') + 2;
+act(() => result.current.actions.onCleanupCanonicalDocuments());
+await waitFor(() => assert.match(result.current.state.error ?? '', /5 of 12/));
+assert.equal(result.current.state.cleanupTargetsText, lines.slice(5).join('\n'));
+assert.equal(result.current.state.cleanupAcknowledged, false);
+assert.equal(result.current.state.cleanupReason, 'Duplicates');
+assert.equal(result.current.state.cleanupProgress, undefined);
+act(() => result.current.actions.onCleanupAcknowledgedChange(true));
+act(() => result.current.actions.onCleanupCanonicalDocuments());
+await waitFor(() => assert.match(result.current.state.status ?? '', /Removed 7/));
+assert.equal(countCalls('cleanup'), failCleanupAt + 2);
+assert.deepEqual(lastInput('cleanup'), {
+  datasetId: 'dataset-3314',
+  reason: 'Duplicates',
+  targets: ['scout10', 'scout11'].map(documentId => ({
+    documentId,
+    documentType: 'scout-profile',
+  })),
+});
+assert.equal(result.current.state.cleanupTargetsText, '');
 
 act(() => {
   result.current.actions.onRevocationTargetDeviceIdChange('scout-blue');
@@ -500,9 +541,7 @@ assert.deepEqual(
 
 const resetsBeforeRecoveryConnection = countCalls('global-reset');
 act(() => result.current.actions.onGlobalResetAndRotate());
-await waitFor(() =>
-  assert.match(result.current.state.error ?? '', /Connect the .*local recovery agent/i)
-);
+await waitFor(() => assert.match(result.current.state.error ?? '', /Connect the backup tool/i));
 assert.equal(countCalls('global-reset'), resetsBeforeRecoveryConnection);
 
 act(() => result.current.actions.onSelectedRejoinBatchIdChange('rejoin-b'));
@@ -547,7 +586,7 @@ assert.deepEqual(lastInput('recovery-connect'), {
 const resetsBeforeNameGate = countCalls('global-reset');
 act(() => result.current.actions.onGlobalResetConfirmationChange('Mechanical Mustangs'));
 act(() => result.current.actions.onGlobalResetAndRotate());
-await waitFor(() => assert.match(result.current.state.error ?? '', /exact dataset name/));
+await waitFor(() => assert.match(result.current.state.error ?? '', /exact team space name/));
 assert.equal(countCalls('global-reset'), resetsBeforeNameGate);
 act(() => result.current.actions.onGlobalResetConfirmationChange('Mechanical Mustangs 2026'));
 const disconnectsBeforeGlobalReset = countCalls('disconnect-cleanup');
@@ -559,8 +598,9 @@ assert.deepEqual(lastInput('global-reset'), {
   datasetId: 'dataset-3314',
   datasetName: 'Mechanical Mustangs 2026',
 });
-assert.deepEqual(lastInput('acknowledge-global-reset'), { datasetId: 'dataset-3314' });
-assert.deepEqual(lastInput('access-global-reset'), { datasetId: 'dataset-3314' });
+const resetInvite = { datasetId: 'dataset-3314' };
+assert.deepEqual(lastInput('acknowledge-global-reset'), resetInvite);
+assert.deepEqual(lastInput('access-global-reset'), resetInvite);
 assert.equal(
   countCalls('disconnect-cleanup'),
   disconnectsBeforeGlobalReset,
@@ -648,7 +688,7 @@ assert.deepEqual(lastInput('restore-snapshot'), {
   emergencyOverrideAcknowledged: false,
 });
 act(() => result.current.actions.onRestoreImportedSnapshot());
-await waitFor(() => assert.match(result.current.state.error ?? '', /safety-snapshot failure/));
+await waitFor(() => assert.match(result.current.state.error ?? '', /without a new backup/));
 assert.equal(countCalls('restore-snapshot'), 1, 'an emergency retry requires acknowledgement');
 act(() => result.current.actions.onEmergencyRestoreAcknowledgedChange(true));
 act(() => result.current.actions.onRestoreImportedSnapshot());
@@ -673,7 +713,7 @@ await waitFor(() =>
 );
 act(() => result.current.actions.onRestoreConfirmationChange('Mechanical Mustangs 2026'));
 act(() => result.current.actions.onRestoreImportedSnapshot());
-await waitFor(() => assert.match(result.current.state.error ?? '', /different Team dataset/));
+await waitFor(() => assert.match(result.current.state.error ?? '', /different team space/));
 assert.equal(
   countCalls('restore-snapshot'),
   2,
@@ -681,7 +721,7 @@ assert.equal(
 );
 act(() => result.current.actions.onEmergencyRestoreAcknowledgedChange(true));
 act(() => result.current.actions.onRestoreImportedSnapshot());
-await waitFor(() => assert.match(result.current.state.error ?? '', /different Team dataset/));
+await waitFor(() => assert.match(result.current.state.error ?? '', /different team space/));
 assert.equal(
   countCalls('restore-snapshot'),
   2,
@@ -851,7 +891,7 @@ await waitFor(() => assert.equal(result.current.state.cleanupAuthority.state, 'u
     );
 
     act(() => live.result.current.actions.onRestoreImportedSnapshot());
-    await waitFor(() => assert.match(live.result.current.state.error ?? '', /Acknowledge/));
+    await waitFor(() => assert.match(live.result.current.state.error ?? '', /Confirm/));
     assert.equal(
       requests.length,
       2,

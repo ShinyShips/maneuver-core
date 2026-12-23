@@ -75,18 +75,14 @@ __emitJoinArtifactScan(artifact);
 assert.equal(
   scannerIntake.reviewedArtifact?.review.datasetId,
   'dataset-3314',
-  'the primary QR scanner feeds scanned artifacts into Join review'
+  'scanning a QR code opens the team review'
 );
 
 scannerIntake = reduceJoinArtifactIntake(scannerIntake, {
   type: 'edit-draft',
   rawArtifact: replacementArtifact,
 });
-assert.equal(
-  scannerIntake.reviewedArtifact,
-  null,
-  'editing pasted JSON invalidates the previously displayed Join review'
-);
+assert.equal(scannerIntake.reviewedArtifact, null, 'editing an invite clears the previous review');
 
 const cleanupConnection = {
   connectionVersion: 2 as const,
@@ -192,7 +188,7 @@ assert.match(reviewMarkup, /2026miket/);
 assert.doesNotMatch(
   reviewMarkup,
   /firebase|project|credential|maneuver-team-3314/i,
-  'the scout-facing Join review omits backend, project, and secret-bearing identity'
+  'the team review omits private connection details'
 );
 
 storage.setItem(
@@ -213,9 +209,9 @@ storage.setItem(
 );
 assert.equal(loadRemoteSyncConnection()?.deviceId, 'joined-device');
 const joinedPageMarkup = renderToStaticMarkup(createElement(RemoteSyncPage));
-assert.match(joinedPageMarkup, /Joined to Mechanical Mustangs 2026/);
+assert.match(joinedPageMarkup, /Connected to Mechanical Mustangs 2026/);
 assert.doesNotMatch(
   joinedPageMarkup,
-  /Join artifact|Scan join QR|Review artifact/,
+  /Open invite file|Scan your team’s QR code|Check invite/,
   'joined devices render the joined workspace instead of onboarding controls'
 );

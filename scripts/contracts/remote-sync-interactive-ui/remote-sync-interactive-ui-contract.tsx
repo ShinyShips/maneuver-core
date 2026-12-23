@@ -86,9 +86,9 @@ render(
 await user.click(screen.getByRole('button', { name: 'Scan queued join artifact' }));
 await screen.findByText('Mechanical Mustangs 2026');
 assert.equal(
-  (screen.getByLabelText('Event sync scope') as HTMLInputElement).value,
+  screen.getByLabelText('Events to sync').textContent,
   '2026miket',
-  'a scanner review applies the artifact-authored Event sync scope default'
+  'scanning an invite fills in the recommended events'
 );
 
 const fileInput = document.querySelector('input[type="file"]');
@@ -103,35 +103,36 @@ Object.defineProperty(replacementFile, 'text', {
 await user.upload(fileInput, replacementFile);
 await screen.findByText('Different Team 2026');
 
-const pastedArtifact = screen.getByLabelText('Pasted join artifact');
+const pastedArtifact = screen.getByLabelText('Invite text');
 await user.clear(pastedArtifact);
 await waitFor(() => {
   assert.equal(
     screen.queryByText('Different Team 2026'),
     null,
-    'editing pasted JSON invalidates the file-derived Join review'
+    'editing an invite clears the previous file review'
   );
 });
 assert.ok(
-  screen.getByText('Scan or import a join artifact to continue.'),
+  screen.getByText('Your team name will appear here once you open an invite.'),
   'an invalidated review cannot retain attach controls'
 );
 
 fireEvent.change(pastedArtifact, { target: { value: joinArtifact } });
-await user.click(screen.getByRole('button', { name: 'Review pasted artifact' }));
+await user.click(screen.getByRole('button', { name: 'Check invite' }));
 await screen.findByText('Mechanical Mustangs 2026');
 
 const deviceNameInput = screen.getByLabelText('Device name');
 await user.clear(deviceNameInput);
 await user.type(deviceNameInput, 'Drive Team Tablet');
-const scopeInput = screen.getByLabelText('Event sync scope');
+await user.click(screen.getByText('Enter event codes'));
+const scopeInput = screen.getByLabelText('Event codes');
 await user.clear(scopeInput);
 await user.type(scopeInput, '2026miket, 2026nytr');
 
-await user.click(screen.getByRole('button', { name: 'Join this Team dataset' }));
+await user.click(screen.getByRole('button', { name: 'Join team space' }));
 await waitFor(() => assert.equal(__getJoinInputs().length, 1));
-await screen.findByText('Join blocked');
-assert.match(screen.getByText(/credential has been revoked/i).textContent ?? '', /revoked/i);
+await screen.findByText('Couldn’t join the team');
+await screen.findByText(/ask your scouting lead for a new invite/i);
 assert.equal(
   window.localStorage.getItem('maneuver.remoteSync.connection'),
   null,
@@ -148,13 +149,13 @@ __setAdmissionOutcome('accept');
 await user.clear(scopeInput);
 await user.type(scopeInput, '2026miket');
 const attemptsBeforeDestructiveScope = __getJoinInputs().length;
-await user.click(screen.getByRole('button', { name: 'Join this Team dataset' }));
-await screen.findByText('Local records need confirmation');
-assert.match(screen.getByText(/discard 1 unsynced local write/i).textContent ?? '', /prune 1/i);
+await user.click(screen.getByRole('button', { name: 'Join team space' }));
+await screen.findByText('Joining will remove work from this device');
+assert.match(screen.getByText(/discard 1 unsent change/i).textContent ?? '', /remove 1/i);
 assert.equal(
   __getJoinInputs().length,
   attemptsBeforeDestructiveScope,
-  'a Destructive scope change stops before remote admission'
+  'joining pauses before deleting work on this device'
 );
 
 const extraEntry = {
@@ -164,14 +165,14 @@ const extraEntry = {
   matchNumber: 2,
 };
 __setInteractiveScoutingEntries([localEntry, extraEntry]);
-await user.click(screen.getByRole('button', { name: 'Confirm and join' }));
-await screen.findByText(/discard 2 unsynced local writes/i);
-assert.ok(screen.getByText(/local data changed since your last review/i));
+await user.click(screen.getByRole('button', { name: 'Remove work and join' }));
+await screen.findByText(/discard 2 unsent changes/i);
+assert.ok(screen.getByText(/your work changed/i));
 assert.equal(__getJoinInputs().length, attemptsBeforeDestructiveScope);
 assert.deepEqual(__getInteractiveScoutingEntries(), [localEntry, extraEntry]);
 
-await user.click(screen.getByRole('button', { name: 'Confirm and join' }));
-await screen.findByRole('heading', { name: 'Joined to Mechanical Mustangs 2026' });
+await user.click(screen.getByRole('button', { name: 'Remove work and join' }));
+await screen.findByRole('heading', { name: 'Connected to Mechanical Mustangs 2026' });
 assert.deepEqual(
   __getInteractiveScoutingEntries(),
   [],
@@ -183,8 +184,8 @@ const storedConnection = JSON.parse(
 assert.equal(storedConnection?.deviceDisplayName, 'Drive Team Tablet');
 assert.deepEqual(storedConnection?.eventSyncScope?.eventKeys, ['2026miket']);
 
-await screen.findByText('Dataset health');
-await screen.findByRole('heading', { name: 'Cleanup authority' });
+await screen.findByText('Team space status');
+await screen.findByRole('heading', { name: 'Devices that can delete records' });
 assert.ok(
   screen.getAllByText('Lead station').length > 0,
   'joined scouts retain read-only visibility into cleanup authority'

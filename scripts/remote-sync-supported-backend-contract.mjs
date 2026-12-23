@@ -70,6 +70,31 @@ try {
   const cleanupModule = await vite.ssrLoadModule('/src/core/sync/remoteSyncCleanup.ts');
   const clientFactory = await vite.ssrLoadModule('/src/core/sync/remoteSyncClientFactory.ts');
   const codec = await vite.ssrLoadModule('/src/core/sync/firebase/firebaseArtifactCodec.ts');
+  const { getFirebaseRemoteSyncConfigFromEnv: getConfig, isFirebaseRemoteSyncConfigured } =
+    await vite.ssrLoadModule('/src/core/sync/firebase/remoteSyncFirebaseConfig.ts');
+  const hosted = {
+    DEV: false,
+    VITE_FIREBASE_PROJECT_ID: 'test-project',
+    VITE_FIREBASE_API_KEY: 'test-web-key',
+    VITE_FIREBASE_APP_ID: 'test-app',
+    VITE_FIREBASE_AUTH_DOMAIN: 'test-project.firebaseapp.com',
+  };
+  const local = {
+    DEV: true,
+    VITE_FIREBASE_PROJECT_ID: 'maneuver-dev',
+    VITE_FIREBASE_FIRESTORE_EMULATOR_HOST: '127.0.0.1',
+    VITE_FIREBASE_FIRESTORE_EMULATOR_PORT: '8080',
+    VITE_FIREBASE_AUTH_EMULATOR_HOST: '127.0.0.1',
+    VITE_FIREBASE_AUTH_EMULATOR_PORT: '9099',
+  };
+  assert.equal(getConfig(hosted).firebase.projectId, 'test-project');
+  assert.equal(getConfig(hosted).authEmulator, undefined);
+  assert.equal(getConfig(local).authEmulator.port, 9099);
+  assert.equal(getConfig(local).firestoreEmulator.port, 8080);
+  assert.equal(getConfig({ ...local, DEV: false }), null);
+  assert.equal(getConfig({ ...local, VITE_FIREBASE_AUTH_EMULATOR_PORT: undefined }), null);
+  assert.equal(getConfig({ ...local, VITE_FIREBASE_FIRESTORE_EMULATOR_PORT: '0' }), null);
+  assert.equal(isFirebaseRemoteSyncConfigured({ VITE_FIREBASE_PROJECT_ID: 'test-project' }), false);
   const { firebaseSupportedRemoteSyncBackend } = await vite.ssrLoadModule(
     '/src/core/sync/firebase/firebaseSupportedBackend.ts'
   );

@@ -89,9 +89,12 @@ try {
       'reviewRejoinRecoveryBatch',
       'revokeJoinedDevice',
       'submitRejoinRecoveryBatch',
+      'submitRestoreEdit',
     ],
     'the Firebase scout factory exposes only admission, joined-dataset, and cleanup-device capabilities'
   );
+  assert.equal('reviews' in scout || 'captureBackup' in scout, false,
+    'submitting a preserved edit does not grant review or backup authority');
   assert.deepEqual(
     Object.keys(operator).sort(),
     [

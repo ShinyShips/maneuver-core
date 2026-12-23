@@ -133,8 +133,15 @@ const initialState: OperatorDatasetWorkspaceState = {
   emergencyRestoreAcknowledged: false,
 };
 
-function Harness() {
-  const [state, setState] = useState(initialState);
+function Harness({ owner = false, scoutSpace }: { owner?: boolean; scoutSpace?: string }) {
+  const [state, setState] = useState<OperatorDatasetWorkspaceState>(
+    owner
+      ? {
+          ...initialState,
+          cleanupAuthority: { state: 'ready', datasetId: 'dataset-3314', deviceId: 'team-owner' },
+        }
+      : initialState
+  );
   const actions: OperatorDatasetWorkspaceActions = {
     onSelectedOwnedDatasetIdChange(datasetId) {
       record('select-dataset', datasetId);
@@ -203,6 +210,25 @@ function Harness() {
     onRotateJoinCredential() {
       record('rotate-credential');
     },
+    listCleanupRecords: owner
+      ? async datasetId =>
+          Array.from({ length: 6 }, (_, i) => ({
+            datasetId,
+            documentType: 'match-scouting-entry' as const,
+            documentId: 'opaque-' + i,
+            updatedAt: 100 + i,
+            updatedByDeviceId: 'scout-a',
+            tombstone: false,
+            revision: 1,
+            scopeKey: '2026test',
+            payload: {
+              teamNumber: 3314,
+              matchNumber: 10 + i,
+              scoutName: 'Avery',
+              allianceColor: 'blue',
+            },
+          }))
+      : undefined,
     onCleanupTargetsTextChange(cleanupTargetsText) {
       setState(current => ({ ...current, cleanupTargetsText }));
     },
@@ -221,6 +247,19 @@ function Harness() {
     onRevocationAcknowledgedChange(revocationAcknowledged) {
       setState(current => ({ ...current, revocationAcknowledged }));
     },
+    onSetDeviceAccess: owner
+      ? (deviceId, enabled, hours) => {
+          record('permission', { deviceId, enabled, hours });
+          setState(current => ({
+            ...current,
+            joinedDevices: current.joinedDevices.map(device =>
+              device.deviceId === deviceId
+                ? { ...device, management: enabled ? {} : undefined }
+                : device
+            ),
+          }));
+        }
+      : undefined,
     onRevokeDevice() {
       record('revoke-device', state.revocationTargetDeviceId);
     },
@@ -312,7 +351,13 @@ function Harness() {
     },
   };
 
-  return <OperatorDatasetWorkspace state={state} actions={actions} />;
+  return (
+    <OperatorDatasetWorkspace
+      localScout={scoutSpace ? { datasetId: scoutSpace, deviceId: 'scout-a' } : undefined}
+      state={state}
+      actions={actions}
+    />
+  );
 }
 
 let clearCreatedAccessArtifact: (() => void) | undefined;
@@ -329,7 +374,7 @@ function AccessHarness() {
     email: 'operator@maneuver.local',
     password: '',
     authBusy: false,
-    datasetDisplayName: 'Team dataset',
+    datasetDisplayName: 'Team scouting',
     teamNumber: '',
     season: '2026',
     recommendedEventKeys: '',
@@ -341,7 +386,7 @@ function AccessHarness() {
     setState(current => ({
       ...current,
       created: null,
-      status: 'Global reset acknowledged. Stale Utilities access artifacts were cleared.',
+      status: 'Everyone needs to join again. Share the new invite with your team.',
     }));
   const actions: UtilitiesAccessBootstrapActions = {
     onEmailChange(email) {
@@ -405,6 +450,9 @@ function AccessHarness() {
     onDownloadCreatedJoinArtifact() {
       record('access-download-created-artifact');
     },
+    onInviteReplaced(datasetId) {
+      record('invite-replaced', datasetId);
+    },
     onGlobalResetAcknowledged(input) {
       record('access-global-reset', input);
       setState(current => ({
@@ -420,72 +468,85 @@ function AccessHarness() {
 const user = userEvent.setup({ document: window.document });
 const workspaceView = render(<Harness />);
 
-const datasetSelect = screen.getByLabelText('Owned Team dataset');
-await user.selectOptions(datasetSelect, 'dataset-9999');
-await user.click(screen.getByRole('button', { name: 'Reopen selected Team dataset' }));
-await user.click(screen.getByRole('button', { name: 'Refresh dataset health' }));
+async function chooseOption(label: string, name: RegExp) {
+  await user.click(screen.getByRole('combobox', { name: label }));
+  await user.click(await screen.findByRole('option', { name }));
+}
+assert.equal(
+  screen.getByRole('link', { name: 'Show invite details' }).getAttribute('href'),
+  '#scout-invite'
+);
+await chooseOption('Team space', /Practice dataset/);
+await user.click(screen.getByRole('button', { name: 'Open team space' }));
+await user.click(screen.getByRole('button', { name: 'Refresh status' }));
 assert.ok(screen.getByText('42'), 'the operator can inspect current dataset health');
 
 assert.ok(
-  screen.getByRole('img', { name: 'Current join artifact QR code' }),
+  screen.getByRole('img', { name: 'Current invite QR code' }),
   'the active join artifact has a scannable QR representation'
 );
 assert.ok(
-  screen.getByRole('img', { name: 'Replacement join artifact QR code' }),
+  screen.getByRole('img', { name: 'New invite QR code' }),
   'a rotated credential has a distinct replacement QR representation'
 );
-await user.click(screen.getByRole('button', { name: 'Copy current join artifact' }));
-await user.click(screen.getByRole('button', { name: 'Download replacement join artifact' }));
+await user.click(screen.getByRole('button', { name: 'Copy current invite' }));
+await user.click(screen.getByRole('button', { name: 'Download replacement invite' }));
 
+await user.click(screen.getByRole('button', { name: 'Delete records or disconnect devices' }));
+assert.equal(screen.queryByLabelText('Records to delete'), null);
+assert.equal(screen.queryByLabelText('Device to disconnect'), null);
+await user.click(screen.getByRole('button', { name: 'Open device permissions' }));
+const permissions = screen.getByRole('button', { name: 'Device permissions' });
+assert.equal(permissions.getAttribute('aria-expanded'), 'true');
+assert.equal(document.activeElement, permissions);
 const createCleanupArtifactButton = screen.getByRole('button', {
-  name: 'Create targeted cleanup artifact',
+  name: 'Make permission code',
 }) as HTMLButtonElement;
 assert.equal(
   createCleanupArtifactButton.disabled,
   true,
   'cleanup provisioning starts device-targeted'
 );
-await user.selectOptions(screen.getByLabelText('Joined device to provision'), 'scout-b');
+await chooseOption('Device to give permission to', /Blue 1 tablet/);
 assert.equal(createCleanupArtifactButton.disabled, false);
 await user.click(createCleanupArtifactButton);
-await screen.findByText('Cleanup secret is visible only in this session');
-await user.click(screen.getByRole('button', { name: 'Copy cleanup artifact' }));
-await user.click(screen.getByRole('button', { name: 'Download cleanup artifact' }));
+await screen.findByText('Keep this code private');
+await user.click(screen.getByRole('button', { name: 'Copy permission code' }));
+await user.click(screen.getByRole('button', { name: 'Download permission code' }));
 await user.type(
-  screen.getByLabelText('Cleanup provisioning artifact for this joined browser'),
+  screen.getByLabelText('Permission code for this browser'),
   'transferred cleanup artifact'
 );
-await user.click(screen.getByRole('button', { name: 'Provision this joined browser' }));
-await screen.findByText('Cleanup authority active');
+await user.click(screen.getByRole('button', { name: 'Allow this browser to manage data' }));
+await screen.findByText('This device can manage team data');
+assert.equal(screen.queryByRole('button', { name: 'Open device permissions' }), null);
 
 const rotateButton = screen.getByRole('button', {
-  name: 'Issue replacement join artifact for Mechanical Mustangs 2026',
+  name: 'Make a new invite for Mechanical Mustangs 2026',
 }) as HTMLButtonElement;
 assert.equal(rotateButton.disabled, true, 'credential rotation starts behind acknowledgement');
-await user.click(screen.getByLabelText(/may invalidate a previously distributed join artifact/i));
+await user.click(screen.getByLabelText(/the old invite will stop working/i));
 assert.equal(rotateButton.disabled, false);
 await user.click(rotateButton);
 
 const cleanupButton = screen.getByRole('button', {
-  name: 'Delete canonical documents from Mechanical Mustangs 2026',
+  name: 'Delete shared records from Mechanical Mustangs 2026',
 }) as HTMLButtonElement;
 assert.equal(cleanupButton.disabled, true, 'canonical cleanup starts behind explicit inputs');
 await user.type(
-  screen.getByLabelText('Canonical document targets'),
+  screen.getByLabelText('Records to delete'),
   'match-scouting-entry|2026miket::qm1::3314::red'
 );
-await user.type(screen.getByLabelText('Cleanup reason'), 'Duplicate scouting record');
+await user.type(screen.getByLabelText('Reason for deleting'), 'Duplicate scouting record');
 assert.equal(cleanupButton.disabled, true, 'a reason alone cannot bypass cleanup acknowledgement');
-await user.click(
-  screen.getByLabelText(/I understand this cleanup is replicated to every joined device/i)
-);
+await user.click(screen.getByLabelText(/I understand this deletes the records for everyone/i));
 assert.equal(cleanupButton.disabled, false);
 await user.click(cleanupButton);
 
 const revokeButton = screen.getByRole('button', {
-  name: 'Revoke selected device from Mechanical Mustangs 2026',
+  name: 'Disconnect selected device from Mechanical Mustangs 2026',
 }) as HTMLButtonElement;
-await user.selectOptions(screen.getByLabelText('Joined device to revoke'), 'scout-b');
+await chooseOption('Device to disconnect', /Blue 1 tablet/);
 assert.equal(revokeButton.disabled, true, 'device selection alone cannot bypass acknowledgement');
 await user.click(
   screen.getByLabelText(/I understand this device will lose Remote sync access immediately/i)
@@ -494,10 +555,10 @@ assert.equal(revokeButton.disabled, false);
 await user.click(revokeButton);
 
 const globalResetButton = screen.getByRole('button', {
-  name: 'Globally reset Mechanical Mustangs 2026 and require every device to rejoin',
+  name: 'Disconnect all devices from Mechanical Mustangs 2026 and require every device to rejoin',
 }) as HTMLButtonElement;
 const globalResetConfirmation = screen.getByLabelText(
-  'Type dataset name to authorize global reset'
+  'Type the team space name to disconnect everyone'
 ) as HTMLInputElement;
 assert.equal(
   globalResetButton.disabled,
@@ -505,8 +566,12 @@ assert.equal(
   'global reset remains unavailable before the local Recovery agent is connected'
 );
 assert.equal(globalResetConfirmation.disabled, true);
+await user.click(screen.getByRole('button', { name: 'Open backup tool settings' }));
+const backupPanel = screen.getByRole('button', { name: 'Back up or restore team data' });
+assert.equal(backupPanel.getAttribute('aria-expanded'), 'true');
+assert.equal(document.activeElement, backupPanel);
 
-await user.selectOptions(screen.getByLabelText('Pending rejoin recovery batch'), 'rejoin-b');
+await chooseOption('Work to review', /Backup tablet/);
 await user.click(
   screen.getByRole('button', {
     name: 'Approve submitted recovery entry 2026miket::qm1::3314::red',
@@ -521,17 +586,15 @@ await user.click(
   })
 );
 
-const recoveryAgentToken = screen.getByLabelText(
-  'Local recovery agent bearer token'
-) as HTMLInputElement;
+const recoveryAgentToken = screen.getByLabelText('Access key (bearer token)') as HTMLInputElement;
 assert.equal(recoveryAgentToken.type, 'password', 'the recovery-agent token is masked');
-const recoveryAgentNonce = screen.getByLabelText('Local recovery agent nonce') as HTMLInputElement;
+const recoveryAgentNonce = screen.getByLabelText('Connection code (nonce)') as HTMLInputElement;
 assert.equal(recoveryAgentNonce.type, 'password', 'the recovery-agent nonce is masked');
 const connectRecoveryAgentButton = screen.getByRole('button', {
-  name: 'Connect to local recovery agent',
+  name: 'Connect to backup tool',
 }) as HTMLButtonElement;
 assert.equal(connectRecoveryAgentButton.disabled, true);
-await user.type(screen.getByLabelText('Local recovery agent endpoint'), 'http://127.0.0.1:43114');
+await user.type(screen.getByLabelText('Server address (endpoint)'), 'http://127.0.0.1:43114');
 await user.type(recoveryAgentToken, 'one-time-secret');
 await user.type(recoveryAgentNonce, 'one-time-nonce');
 assert.equal(connectRecoveryAgentButton.disabled, false);
@@ -557,28 +620,28 @@ await user.clear(globalResetConfirmation);
 await user.type(globalResetConfirmation, 'Mechanical Mustangs 2026');
 assert.equal(globalResetButton.disabled, false);
 await user.click(globalResetButton);
-await user.click(screen.getByRole('button', { name: 'Check local recovery agent' }));
+await user.click(screen.getByRole('button', { name: 'Check connection' }));
 const createSnapshotButton = screen.getByRole('button', {
-  name: 'Create recovery snapshot labeled unnamed',
+  name: 'Create backup named unnamed',
 }) as HTMLButtonElement;
 assert.equal(createSnapshotButton.disabled, true, 'snapshots require an operator-visible label');
-await user.type(screen.getByLabelText('Snapshot label'), 'Before qualification 12 cleanup');
+await user.type(screen.getByLabelText('Backup name'), 'Before qualification 12 cleanup');
 await user.click(
   screen.getByRole('button', {
-    name: 'Create recovery snapshot labeled Before qualification 12 cleanup',
+    name: 'Create backup named Before qualification 12 cleanup',
   })
 );
 await user.click(
-  screen.getByRole('button', { name: 'Download recovery snapshot Before qualification 12 cleanup' })
+  screen.getByRole('button', { name: 'Download backup Before qualification 12 cleanup' })
 );
 
 const snapshotFile = new File(['{}'], 'portable-recovery.json', { type: 'application/json' });
-await user.upload(screen.getByLabelText('Portable recovery snapshot file'), snapshotFile);
-await screen.findByText('Restore replaces canonical dataset state');
+await user.upload(screen.getByLabelText('Backup file'), snapshotFile);
+await screen.findByRole('heading', { name: 'Restore backup?' });
 const restoreButton = screen.getByRole('button', {
-  name: 'Restore imported snapshot into Mechanical Mustangs 2026',
+  name: 'Restore backup into Mechanical Mustangs 2026',
 }) as HTMLButtonElement;
-const restoreConfirmation = screen.getByLabelText('Type dataset name to authorize restore');
+const restoreConfirmation = screen.getByLabelText('Type the team space name to restore');
 const restoreReason = screen.getByLabelText('Restore reason');
 await user.type(restoreConfirmation, 'Wrong dataset');
 assert.equal(restoreButton.disabled, true, 'a mismatched name cannot authorize restore');
@@ -593,18 +656,18 @@ await user.type(restoreReason, 'Rollback corrupted scouting imports');
 assert.equal(restoreButton.disabled, false);
 await user.click(restoreButton);
 
-await screen.findByText('Automatic safety snapshot failed');
+await screen.findByText('We couldn’t back up the current records');
 const blockedEmergencyRetry = screen.getByRole('button', {
-  name: 'Restore imported snapshot into Mechanical Mustangs 2026',
+  name: 'Restore backup into Mechanical Mustangs 2026',
 }) as HTMLButtonElement;
 assert.equal(
   blockedEmergencyRetry.disabled,
   true,
   'the agent-reported emergency path requires a second acknowledgement'
 );
-await user.click(screen.getByLabelText(/could not create its automatic safety snapshot/i));
+await user.click(screen.getByLabelText(/there’s no new backup/i));
 const emergencyRestoreButton = screen.getByRole('button', {
-  name: 'Restore imported snapshot into Mechanical Mustangs 2026 with emergency override',
+  name: 'Restore backup into Mechanical Mustangs 2026 without a new backup',
 }) as HTMLButtonElement;
 assert.equal(
   emergencyRestoreButton.disabled,
@@ -669,6 +732,68 @@ assert.deepEqual(events, [
 ]);
 
 workspaceView.unmount();
+const ownerView = render(<Harness owner scoutSpace="different-space" />);
+await user.click(screen.getByRole('button', { name: 'Delete records or disconnect devices' }));
+assert.equal(screen.queryByRole('button', { name: 'Open backup tool settings' }), null);
+const ownerConfirmation = screen.getByLabelText(
+  'Type the team space name to disconnect everyone'
+) as HTMLInputElement;
+const ownerReset = screen.getByRole('button', {
+  name: /Disconnect all devices from/,
+}) as HTMLButtonElement;
+assert.equal(ownerConfirmation.disabled, false);
+await user.type(ownerConfirmation, 'Mechanical Mustangs');
+assert.equal(ownerReset.disabled, true);
+await user.type(ownerConfirmation, ' 2026');
+assert.equal(ownerReset.disabled, false);
+await user.clear(ownerConfirmation);
+await user.click(screen.getByRole('button', { name: 'Browse records' }));
+const recordSearch = await screen.findByLabelText('Search team records');
+await user.type(recordSearch, '3314 avery 2026test 14');
+await user.click(screen.getByRole('checkbox', { name: /Team 3314.*Match 14/ }));
+await user.clear(recordSearch);
+assert.ok(screen.getByText('Selected for deletion (1)'));
+await user.type(screen.getByLabelText('Reason for deleting'), 'Duplicate report');
+await user.click(screen.getByLabelText(/I understand this deletes/));
+await user.click(
+  screen.getByRole('button', { name: 'Delete shared records from Mechanical Mustangs 2026' })
+);
+assert.deepEqual(events.pop()?.payload, {
+  targets: 'match-scouting-entry|opaque-4',
+  reason: 'Duplicate report',
+});
+for (const n of [10, 11, 12, 13])
+  await user.click(screen.getByRole('checkbox', { name: new RegExp('Team 3314.*Match ' + n) }));
+await user.click(screen.getByRole('checkbox', { name: /Team 3314.*Match 15/ }));
+assert.ok(screen.getByText('Selected for deletion (6)'));
+await user.click(screen.getByRole('button', { name: 'Device permissions' }));
+assert.equal(screen.queryByText('Make permission code'), null);
+assert.equal(screen.queryByText('Allow managing data'), null);
+assert.ok(screen.getByText('Scouting only (2)'));
+assert.equal(screen.queryByText('This device'), null);
+ownerView.rerender(<Harness owner scoutSpace="dataset-3314" />);
+assert.ok(screen.getByText('This device'));
+await chooseOption('Device to disconnect', /Red 1 tablet.*This device/);
+assert.ok(screen.getByText(/You’re disconnecting this device/));
+await chooseOption('Device to disconnect', /Blue 1 tablet/);
+assert.equal(screen.queryByText(/You’re disconnecting this device/), null);
+await chooseOption('Device to manage', /Blue 1 tablet/);
+await user.click(screen.getByRole('button', { name: 'Allow managing data' }));
+assert.equal(screen.queryByText(/even after you sign out as owner/), null);
+await user.click(screen.getByRole('button', { name: /Red 1 tablet/ }));
+assert.equal(screen.queryByText('Confirm access'), null);
+assert.ok(screen.getByText('Device ID scout-a'));
+await user.click(screen.getByRole('button', { name: 'Allow managing data' }));
+assert.equal(screen.queryByText('Remove permission'), null);
+assert.ok(screen.getByText(/even after you sign out as owner/));
+await chooseOption('Permission duration', /24 hours/);
+await user.click(screen.getByRole('button', { name: 'Confirm access' }));
+assert.deepEqual(events.pop()?.payload, { deviceId: 'scout-a', enabled: true, hours: 24 });
+assert.ok(screen.getByText('Can manage data (1)'));
+await user.click(screen.getByRole('button', { name: 'Remove permission' }));
+assert.ok(screen.getByText('Can manage data (0)'));
+assert.equal(screen.getAllByRole('button', { name: 'Allow managing data' }).length, 1);
+ownerView.unmount();
 events.length = 0;
 const batchPreview = {
   ...initialState.rejoinPreview!,
@@ -706,12 +831,11 @@ const batchView = render(
 );
 await user.click(screen.getByRole('button', { name: 'Select pending entries' }));
 assert.equal(
-  (screen.getByRole('button', { name: 'Approve selected smart merges' }) as HTMLButtonElement)
-    .disabled,
+  (screen.getByRole('button', { name: 'Combine selected entries' }) as HTMLButtonElement).disabled,
   true,
   'batch approval cannot implicitly resolve a selected manual conflict'
 );
-await user.click(screen.getByRole('button', { name: 'Hold selected entries' }));
+await user.click(screen.getByRole('button', { name: 'Save selected entries for later' }));
 assert.deepEqual(
   events.pop()?.payload,
   [
@@ -724,7 +848,7 @@ assert.deepEqual(
 await user.click(
   screen.getByRole('checkbox', { name: 'Select recovery entry 2026miket::qm1::3314::red' })
 );
-await user.click(screen.getByRole('button', { name: 'Approve selected smart merges' }));
+await user.click(screen.getByRole('button', { name: 'Combine selected entries' }));
 assert.deepEqual(
   events.pop()?.payload,
   [
@@ -740,35 +864,34 @@ batchView.rerender(
   />
 );
 assert.equal(
-  (screen.getByRole('button', { name: 'Hold selected entries' }) as HTMLButtonElement).disabled,
+  (screen.getByRole('button', { name: 'Save selected entries for later' }) as HTMLButtonElement)
+    .disabled,
   true,
   'switching batches discards the previous batch selection'
 );
 batchView.unmount();
 events.length = 0;
 const accessView = render(<AccessHarness />);
-const datasetName = screen.getByLabelText('Dataset name');
+const datasetName = screen.getByLabelText('Team space name');
 await user.clear(datasetName);
 await user.type(datasetName, 'Mechanical Mustangs 2026');
 await user.type(screen.getByLabelText('Team number'), '3314');
 await user.clear(screen.getByLabelText('Season'));
 await user.type(screen.getByLabelText('Season'), '2026');
-await user.type(screen.getByLabelText('Recommended Event keys'), '2026miket, 2026oncmp');
-await user.click(screen.getByRole('button', { name: 'Create dataset and access credentials' }));
-const createdArtifact = screen.getByLabelText(
-  'New Team dataset join artifact JSON'
-) as HTMLTextAreaElement;
+await user.type(screen.getByLabelText('Event codes'), '2026miket, 2026oncmp');
+await user.click(screen.getByRole('button', { name: 'Create space and get QR code' }));
+const createdArtifact = screen.getByLabelText('Invite text for scouts') as HTMLTextAreaElement;
 assert.match(createdArtifact.value, /creation-only-secret/);
 assert.ok(
-  screen.getByRole('img', { name: 'New Team dataset join artifact QR code' }),
+  screen.getByRole('img', { name: 'QR code for scouts to join' }),
   'the controller-owned creation artifact is rendered as a QR code'
 );
-await user.click(screen.getByRole('button', { name: 'Copy join artifact' }));
-await user.click(screen.getByRole('button', { name: 'Download join artifact' }));
+await user.click(screen.getByRole('button', { name: 'Copy invite' }));
+await user.click(screen.getByRole('button', { name: 'Download invite' }));
 act(() => clearCreatedAccessArtifact?.());
 await waitFor(() =>
   assert.equal(
-    screen.queryByLabelText('New Team dataset join artifact JSON'),
+    screen.queryByLabelText('Invite text for scouts'),
     null,
     'clearing controller state removes the creation-card secret from the interactive view'
   )

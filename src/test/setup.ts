@@ -47,6 +47,7 @@ function installBrowserMocks() {
     configurable: true,
     writable: true,
     value: {
+      addEventListener: vi.fn(),
       register: vi.fn().mockResolvedValue({
         addEventListener: vi.fn(),
         waiting: null,
