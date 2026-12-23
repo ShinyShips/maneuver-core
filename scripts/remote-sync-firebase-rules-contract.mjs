@@ -16,6 +16,7 @@ import {
 } from 'firebase/auth';
 import {
   Bytes,
+  collection, getDocsFromServer,
   connectFirestoreEmulator,
   deleteDoc,
   doc,
@@ -54,6 +55,7 @@ const vite = await createServer({
   configFile: false,
   logLevel: 'error',
   root: process.cwd(),
+  resolve: { alias: { '@': process.cwd().replaceAll('\\', '/') + '/src' } },
   optimizeDeps: { noDiscovery: true },
   server: { middlewareMode: true },
 });
@@ -91,20 +93,113 @@ try {
     displayName: 'Cross-dataset isolation target',
     operatorDeviceId: 'operator-console',
   });
+  const adminApp = initializeAdminApp({ projectId }, uniqueAppName('admin'));
+  const adminFirestore = getAdminFirestore(adminApp);
+  const adminAuth = getAdminAuth(adminApp);
+  // Owner actions use the operator session alone. Delegation follows the joined device.
+  {
+    const datasetId = crossDataset.datasetId;
+    const access = operatorBackend.ownerAccess;
+    const { createBrowserUtilitiesOperatorService } = await vite.ssrLoadModule(
+      '/src/utilities/browserUtilitiesOperatorService.ts'
+    );
+    const service = createBrowserUtilitiesOperatorService(operatorBackend, 'operator-console');
+    await service.openDataset({ datasetId });
+    assert.equal(service.getCleanupAuthorityState().state, 'ready');
+    assert.deepEqual(await service.listRejoinBatches({ datasetId }), []);
+    const invite = await operatorClient.createJoinCredential({
+      datasetId,
+      operatorDeviceId: 'operator-console',
+    });
+    const scout = createScoutClient(createFirebaseScoutRemoteSyncClient, 'delegated');
+    const deviceId = 'delegated-device';
+    await scout.client.joinDataset({
+      ...admissionCredentialFor(crossDataset, invite),
+      deviceId,
+      deviceDisplayName: 'Delegate',
+    });
+    const grant = doc(scout.firestore, 'datasets', datasetId, 'public_cleanup_devices', deviceId);
+    await assertPermissionDenied(() => setDoc(grant, { deviceId, ownerManaged: true }));
+    const list = () => scout.client.listRejoinRecoveryBatches({ datasetId, deviceId });
+    await assert.rejects(list);
+    await service.setDeviceAccess({
+      datasetId,
+      deviceId,
+      enabled: true,
+      expiresAt: Date.now() + 3600000,
+    });
+    assert.ok((await service.openDataset({ datasetId })).joinedDevices[0].management.expiresAt);
+    // Anchor expiry to the emulator clock, which can lag the Node test process.
+    const grantRef = adminFirestore.doc(grant.path);
+    const granted = await grantRef.get();
+    const expiredAt = granted.updateTime.toMillis() - 1000;
+    const expired = await grantRef.update({ expiresAt: expiredAt });
+    assert.ok(expired.writeTime.toMillis() > expiredAt);
+    assert.equal((await grantRef.get()).get('expiresAt'), expiredAt);
+    await assertPermissionDenied(() =>
+      getDocsFromServer(collection(scout.firestore, 'datasets', datasetId, 'rejoin_recovery_batches'))
+    );
+    assert.equal((await access.list(datasetId)).has(deviceId), false);
+    await access.set(datasetId, deviceId, true, Date.now() + 3600000);
+    await assertPermissionDenied(() => deleteDoc(grant));
+    await scout.client.deprovisionCleanupAuthority({ datasetId, deviceId });
+    await assert.rejects(list);
+    await access.set(datasetId, deviceId, true);
+    assert.ok((await access.list(datasetId)).has(deviceId));
+    await list();
+    const documentType = 'match-scouting-entry';
+    await scout.client.pushDocuments({
+      datasetId,
+      deviceId,
+      documents: ['first', 'second'].map(documentId => ({
+        documentType,
+        documentId,
+        scopeKey: '2026test',
+        tombstone: false,
+        payload: matchScoutingPayload(documentId, { eventKey: '2026test', comments: 'delegation' }),
+      })),
+    });
+    await scout.client.cleanupCanonicalDocuments({
+      datasetId,
+      deviceId,
+      targets: [{ documentType, documentId: 'first' }],
+    });
+    assert.deepEqual((await service.listCleanupRecords(datasetId)).map(row=>row.documentId), ['second']);
+    await access.set(datasetId, deviceId, false);
+    await assertPermissionDenied(() => deleteDoc(grant));
+    await assertPermissionDenied(() =>
+      getDocsFromServer(collection(scout.firestore, 'datasets', datasetId, 'rejoin_recovery_batches'))
+    );
+    await assert.rejects(list);
+    await assertPermissionDenied(() => setDoc(grant, { deviceId, ownerManaged: true }));
+    await service.cleanupCanonicalDocuments({
+      datasetId,
+      reason: 'Owner cleanup',
+      targets: [{ documentType, documentId: 'second' }],
+    });
+    assert.deepEqual(await service.listCleanupRecords(datasetId), []);
+    await service.revokeJoinedDevice({ datasetId, deviceId });
+    await scout.client.deprovisionCleanupAuthority({ datasetId, deviceId });
+    await service.clearSensitiveState();
+    assert.equal(service.getCleanupAuthorityState().state, 'unprovisioned');
+    await assert.rejects(() => access.set(datasetId, deviceId, true));
+  }
   const validCredential = await operatorClient.createJoinCredential({
+    ownerInvite: { recommendedEventKeys: ['2026miket'] },
     datasetId: dataset.datasetId,
     operatorDeviceId: 'operator-console',
   });
 
-  const adminApp = initializeAdminApp({ projectId }, uniqueAppName('admin'));
-  const adminFirestore = getAdminFirestore(adminApp);
-  const adminAuth = getAdminAuth(adminApp);
   const storedCredential = (
     await adminFirestore
       .doc(`datasets/${dataset.datasetId}/credentials/${validCredential.credentialId}`)
       .get()
   ).data();
-  assert.equal(storedCredential?.secret, undefined, 'join secrets must never be stored');
+  assert.equal(storedCredential?.secret, undefined, 'credential records must stay hash-only');
+  const invitePath = ['datasets', dataset.datasetId, 'owner_invites', 'current'];
+  const invite = await operatorBackend.getOwnerInvite(dataset.datasetId);
+  assert.ok(invite?.credential.secret === validCredential.secret);
+  assert.deepEqual(invite.recommendedEventKeys, ['2026miket']);
   assert.match(storedCredential?.secretHash, /^[a-f0-9]{64}$/u);
   const operatorCredentialReference = doc(
     getFirestore(operatorApp),
@@ -121,6 +216,7 @@ try {
   );
 
   const unauthenticated = createRawClient(uniqueAppName('unauthenticated'));
+  await assertPermissionDenied(() => getDoc(doc(unauthenticated.firestore, ...invitePath)));
   await assertPermissionDenied(() =>
     getDoc(doc(unauthenticated.firestore, 'datasets', dataset.datasetId))
   );
@@ -1002,6 +1098,14 @@ try {
     ordinaryIdentity.deviceId
   );
   const revokedDevice = (await getDoc(revokedDeviceReference)).data();
+  await assert.rejects(
+    ordinaryScout.client.pullChanges({
+      datasetId: dataset.datasetId,
+      deviceId: ordinaryIdentity.deviceId,
+      afterCursor: 0,
+    }),
+    /revoked|disconnect/i
+  );
   assert.equal(
     revokedDevice.revocationEventId,
     revocation.event.eventId,
@@ -1376,11 +1480,20 @@ try {
     console.log(`Provider ${kind} admission and null-payload cleanup passed.`);
   }
 
+  await assertPermissionDenied(() => getDoc(doc(ordinaryScout.firestore, ...invitePath)));
+  await assertPermissionDenied(() =>
+    setDoc(doc(ordinaryScout.firestore, ...invitePath), { secret: 'invalid' })
+  );
   const rotatedCredential = await operatorClient.rotateJoinCredential({
+    ownerInvite: {},
     datasetId: dataset.datasetId,
     operatorDeviceId: 'operator-console',
     previousCredentialId: validCredential.credentialId,
   });
+  assert.ok(
+    (await operatorBackend.getOwnerInvite(dataset.datasetId))?.credential.secret ===
+      rotatedCredential.secret
+  );
   const revokedCredentialScout = createScoutClient(
     createFirebaseScoutRemoteSyncClient,
     'revoked-credential'
@@ -1441,6 +1554,7 @@ try {
     'correct-horse-battery-staple'
   );
   await assertPermissionDenied(() => otherOperator.getDatasetHealth(dataset.datasetId));
+  await assertPermissionDenied(() => getDoc(doc(getFirestore(otherOperatorApp), ...invitePath)));
 
   const ownedDatasets = await operatorBackend.listOwnedDatasets();
   assert.deepEqual(
@@ -1642,10 +1756,14 @@ try {
       .get()
   ).data();
   assert.equal(storedResetCredential?.secret, undefined);
+  assert.ok(
+    (await operatorBackend.getOwnerInvite(dataset.datasetId))?.credential.secret ===
+      reset.replacementJoinCredential.secret
+  );
   assert.equal(
     storedResetCredential?.secretHash,
     createHash('sha256').update(reset.replacementJoinCredential.secret).digest('hex'),
-    'global reset must return the one raw replacement secret while persisting only its hash'
+    'global reset keeps the admission credential record hash-only'
   );
   const storedResetEvent = (
     await adminFirestore

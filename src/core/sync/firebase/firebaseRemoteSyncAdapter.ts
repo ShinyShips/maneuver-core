@@ -1,11 +1,16 @@
+import { FirestoreRestoreReviews } from './firestoreRestoreReviews';
+import { FirestoreDatasetVersions } from './firestoreDatasetVersions';
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth, signOut, type Auth } from 'firebase/auth';
 import {
   connectFirestoreEmulator,
   getCountFromServer,
   getDoc,
+  getDocFromServer,
   getDocs,
+  getDocsFromServer,
   getFirestore,
+  initializeFirestore,
   limit,
   orderBy,
   query,
@@ -16,6 +21,7 @@ import {
 } from 'firebase/firestore';
 import type {
   CanonicalSyncChange,
+  CanonicalSyncDocument,
   CleanupAuthorityGrant,
   CleanupCanonicalDocumentsInput,
   CleanupCanonicalDocumentsResult,
@@ -85,14 +91,21 @@ import type { FirebaseRemoteSyncConfig } from './remoteSyncFirebaseConfig';
 import type { ServerLocalSnapshotStore } from './serverLocalSnapshotStore';
 import { FirebaseAuthenticatedAccess, isPermissionDenied } from './firebaseAuthenticatedAccess';
 import {
+  activeVersion,
   canonicalDocumentsCollection,
   changesCollection,
   cursorRef,
+  membershipRef,
   datasetEventRef,
   datasetRef,
   deviceRef,
+  accessRef,
+  accessEpoch,
+  deviceAtEpoch,
   devicesCollection,
   fromFirestoreCanonicalChange,
+  fromFirestoreCanonicalDocument,
+  type FirestoreCanonicalDocumentRecord,
   publicCleanupDevicesCollection,
   sharedCleanupEventRef,
   sharedCleanupEventsCollection,
@@ -103,6 +116,8 @@ import {
   type FirestoreCursorMetadata,
 } from './firestoreDatasetContext';
 
+import { MATCH_UPLOAD_BATCH_SIZE } from '../matchUpload';
+
 const connectedEmulators = new Set<string>();
 const connectedAuthEmulators = new Set<string>();
 const JOINED_FIRESTORE_DESTRUCTIVE_ITEM_LIMIT = 5;
@@ -112,6 +127,27 @@ export function createFirebaseScoutRemoteSyncClient(
   config: FirebaseRemoteSyncConfig
 ): ScoutRemoteSyncClient {
   return createScoutRemoteSyncClientFacade(new FirebaseRemoteSyncAdapter(config, 'scout'));
+}
+
+export function createOwnerMaintenanceClient(config: FirebaseRemoteSyncConfig) {
+  const {
+    listCleanupRecords,
+    cleanupCanonicalDocuments,
+    revokeJoinedDevice,
+    listRejoinRecoveryBatches,
+    previewRejoinRecoveryBatch,
+    reviewRejoinRecoveryBatch,
+    reconsiderRejectedRejoinEntries,
+  } = createCleanupDeviceClientFacade(new FirebaseRemoteSyncAdapter(config, 'operator'));
+  return {
+    listCleanupRecords,
+    cleanupCanonicalDocuments,
+    revokeJoinedDevice,
+    listRejoinRecoveryBatches,
+    previewRejoinRecoveryBatch,
+    reviewRejoinRecoveryBatch,
+    reconsiderRejectedRejoinEntries,
+  };
 }
 
 export function createFirebaseCleanupDeviceClient(
@@ -156,6 +192,8 @@ function createScoutRemoteSyncClientFacade(
 ): ScoutRemoteSyncClient {
   return {
     joinDataset: input => implementation.joinDataset(input),
+    submitRestoreEdit: (datasetId, deviceId, edit) =>
+      implementation.reviews.submit(datasetId, deviceId, edit),
     pushDocuments: input => implementation.pushDocuments(input),
     pullChanges: input => implementation.pullChanges(input),
     submitRejoinRecoveryBatch: input => implementation.submitRejoinRecoveryBatch(input),
@@ -177,6 +215,9 @@ function createCleanupDeviceClientFacade(
   implementation: FirebaseRemoteSyncAdapter
 ): CleanupDeviceClient {
   return {
+    reviews: implementation.reviews,
+    captureBackup: datasetId => implementation.captureBackup(datasetId),
+    listCleanupRecords: datasetId => implementation.listCleanupRecords(datasetId),
     provisionCleanupAuthority: input => implementation.provisionCleanupAuthority(input),
     deprovisionCleanupAuthority: input => implementation.deprovisionCleanupAuthority(input),
     revokeJoinedDevice: input => implementation.revokeJoinedDevice(input),
@@ -238,18 +279,28 @@ class FirebaseRemoteSyncAdapter
   private readonly firestore: Firestore;
   private readonly authenticatedAccess: FirebaseAuthenticatedAccess;
   private readonly officialSyncProtocol: OfficialSyncProtocol;
+  readonly reviews: FirestoreRestoreReviews;
+  private readonly pulledVersions = new Map<string, string | null>();
 
   constructor(
     config: FirebaseRemoteSyncConfig,
     clientKind: 'scout' | 'operator' | 'server-local',
     private readonly serverLocalCapability?: FirebaseServerLocalCapability
   ) {
+    if (!import.meta.env.DEV && (config.authEmulator || config.firestoreEmulator)) {
+      throw new Error('Test databases are only available in development.');
+    }
     const appName =
       config.appName ?? `maneuver-remote-sync-${clientKind}-${config.firebase.projectId}`;
-    this.app =
-      getApps().find(app => app.name === appName) ?? initializeApp(config.firebase, appName);
+    const existingApp = getApps().find(app => app.name === appName);
+    this.app = existingApp ?? initializeApp(config.firebase, appName);
     this.auth = getAuth(this.app);
-    this.firestore = getFirestore(this.app);
+    // WebKit can buffer the local emulator's streaming responses until the channel closes.
+    this.firestore =
+      config.firestoreEmulator && typeof window !== 'undefined' && !existingApp
+        ? initializeFirestore(this.app, { experimentalForceLongPolling: true })
+        : getFirestore(this.app);
+    this.reviews = new FirestoreRestoreReviews(this.firestore);
 
     if (config.authEmulator) {
       const emulatorKey = `${this.app.name}:${config.authEmulator.host}:${config.authEmulator.port}`;
@@ -280,10 +331,10 @@ class FirebaseRemoteSyncAdapter
     this.authenticatedAccess = new FirebaseAuthenticatedAccess(this.auth, this.firestore);
 
     this.officialSyncProtocol = new OfficialSyncProtocol(
-      new FirestoreCanonicalDocumentCommitStore(this.firestore),
+      new FirestoreCanonicalDocumentCommitStore(this.firestore, this.pulledVersions),
       new FirestoreTeamDatasetMembershipStore(this.firestore),
       new FirestoreCleanupProtocolStore(this.firestore, this.auth),
-      new FirestoreRejoinRecoveryProtocolStore(this.firestore),
+      new FirestoreRejoinRecoveryProtocolStore(this.firestore, this.auth),
       {
         ...(this.serverLocalCapability
           ? {
@@ -324,6 +375,23 @@ class FirebaseRemoteSyncAdapter
 
   async revokeJoinedDevice(input: RevokeJoinedDeviceInput): Promise<RevokeJoinedDeviceResult> {
     return this.officialSyncProtocol.revokeJoinedDevice(input);
+  }
+
+  captureBackup(datasetId: string) {
+    return new FirestoreDatasetVersions(this.firestore).capture(datasetId);
+  }
+
+  async listCleanupRecords(datasetId: string): Promise<CanonicalSyncDocument[]> {
+    const cursorSnapshot = await getDocFromServer(cursorRef(this.firestore, datasetId));
+    const snapshot = await getDocsFromServer(
+      query(
+        canonicalDocumentsCollection(this.firestore, datasetId, activeVersion(cursorSnapshot)),
+        where('tombstone', '==', false)
+      )
+    );
+    return snapshot.docs.map(doc =>
+      fromFirestoreCanonicalDocument(doc.data() as FirestoreCanonicalDocumentRecord<unknown>)
+    );
   }
 
   async cleanupCanonicalDocuments(
@@ -442,11 +510,12 @@ class FirebaseRemoteSyncAdapter
   async pushDocuments<TPayload = unknown>(
     input: PushDocumentsInput<TPayload>
   ): Promise<PushDocumentsResult<TPayload>> {
-    // Keep revoked-device behavior deterministic even though Firestore correctly blocks the
-    // revoked member from reading the cursor and Canonical collections used by the transaction.
-    // The transaction still performs its own authoritative membership check after this UX
-    // preflight, so a concurrent revocation cannot authorize a write.
-    await assertJoinedDevice(this.firestore, input.datasetId, input.deviceId);
+    // Anonymous writes already read the device and protected cursor in the transaction.
+    // Diagnose revocation on denial instead of reading the device and epoch twice.
+    const anonymous = this.auth.currentUser?.isAnonymous;
+    if (!anonymous || input.documents.length === 0) {
+      await assertJoinedDevice(this.firestore, input.datasetId, input.deviceId);
+    }
 
     if (input.documents.length === 0) {
       return this.officialSyncProtocol.pushDocuments(input);
@@ -465,24 +534,34 @@ class FirebaseRemoteSyncAdapter
 
     const committed: PushDocumentsResult<TPayload>['committed'] = [];
     let cursor = 0;
-    for (const document of input.documents) {
+    const size = input.documents.every(d => d.documentType === 'match-scouting-entry')
+      ? MATCH_UPLOAD_BATCH_SIZE
+      : 1;
+    for (let offset = 0; offset < input.documents.length; offset += size) {
+      const documents = input.documents.slice(offset, offset + size);
+      const document = documents[0]!;
       const request = {
         datasetId: input.datasetId,
         deviceId: input.deviceId,
-        documents: [document],
+        documents,
         unboundScoutProfileIds: input.unboundScoutProfileIds,
       };
-      const result = await this.officialSyncProtocol.pushDocuments<TPayload>(request).catch(error => {
-        // Rules can reject a stale cursor/change write before Firestore reports
-        // contention. Re-read once under the same authority and claim guard so
-        // the protocol can identify the winner. A genuine denial still fails.
-        if (
-          document.documentType !== 'scout-profile' ||
-          !input.unboundScoutProfileIds?.includes(document.documentId) ||
-          !isPermissionDenied(error)
-        ) throw error;
-        return this.officialSyncProtocol.pushDocuments<TPayload>(request);
-      });
+      const result = await this.officialSyncProtocol
+        .pushDocuments<TPayload>(request)
+        .catch(async error => {
+          if (!isPermissionDenied(error)) throw error;
+          if (anonymous) await assertJoinedDevice(this.firestore, input.datasetId, input.deviceId);
+          // Rules can reject a stale cursor/change write before Firestore reports
+          // contention. Re-read once under the same authority and claim guard so
+          // the protocol can identify the winner. A genuine denial still fails.
+          if (
+            document.documentType !== 'scout-profile' ||
+            !input.unboundScoutProfileIds?.includes(document.documentId)
+          )
+            throw error;
+          return this.officialSyncProtocol.pushDocuments<TPayload>(request);
+        });
+      if (input.documents.length === 1) return result;
       committed.push(...result.committed);
       cursor = result.cursor;
     }
@@ -582,12 +661,32 @@ class FirebaseRemoteSyncAdapter
   async pullChanges<TPayload = unknown>(
     input: PullChangesInput
   ): Promise<PullChangesResult<TPayload>> {
-    await assertJoinedDevice(this.firestore, input.datasetId, input.deviceId);
+    const { datasetId, deviceId } = input;
+    const user = this.auth.currentUser;
+    if (user?.isAnonymous) {
+      // The server enforces revocation and access epoch on every cursor read.
+      // Verify the binding separately so an old device cannot reuse a rejoined session.
+      const membership = await getDocFromServer(membershipRef(this.firestore, datasetId, user.uid));
+      if (membership.data()?.deviceId !== deviceId) {
+        await assertJoinedDevice(this.firestore, datasetId, deviceId);
+        throw new RemoteSyncDeviceNotJoinedError(datasetId, deviceId);
+      }
+    } else {
+      await assertJoinedDevice(this.firestore, datasetId, deviceId);
+    }
     const pageSize = input.pageSize ?? 100;
-    const cursorSnapshot = await getDoc(cursorRef(this.firestore, input.datasetId));
+    const cursorSnapshot = await getDocFromServer(cursorRef(this.firestore, datasetId)).catch(
+      async error => {
+        if (user?.isAnonymous && isPermissionDenied(error)) {
+          await assertJoinedDevice(this.firestore, datasetId, deviceId);
+        }
+        throw error;
+      }
+    );
     const publishedCursor =
       (cursorSnapshot.data() as FirestoreCursorMetadata | undefined)?.currentCursor ?? 0;
     if (publishedCursor <= input.afterCursor) {
+      this.pulledVersions.set(input.datasetId, activeVersion(cursorSnapshot));
       return {
         changes: [],
         nextCursor: input.afterCursor,
@@ -595,13 +694,14 @@ class FirebaseRemoteSyncAdapter
       };
     }
     const changesQuery = query(
-      changesCollection(this.firestore, input.datasetId),
+      changesCollection(this.firestore, input.datasetId, activeVersion(cursorSnapshot)),
       where('cursor', '>', input.afterCursor),
       where('cursor', '<=', publishedCursor),
       orderBy('cursor', 'asc'),
       limit(pageSize + 1)
     );
-    const snapshot = await getDocs(changesQuery);
+    const snapshot = await getDocsFromServer(changesQuery);
+    this.pulledVersions.set(input.datasetId, activeVersion(cursorSnapshot));
     const changes = snapshot.docs
       .slice(0, pageSize)
       .map(changeDocument =>
@@ -619,17 +719,25 @@ class FirebaseRemoteSyncAdapter
   async getDatasetHealth(datasetId: string): Promise<DatasetHealth> {
     await assertDatasetExists(this.firestore, datasetId);
 
-    const [documentCount, deviceCount, cursorSnapshot] = await Promise.all([
-      getCountFromServer(canonicalDocumentsCollection(this.firestore, datasetId)),
-      getCountFromServer(devicesCollection(this.firestore, datasetId)),
-      getDoc(cursorRef(this.firestore, datasetId)),
+    const cursorSnapshot = await getDocFromServer(cursorRef(this.firestore, datasetId));
+    const [documentCount, devices, marker] = await Promise.all([
+      getCountFromServer(
+        query(
+          canonicalDocumentsCollection(this.firestore, datasetId, activeVersion(cursorSnapshot)),
+          where('tombstone', '==', false)
+        )
+      ),
+      getDocsFromServer(devicesCollection(this.firestore, datasetId)),
+      getDocFromServer(accessRef(this.firestore, datasetId)),
     ]);
     const cursorMetadata = cursorSnapshot.data() as FirestoreCursorMetadata | undefined;
 
     return {
       datasetId,
       documentCount: documentCount.data().count,
-      deviceCount: deviceCount.data().count,
+      deviceCount: devices.docs.filter(
+        row => deviceAtEpoch(row, accessEpoch(marker)).revokedAt === undefined
+      ).length,
       currentCursor: cursorMetadata?.currentCursor ?? 0,
       queueHealth: {
         state: 'idle',
@@ -644,28 +752,34 @@ class FirebaseRemoteSyncAdapter
   ): Promise<JoinedDatasetOverview> {
     await assertJoinedDevice(this.firestore, input.datasetId, input.deviceId);
 
+    const cursorSnapshot = await getDocFromServer(cursorRef(this.firestore, input.datasetId));
     const [
       datasetSnapshot,
       documentCount,
-      cursorSnapshot,
       latestChanges,
       deviceSnapshots,
+      accessSnapshot,
       cleanupCapabilitySnapshots,
       sharedCleanupEventSnapshots,
       sharedDeviceRevocationEventSnapshots,
       sharedRestoreEventSnapshots,
     ] = await Promise.all([
       getDoc(datasetRef(this.firestore, input.datasetId)),
-      getCountFromServer(canonicalDocumentsCollection(this.firestore, input.datasetId)),
-      getDoc(cursorRef(this.firestore, input.datasetId)),
+      getCountFromServer(
+        query(
+          canonicalDocumentsCollection(this.firestore, input.datasetId, activeVersion(cursorSnapshot)),
+          where('tombstone', '==', false)
+        )
+      ),
       getDocs(
         query(
-          changesCollection(this.firestore, input.datasetId),
+          changesCollection(this.firestore, input.datasetId, activeVersion(cursorSnapshot)),
           orderBy('cursor', 'desc'),
           limit(1)
         )
       ),
       getDocs(devicesCollection(this.firestore, input.datasetId)),
+      getDoc(accessRef(this.firestore, input.datasetId)),
       getDocs(publicCleanupDevicesCollection(this.firestore, input.datasetId)),
       getDocs(sharedCleanupEventsCollection(this.firestore, input.datasetId)),
       getDocs(sharedDeviceRevocationEventsCollection(this.firestore, input.datasetId)),
@@ -678,7 +792,9 @@ class FirebaseRemoteSyncAdapter
       dataset,
       documentCount: documentCount.data().count,
       currentCursor: cursorMetadata?.currentCursor ?? 0,
-      devices: deviceSnapshots.docs.map(snapshot => snapshot.data() as JoinedDeviceIdentity),
+      devices: deviceSnapshots.docs.map(snapshot =>
+        deviceAtEpoch(snapshot, accessEpoch(accessSnapshot))
+      ),
       cleanupCapabilities: cleanupCapabilitySnapshots.docs.map(
         snapshot => snapshot.data() as CleanupCapabilityProjection
       ),
@@ -720,21 +836,25 @@ async function assertJoinedDevice(
   datasetId: string,
   deviceId: string
 ): Promise<JoinedDeviceIdentity> {
-  const snapshot = await getDoc(deviceRef(firestore, datasetId, deviceId));
+  const [snapshot, marker] = await Promise.all([
+    getDoc(deviceRef(firestore, datasetId, deviceId)),
+    getDoc(accessRef(firestore, datasetId)),
+  ]);
 
-  return assertJoinedDeviceSnapshot(snapshot, datasetId, deviceId);
+  return assertJoinedDeviceSnapshot(snapshot, datasetId, deviceId, accessEpoch(marker));
 }
 
 function assertJoinedDeviceSnapshot(
   snapshot: DocumentSnapshot,
   datasetId: string,
-  deviceId: string
+  deviceId: string,
+  epoch: number
 ): JoinedDeviceIdentity {
   if (!snapshot.exists()) {
     throw new RemoteSyncDeviceNotJoinedError(datasetId, deviceId);
   }
 
-  const identity = snapshot.data() as JoinedDeviceIdentity;
+  const identity = deviceAtEpoch(snapshot, epoch);
 
   if (identity.revokedAt !== undefined) {
     throw new RemoteSyncDeviceRevokedError(datasetId, deviceId);

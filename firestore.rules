@@ -26,14 +26,14 @@ service cloud.firestore {
     }
 
     function isDatasetOperator(datasetId) {
-      return signedIn()
+      return isNonAnonymousUser()
         && exists(operatorPath(datasetId))
         && get(operatorPath(datasetId)).data.uid == request.auth.uid
         && get(operatorPath(datasetId)).data.role == 'owner';
     }
 
     function isDatasetOperatorAfter(datasetId) {
-      return signedIn()
+      return isNonAnonymousUser()
         && existsAfter(operatorPath(datasetId))
         && getAfter(operatorPath(datasetId)).data.uid == request.auth.uid
         && getAfter(operatorPath(datasetId)).data.role == 'owner';
@@ -45,6 +45,19 @@ service cloud.firestore {
 
     function devicePath(datasetId, deviceId) {
       return /databases/$(database)/documents/datasets/$(datasetId)/devices/$(deviceId);
+    }
+
+    function accessPath(datasetId) {
+      return /databases/$(database)/documents/datasets/$(datasetId)/metadata/access;
+    }
+
+    function currentAccess(datasetId,data) {
+      return data.get('accessEpoch',0) == (exists(accessPath(datasetId)) ? get(accessPath(datasetId)).data.epoch : 0);
+    }
+
+    function disconnected(datasetId,deviceId) {
+      let device = get(devicePath(datasetId,deviceId)).data;
+      return 'revokedAt' in device || !currentAccess(datasetId,device);
     }
 
     function isActiveMember(datasetId) {
@@ -63,6 +76,7 @@ service cloud.firestore {
       return device.datasetId == datasetId
         && device.deviceId == deviceId
         && device.authUid == request.auth.uid
+        && currentAccess(datasetId,device)
         && !('revokedAt' in device);
     }
 
@@ -76,34 +90,33 @@ service cloud.firestore {
         && get(membershipPath(datasetId)).data.deviceId == deviceId;
     }
 
-    function hasCleanupAuthority(datasetId) {
-      return signedIn()
-        && exists(membershipPath(datasetId))
-        && existingMemberHasCleanupAuthority(datasetId);
+    function isSpaceOwner(datasetId) {
+      return isNonAnonymousUser() && isDatasetOperator(datasetId);
     }
 
-    function existingMemberHasCleanupAuthority(datasetId) {
-      let membership = get(membershipPath(datasetId)).data;
-      let device = get(devicePath(datasetId, membership.deviceId)).data;
-      let capability = get(/databases/$(database)/documents/datasets/$(datasetId)/public_cleanup_devices/$(membership.deviceId)).data;
-      let claim = get(/databases/$(database)/documents/datasets/$(datasetId)/cleanup_authority_claims/$(membership.deviceId)).data;
-      let credential = get(/databases/$(database)/documents/datasets/$(datasetId)/cleanup_credentials/$(claim.credentialId)).data;
-      return membership.datasetId == datasetId
-        && membership.uid == request.auth.uid
-        && device.datasetId == datasetId
-        && device.deviceId == membership.deviceId
-        && device.authUid == request.auth.uid
-        && !('revokedAt' in device)
-        && capability.deviceId == membership.deviceId
+    function hasCleanupAuthority(datasetId) {
+      return isSpaceOwner(datasetId)
+        || (isActiveMember(datasetId) && memberCanManage(datasetId, memberDeviceId(datasetId)));
+    }
+
+    function memberCanManage(datasetId, deviceId) {
+      let capability = get(/databases/$(database)/documents/datasets/$(datasetId)/public_cleanup_devices/$(deviceId)).data;
+      return capability.deviceId == deviceId
         && !('revokedAt' in capability)
-        && (!('expiresAt' in capability)
-          || capability.expiresAt > request.time.toMillis())
-        && claim.datasetId == datasetId
+        && (!('expiresAt' in capability) || capability.expiresAt > request.time.toMillis())
+        && (capability.get('ownerManaged', false) == true || legacyGrant(datasetId, deviceId));
+    }
+
+    function legacyGrant(datasetId, deviceId) {
+      let claim = get(/databases/$(database)/documents/datasets/$(datasetId)/cleanup_authority_claims/$(deviceId)).data;
+      let credential = get(/databases/$(database)/documents/datasets/$(datasetId)/cleanup_credentials/$(claim.credentialId)).data;
+      return claim.datasetId == datasetId
         && claim.uid == request.auth.uid
-        && claim.deviceId == membership.deviceId
+        && claim.deviceId == deviceId
         && credential.datasetId == datasetId
         && credential.credentialId == claim.credentialId
         && credential.credentialKind == 'cleanup'
+        && currentAccess(datasetId,credential)
         && credentialIsActive(credential);
     }
 
@@ -139,6 +152,7 @@ service cloud.firestore {
         && credential.datasetId == datasetId
         && credential.credentialId == proof.credentialId
         && credential.credentialKind == 'join'
+        && currentAccess(datasetId,credential)
         && credentialIsActive(credential)
         && credential.secretHash
           == hashing.sha256(proof.credentialSecret.toUtf8()).toHexString().lower();
@@ -162,6 +176,7 @@ service cloud.firestore {
         && credential.datasetId == datasetId
         && credential.credentialId == proof.credentialId
         && credential.credentialKind == 'cleanup'
+        && currentAccess(datasetId,credential)
         && credentialIsActive(credential)
         && credential.secretHash
           == hashing.sha256(proof.credentialSecret.toUtf8()).toHexString().lower();
@@ -206,8 +221,9 @@ service cloud.firestore {
     function validDataset(data, datasetId) {
       return data.keys().hasOnly([
           'datasetId', 'displayName', 'teamNumber', 'season', 'createdAt',
-          'createdByDeviceId', 'ownerUid'
+          'createdByDeviceId', 'ownerUid', 'importPending', 'importKey'
         ])
+        && ((!('importPending' in data) && !('importKey' in data)) || (data.importPending == true && data.importKey is string))
         && data.datasetId == datasetId
         && data.displayName is string
         && data.displayName.size() > 0
@@ -220,7 +236,7 @@ service cloud.firestore {
     function validDevice(data, datasetId, deviceId) {
       return data.keys().hasOnly([
           'datasetId', 'deviceId', 'displayName', 'joinedAt', 'authUid', 'revokedAt',
-          'revocationEventId'
+          'revocationEventId','accessEpoch'
         ])
         && data.datasetId == datasetId
         && data.deviceId == deviceId
@@ -361,7 +377,24 @@ service cloud.firestore {
         && before.document.payload == document.payload;
     }
 
-    function validAuthoritativeReplacement(datasetId, data) {
+    function restoreReviewPath(datasetId, group, entry) {
+      return /databases/$(database)/documents/datasets/$(datasetId)/versions/$(group)/restore_reviews/$(entry);
+    }
+
+    function matchesRestoreDecision(datasetId, marker, record) {
+      let path = restoreReviewPath(datasetId, marker.sourceId, marker.entryId);
+      let before = get(path).data;
+      let after = getAfter(path).data;
+      return before.state == 'pending' && after.state == 'accepted'
+        && after.decidedBy == record.updatedByDeviceId && after.decidedAt == record.updatedAt
+        && before.proposed.documentType == record.documentType
+        && before.proposed.documentId == record.documentId
+        && before.proposed.get('scopeKey', null) == record.get('scopeKey', null)
+        && before.proposed.tombstone == record.tombstone
+        && before.proposed.payload == record.payload;
+    }
+
+    function validAuthoritativeReplacement(datasetId, data, staging) {
       let marker = data.get('authoritativeReplacement', null);
       return !('authoritativeReplacement' in data) || (
         marker is map
@@ -369,7 +402,11 @@ service cloud.firestore {
         && (
           (marker.kind == 'restore'
             && marker.keys().hasOnly(['kind', 'sourceId'])
-            && isServerLocal())
+            && (staging || isServerLocal()))
+          || (marker.kind == 'restore-review'
+            && marker.keys().hasOnly(['kind','sourceId','entryId'])
+            && marker.entryId is string && marker.entryId.size() > 0
+            && matchesRestoreDecision(datasetId, marker, data.document))
           || (marker.kind == 'rejoin-review'
             && marker.keys().hasOnly(['kind', 'sourceId', 'entryId'])
             && marker.entryId is string && marker.entryId.size() > 0
@@ -378,7 +415,7 @@ service cloud.firestore {
       );
     }
 
-    function validChange(data, datasetId) {
+    function validChange(data, datasetId, staging) {
       return data.keys().hasOnly([
           'datasetId', 'cursor', 'documentId', 'documentType', 'revision',
           'changedAt', 'operation', 'cleanupEventId', 'authoritativeReplacement', 'document'
@@ -395,7 +432,7 @@ service cloud.firestore {
         && data.changedAt is number
         && data.operation in ['upsert', 'tombstone']
         && (!('cleanupEventId' in data) || data.cleanupEventId is string)
-        && validAuthoritativeReplacement(datasetId, data)
+        && validAuthoritativeReplacement(datasetId, data, staging)
         // Member writes must exactly match the paired canonical document, whose
         // write rule validates its payload once. Server-local standalone history
         // writes still need the full validation here.
@@ -452,7 +489,9 @@ service cloud.firestore {
           && !('cleanupEventId' in data)
         ) || (
           data.operation == 'tombstone'
-          && cleanupChangeHasPairedEvent(datasetId, data)
+          // The immutable paired decision audits a reviewed deletion.
+          && (data.get('authoritativeReplacement', {}).get('kind', '') == 'restore-review'
+            || cleanupChangeHasPairedEvent(datasetId, data))
         );
     }
 
@@ -465,11 +504,17 @@ service cloud.firestore {
     }
 
     function canonicalPathForChange(datasetId, data) {
-      return /databases/$(database)/documents/datasets/$(datasetId)/documents/$(data.documentType + '_' + data.documentId);
+      let version = liveVersion(datasetId);
+      return version == null
+        ? /databases/$(database)/documents/datasets/$(datasetId)/documents/$(data.documentType + '_' + data.documentId)
+        : /databases/$(database)/documents/datasets/$(datasetId)/versions/$(version)/documents/$(data.documentType + '_' + data.documentId);
     }
 
     function changePath(datasetId, cursor) {
-      return /databases/$(database)/documents/datasets/$(datasetId)/document_changes/$(cursor);
+      let version = liveVersion(datasetId);
+      return version == null
+        ? /databases/$(database)/documents/datasets/$(datasetId)/document_changes/$(cursor)
+        : /databases/$(database)/documents/datasets/$(datasetId)/versions/$(version)/document_changes/$(cursor);
     }
 
     function canonicalMatchesChange(canonical, change) {
@@ -500,7 +545,7 @@ service cloud.firestore {
 
     function validMemberCursorPublication(datasetId, data) {
       let previousCursor = get(cursorPath(datasetId)).data.currentCursor;
-      let finalChangePath = /databases/$(database)/documents/datasets/$(datasetId)/document_changes/$(data.currentCursor);
+      let finalChangePath = changePath(datasetId, data.currentCursor);
       return hasNoDatasetMutationLock(datasetId)
         && data.currentCursor > previousCursor
         && data.currentCursor <= previousCursor + 500
@@ -514,27 +559,25 @@ service cloud.firestore {
 
     function memberOwnsCanonicalWrite(datasetId, data) {
       return hasNoDatasetMutationLock(datasetId)
-        && isActiveMember(datasetId)
-        && data.updatedByDeviceId == memberDeviceId(datasetId)
         && clientEventTimeIsFresh(data.updatedAt)
-        && (!data.tombstone || hasCleanupAuthority(datasetId));
+        && ((data.updatedByDeviceId == 'team-owner' && isSpaceOwner(datasetId))
+          || (isActiveMember(datasetId)
+            && data.updatedByDeviceId == memberDeviceId(datasetId)
+            && (!data.tombstone || memberCanManage(datasetId, data.updatedByDeviceId))));
     }
 
     function memberOwnsChange(datasetId, data) {
-      return hasNoDatasetMutationLock(datasetId)
-        && isActiveMember(datasetId)
-        && data.document.updatedByDeviceId == memberDeviceId(datasetId)
-        && clientEventTimeIsFresh(data.document.updatedAt)
-        && (!data.document.tombstone || hasCleanupAuthority(datasetId));
+      return memberOwnsCanonicalWrite(datasetId, data.document);
     }
 
     function cleanupActorMatchesMember(datasetId, data) {
       return hasNoDatasetMutationLock(datasetId)
-        && hasCleanupAuthority(datasetId)
-        && data.actorDeviceId == memberDeviceId(datasetId)
         && clientEventTimeIsFresh(data.occurredAt)
-        && data.actorDisplayName
-          == get(devicePath(datasetId, memberDeviceId(datasetId))).data.displayName;
+        && ((data.actorDeviceId == 'team-owner' && data.actorDisplayName == 'Team owner'
+            && isSpaceOwner(datasetId))
+          || (isActiveMember(datasetId) && data.actorDeviceId == memberDeviceId(datasetId)
+            && memberCanManage(datasetId, data.actorDeviceId)
+            && data.actorDisplayName == get(devicePath(datasetId, data.actorDeviceId)).data.displayName));
     }
 
     function validDeviceRevocationEvent(datasetId, eventId, data) {
@@ -725,7 +768,7 @@ service cloud.firestore {
     }
 
     function importedRejoinEntryIsPublished(datasetId, data) {
-      let canonicalPath = /databases/$(database)/documents/datasets/$(datasetId)/documents/$(data.document.documentType + '_' + data.document.documentId);
+      let canonicalPath = canonicalPathForChange(datasetId, data.document);
       let canonical = getAfter(canonicalPath).data;
       return existsAfter(canonicalPath)
         && canonical.datasetId == datasetId
@@ -754,11 +797,25 @@ service cloud.firestore {
       allow update: if (isServerLocal() || isDatasetOperator(datasetId))
         && validDataset(request.resource.data, datasetId)
         && request.resource.data.ownerUid == resource.data.ownerUid
+        && (resource.data.get('importKey','') != 'discarding' || request.resource.data.get('importKey','') == 'discarding')
+        && (request.resource.data.get('importPending', false) == resource.data.get('importPending', false)
+          || (resource.data.get('importPending', false) && liveVersion(datasetId) == null
+            && getAfter(cursorPath(datasetId)).data.get('activeVersion', null) != null))
         && (isServerLocal() || hasNoDatasetMutationLock(datasetId));
-      allow delete: if isServerLocal();
+      allow delete: if isServerLocal() || (discardingImport(datasetId)
+        && !existsAfter(cursorPath(datasetId))
+        && !existsAfter(/databases/$(database)/documents/datasets/$(datasetId)/operators/$(request.auth.uid)));
+    }
+
+    function discardingImport(datasetId) {
+      let path = /databases/$(database)/documents/datasets/$(datasetId);
+      return isSpaceOwner(datasetId) && get(path).data.ownerUid == request.auth.uid
+        && get(path).data.get('importPending',false) && get(path).data.importKey == 'discarding'
+        && liveVersion(datasetId) == null && !existsAfter(path);
     }
 
     match /datasets/{datasetId}/operators/{uid} {
+      allow delete: if uid == request.auth.uid && discardingImport(datasetId);
       allow read: if isServerLocal() || isDatasetOperator(datasetId);
       allow create: if (isNonAnonymousUser() || isServerLocal())
         && request.resource.data.keys().hasOnly(['datasetId', 'uid', 'role', 'createdAt'])
@@ -776,8 +833,8 @@ service cloud.firestore {
 
     match /datasets/{datasetId}/memberships/{uid} {
       allow get: if isServerLocal()
-        || isDatasetOperator(datasetId)
-        || (signedIn() && request.auth.uid == uid);
+        || (signedIn() && request.auth.uid == uid)
+        || isDatasetOperator(datasetId);
       allow list: if isServerLocal() || isDatasetOperator(datasetId);
       allow create: if isAnonymousUser()
         && hasNoDatasetMutationLock(datasetId)
@@ -802,7 +859,7 @@ service cloud.firestore {
             == get(/databases/$(database)/documents/datasets/$(datasetId)/join_proofs/$(uid)).data.createdAt
           && resource.data.deviceId != request.resource.data.deviceId
           && exists(devicePath(datasetId, resource.data.deviceId))
-          && get(devicePath(datasetId, resource.data.deviceId)).data.revokedAt is number
+          && disconnected(datasetId, resource.data.deviceId)
           && validJoinProof(datasetId, uid, request.resource.data.deviceId)
           && getAfter(devicePath(datasetId, request.resource.data.deviceId)).data.authUid == uid
         ) || isServerLocal();
@@ -834,7 +891,8 @@ service cloud.firestore {
         || isDatasetOperator(datasetId)
         || isOwnBoundDevice(datasetId, deviceId)
         || isActiveMember(datasetId);
-      allow create: if isAnonymousUser()
+      allow create: if deviceId != 'team-owner' && isAnonymousUser()
+        && currentAccess(datasetId,request.resource.data)
         && validDevice(request.resource.data, datasetId, deviceId)
         && !('revokedAt' in request.resource.data)
         && !('revocationEventId' in request.resource.data)
@@ -861,14 +919,39 @@ service cloud.firestore {
       allow delete: if isServerLocal();
     }
 
+    match /datasets/{datasetId}/owner_invites/current {
+      function ownsSpace() {
+        return isNonAnonymousUser() && isDatasetOperator(datasetId)
+          && get(/databases/$(database)/documents/datasets/$(datasetId)).data.ownerUid == request.auth.uid;
+      }
+      function newInvite(data) {
+        let path = /databases/$(database)/documents/datasets/$(datasetId)/credentials/$(data.credentialId);
+        return data.keys().hasOnly(['credentialId', 'secret', 'eventKeys'])
+          && data.credentialId is string && data.secret is string && data.secret.size() == 43
+          && data.eventKeys is list
+          && !exists(path) && getAfter(path).data.credentialKind == 'join'
+          && !('revokedAt' in getAfter(path).data);
+      }
+      allow get: if ownsSpace();
+      allow create, update: if (isServerLocal() || (ownsSpace() && hasNoDatasetMutationLock(datasetId)))
+        && newInvite(request.resource.data)
+        && (resource == null || isServerLocal()
+          || 'revokedAt' in getAfter(/databases/$(database)/documents/datasets/$(datasetId)/credentials/$(resource.data.credentialId)).data);
+    }
+
     match /datasets/{datasetId}/credentials/{credentialId} {
+      function availableForJoining() {
+        return !get(/databases/$(database)/documents/datasets/$(datasetId)).data.get('importPending',false);
+      }
       allow read: if isServerLocal() || isDatasetOperator(datasetId);
       allow create: if (isServerLocal() || isDatasetOperator(datasetId))
+        && availableForJoining()
         && (isServerLocal() || hasNoDatasetMutationLock(datasetId))
         && request.resource.data.keys().hasOnly([
           'datasetId', 'credentialId', 'credentialKind', 'secretHash', 'createdAt',
-          'createdByUid', 'expiresAt', 'revokedAt'
+          'createdByUid', 'expiresAt', 'revokedAt','accessEpoch'
         ])
+        && (isServerLocal() || request.resource.data.get('accessEpoch',0) == (existsAfter(accessPath(datasetId)) ? getAfter(accessPath(datasetId)).data.epoch : 0))
         && request.resource.data.datasetId == datasetId
         && request.resource.data.credentialId == credentialId
         && request.resource.data.credentialKind == 'join'
@@ -896,8 +979,9 @@ service cloud.firestore {
         && (isServerLocal() || hasNoDatasetMutationLock(datasetId))
         && request.resource.data.keys().hasOnly([
           'datasetId', 'credentialId', 'credentialKind', 'secretHash', 'createdAt',
-          'createdByUid', 'expiresAt', 'revokedAt'
+          'createdByUid', 'expiresAt', 'revokedAt','accessEpoch'
         ])
+        && (isServerLocal() || request.resource.data.get('accessEpoch',0) == (existsAfter(accessPath(datasetId)) ? getAfter(accessPath(datasetId)).data.epoch : 0))
         && request.resource.data.datasetId == datasetId
         && request.resource.data.credentialId == credentialId
         && request.resource.data.credentialKind == 'cleanup'
@@ -967,9 +1051,29 @@ service cloud.firestore {
 
     match /datasets/{datasetId}/public_cleanup_devices/{deviceId} {
       allow read: if isServerLocal() || isDatasetOperator(datasetId) || isActiveMember(datasetId);
-      allow create, update: if request.resource.data.keys().hasOnly([
-          'deviceId', 'expiresAt', 'revokedAt'
+      function ownerControlled() {
+        return resource != null && resource.data.get('ownerManaged', false) == true;
+      }
+      // A device can relinquish access on disconnect, never restore it.
+      allow update: if ownerControlled() && isActiveMember(datasetId) && isOwnBoundDevice(datasetId, deviceId)
+        && hasNoDatasetMutationLock(datasetId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['revokedAt'])
+        && request.resource.data.revokedAt is int;
+      allow create, update: if isSpaceOwner(datasetId)
+        && hasNoDatasetMutationLock(datasetId)
+        && request.resource.data.keys().hasOnly(['deviceId', 'ownerManaged', 'expiresAt', 'revokedAt','accessEpoch'])
+        && currentAccess(datasetId,request.resource.data)
+        && request.resource.data.ownerManaged == true
+        && request.resource.data.deviceId == deviceId
+        && exists(devicePath(datasetId, deviceId))
+        && !disconnected(datasetId,deviceId)
+        && (!('expiresAt' in request.resource.data) || (request.resource.data.expiresAt is int
+          && request.resource.data.expiresAt > request.time.toMillis()))
+        && (!('revokedAt' in request.resource.data) || request.resource.data.revokedAt is int);
+      allow create, update: if (isServerLocal() || !ownerControlled()) && request.resource.data.keys().hasOnly([
+          'deviceId', 'expiresAt', 'revokedAt','accessEpoch'
         ])
+        && (isServerLocal() || currentAccess(datasetId,request.resource.data))
         && request.resource.data.deviceId == deviceId
         && (isServerLocal() || (
           isActiveMember(datasetId)
@@ -980,12 +1084,198 @@ service cloud.firestore {
           && getAfter(/databases/$(database)/documents/datasets/$(datasetId)/cleanup_authority_claims/$(deviceId)).data.uid == request.auth.uid
         ));
       allow delete: if isServerLocal()
-        || (hasNoDatasetMutationLock(datasetId) && hasCleanupAuthority(datasetId));
+        || (hasNoDatasetMutationLock(datasetId) && hasCleanupAuthority(datasetId)
+          && (!ownerControlled() || 'revokedAt' in getAfter(devicePath(datasetId, deviceId)).data));
+    }
+
+    function versionPath(datasetId, version) {
+      return /databases/$(database)/documents/datasets/$(datasetId)/versions/$(version);
+    }
+
+    function liveVersion(datasetId) {
+      return get(cursorPath(datasetId)).data.get('activeVersion', null);
+    }
+
+    function sameVersion(datasetId, version) {
+      // Server-local recovery can populate an absent space before creating its cursor.
+      return (version == null && isServerLocal() && !exists(cursorPath(datasetId)))
+        || (liveVersion(datasetId) == version
+          && getAfter(cursorPath(datasetId)).data.get('activeVersion', null) == version);
+    }
+
+    function mayActivate(datasetId, data) {
+      let id = data.activeVersion;
+      let path = versionPath(datasetId, id);
+      let manifest = get(path).data;
+      let event = /databases/$(database)/documents/datasets/$(datasetId)/shared_restore_events/$(id);
+      return isSpaceOwner(datasetId)
+        && hasNoDatasetMutationLock(datasetId)
+        && !getAfter(/databases/$(database)/documents/datasets/$(datasetId)).data.get('importPending',false)
+        && manifest.state == 'sealed'
+        && getAfter(path).data.state == 'published'
+        && manifest.sourceVersion == resource.data.get('activeVersion', null)
+        && manifest.sourceCursor == resource.data.currentCursor
+        && data.currentCursor == manifest.sourceCursor + manifest.count
+        && !exists(event) && existsAfter(event);
+    }
+
+    function publishing(datasetId, id) {
+      return liveVersion(datasetId) != id
+        && getAfter(cursorPath(datasetId)).data.activeVersion == id;
+    }
+
+    match /datasets/{datasetId}/backup_cutoffs/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid && hasCleanupAuthority(datasetId);
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && hasCleanupAuthority(datasetId) && hasNoDatasetMutationLock(datasetId)
+        && request.resource.data.keys().hasOnly(['nonce','cutoff'])
+        && request.resource.data.nonce is string && request.resource.data.nonce.size() == 36
+        && request.resource.data.cutoff == request.time;
+    }
+
+    match /datasets/{datasetId}/versions/{id} {
+      allow read: if isSpaceOwner(datasetId);
+      allow create: if isSpaceOwner(datasetId)
+        && id.matches('[a-zA-Z0-9]{20}')
+        && hasNoDatasetMutationLock(datasetId)
+        && request.resource.data.keys().hasOnly([
+          'state','sourceVersion','sourceCursor','count','snapshotId','snapshotLabel','digest','safetyCursor'
+        ])
+        && ((!('digest' in request.resource.data) && !('safetyCursor' in request.resource.data))
+          || (request.resource.data.digest.matches('[0-9a-f]{64}')
+            && request.resource.data.safetyCursor is int && request.resource.data.safetyCursor >= 0
+            && request.resource.data.safetyCursor <= request.resource.data.sourceCursor))
+        && request.resource.data.state == 'staging'
+        && request.resource.data.sourceVersion == liveVersion(datasetId)
+        && request.resource.data.sourceCursor == get(cursorPath(datasetId)).data.currentCursor
+        && request.resource.data.count is int && request.resource.data.count >= 0
+        && request.resource.data.snapshotId is string && request.resource.data.snapshotId.size() > 0
+        && request.resource.data.snapshotLabel is string;
+      allow update: if isSpaceOwner(datasetId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state'])
+        && ((resource.data.state == 'staging' && request.resource.data.state == 'sealed')
+          || (resource.data.state in ['staging','sealed'] && request.resource.data.state == 'abandoned')
+          || (resource.data.state == 'abandoned' && request.resource.data.state == 'cleaned')
+          || (resource.data.state == 'sealed' && request.resource.data.state == 'published'
+            && publishing(datasetId, id)));
+
+      match /{kind}/{entryId} {
+        allow read, delete: if kind in ['documents','document_changes','restore_reviews']
+          && isSpaceOwner(datasetId) && id != 'offline' && liveVersion(datasetId) != id
+          && get(versionPath(datasetId,id)).data.state == 'abandoned';
+      }
+
+      function staging() {
+        return isSpaceOwner(datasetId)
+          && get(versionPath(datasetId, id)).data.state == 'staging'
+          && getAfter(versionPath(datasetId, id)).data.state == 'staging';
+      }
+
+      function readable() {
+        return (isSpaceOwner(datasetId) && get(versionPath(datasetId,id)).data.state in ['staging','sealed'])
+          || (liveVersion(datasetId) == id
+            && (isServerLocal() || isDatasetOperator(datasetId) || isActiveMember(datasetId)));
+      }
+
+      match /restore_reviews/{entry} {
+        function published() {
+          return id == 'offline' || exists(/databases/$(database)/documents/datasets/$(datasetId)/shared_restore_events/$(id));
+        }
+
+        function validDecision(data) {
+          let target = canonicalPathForChange(datasetId, resource.data.proposed);
+          let current = get(target).data;
+          return resource.data.state == 'pending'
+            && data.diff(resource.data).affectedKeys().hasOnly([
+              'state','decidedBy','decidedAt','reviewedVersion','reviewedRevision'
+            ])
+            && sameVersion(datasetId,data.reviewedVersion)
+            && current.revision == data.reviewedRevision
+            && clientEventTimeIsFresh(data.decidedAt)
+            && ((isSpaceOwner(datasetId) && data.decidedBy == 'team-owner')
+              || (isActiveMember(datasetId) && data.decidedBy == memberDeviceId(datasetId)))
+            && ((data.state == 'rejected' && getAfter(target).data == current)
+              || (data.state == 'accepted' && pairedDecision(getAfter(target).data)));
+        }
+
+        function pairedDecision(record) {
+          let change = getAfter(changePath(datasetId,record.lastChangeCursor)).data;
+          return record.lastChangeCursor > get(cursorPath(datasetId)).data.currentCursor
+            && change.authoritativeReplacement == {
+              'kind':'restore-review','sourceId':id,'entryId':entry
+            };
+        }
+
+        allow read: if published() && hasCleanupAuthority(datasetId);
+        allow get: if id == 'offline' && isActiveMember(datasetId)
+          && (resource == null || resource.data.proposed.updatedByDeviceId == memberDeviceId(datasetId));
+        allow create: if id == 'offline' && entry.size() == 36
+          && isActiveMember(datasetId) && hasNoDatasetMutationLock(datasetId)
+          && request.resource.data.keys().hasOnly(['state','proposed'])
+          && request.resource.data.state == 'pending'
+          && validOfflineEdit(request.resource.data.proposed);
+
+        function validOfflineEdit(edit) {
+          return liveVersion(datasetId) != null
+            && edit.datasetId == datasetId && edit.updatedByDeviceId == memberDeviceId(datasetId)
+            && edit.keys().hasOnly(['documentId','documentType','scopeKey','datasetId','updatedByDeviceId',
+                'revision','updatedAt','tombstone','payload'])
+            && edit.documentType in ['match-scouting-entry','scout-profile']
+            && edit.documentId is string && edit.documentId.size() > 0 && edit.documentId.size() <= 512
+            && ((edit.documentType == 'match-scouting-entry' && edit.scopeKey is string
+                && edit.scopeKey.size() > 0 && edit.scopeKey.size() <= 128)
+              || (edit.documentType == 'scout-profile' && !('scopeKey' in edit)))
+            && edit.revision == 1 && edit.tombstone == false
+            && clientEventTimeIsFresh(edit.updatedAt) && validCanonicalPayload(edit)
+            && exists(canonicalPathForChange(datasetId,edit));
+        }
+        allow create: if staging() && request.resource.data.keys().hasOnly(['state','proposed'])
+          && request.resource.data.state == 'pending'
+          && request.resource.data.proposed.datasetId == datasetId;
+        allow update: if published() && hasCleanupAuthority(datasetId)
+          && hasNoDatasetMutationLock(datasetId) && validDecision(request.resource.data);
+      }
+
+      function stagedChange(data) {
+        let manifest = get(versionPath(datasetId,id)).data;
+        let record = /databases/$(database)/documents/datasets/$(datasetId)/versions/$(id)/documents/$(data.documentType + '_' + data.documentId);
+        return staging()
+          && data.cursor > manifest.sourceCursor && data.cursor <= manifest.sourceCursor + manifest.count
+          && data.authoritativeReplacement.kind == 'restore'
+          && data.authoritativeReplacement.sourceId == manifest.snapshotId
+          && !('cleanupEventId' in data)
+          && !exists(record) && getAfter(record).data == data.document;
+      }
+
+      match /documents/{key} {
+        allow read: if readable();
+        allow create, update: if validCanonicalDocument(request.resource.data, datasetId, key)
+          && ((sameVersion(datasetId,id)
+            && request.resource.data.revision == (resource == null ? 1 : resource.data.revision + 1)
+            && (isServerLocal() || (memberOwnsCanonicalWrite(datasetId, request.resource.data)
+              && canonicalIsPublishedAtomically(datasetId, request.resource.data))))
+            || (resource == null && staging()
+              && getAfter(/databases/$(database)/documents/datasets/$(datasetId)/versions/$(id)/document_changes/$(request.resource.data.lastChangeCursor)).data.document == request.resource.data));
+      }
+
+      match /document_changes/{changeId} {
+        allow read: if readable();
+        allow create: if changeId == string(request.resource.data.cursor)
+          && ((sameVersion(datasetId,id) && validChange(request.resource.data,datasetId,false)
+            && (isServerLocal() || (memberOwnsChange(datasetId,request.resource.data)
+              && changeIsPublishedAtomically(datasetId,changeId,request.resource.data))))
+            || (stagedChange(request.resource.data) && validChange(request.resource.data,datasetId,true)));
+        allow update: if isServerLocal() && sameVersion(datasetId,id)
+          && validChange(request.resource.data,datasetId,false)
+          && changeId == string(request.resource.data.cursor);
+      }
     }
 
     match /datasets/{datasetId}/documents/{documentKey} {
-      allow read: if isServerLocal() || isDatasetOperator(datasetId) || isActiveMember(datasetId);
-      allow create: if validCanonicalDocument(request.resource.data, datasetId, documentKey)
+      allow read: if (isServerLocal() || isDatasetOperator(datasetId) || isActiveMember(datasetId))
+        && (!exists(cursorPath(datasetId)) || liveVersion(datasetId) == null);
+      allow create: if sameVersion(datasetId, null)
+        && validCanonicalDocument(request.resource.data, datasetId, documentKey)
         && request.resource.data.revision == 1
         && (
           isServerLocal()
@@ -994,7 +1284,8 @@ service cloud.firestore {
             && canonicalIsPublishedAtomically(datasetId, request.resource.data)
           )
         );
-      allow update: if validCanonicalDocument(request.resource.data, datasetId, documentKey)
+      allow update: if sameVersion(datasetId, null)
+        && validCanonicalDocument(request.resource.data, datasetId, documentKey)
         && request.resource.data.revision == resource.data.revision + 1
         && (
           isServerLocal()
@@ -1007,8 +1298,10 @@ service cloud.firestore {
     }
 
     match /datasets/{datasetId}/document_changes/{changeId} {
-      allow read: if isServerLocal() || isDatasetOperator(datasetId) || isActiveMember(datasetId);
-      allow create: if validChange(request.resource.data, datasetId)
+      allow read: if (isServerLocal() || isDatasetOperator(datasetId) || isActiveMember(datasetId))
+        && (!exists(cursorPath(datasetId)) || liveVersion(datasetId) == null);
+      allow create: if sameVersion(datasetId, null)
+        && validChange(request.resource.data, datasetId, false)
         && changeId == string(request.resource.data.cursor)
         && (
           isServerLocal()
@@ -1017,10 +1310,28 @@ service cloud.firestore {
             && changeIsPublishedAtomically(datasetId, changeId, request.resource.data)
           )
         );
-      allow update: if isServerLocal()
-        && validChange(request.resource.data, datasetId)
+      allow update: if sameVersion(datasetId, null)
+        && isServerLocal()
+        && validChange(request.resource.data, datasetId, false)
         && changeId == string(request.resource.data.cursor);
       allow delete: if isServerLocal();
+    }
+
+    match /datasets/{datasetId}/metadata/access {
+      allow get: if signedIn() && (exists(membershipPath(datasetId))
+        || exists(/databases/$(database)/documents/datasets/$(datasetId)/join_proofs/$(request.auth.uid)));
+      function freshInvite() {
+        let invitePath = /databases/$(database)/documents/datasets/$(datasetId)/owner_invites/current;
+        let invite = getAfter(invitePath).data;
+        let key = /databases/$(database)/documents/datasets/$(datasetId)/credentials/$(invite.credentialId);
+        return !exists(key) && getAfter(key).data.accessEpoch == request.resource.data.epoch
+          && getAfter(key).data.secretHash == hashing.sha256(invite.secret.toUtf8()).toHexString().lower();
+      }
+      allow create, update: if isSpaceOwner(datasetId) && hasNoDatasetMutationLock(datasetId)
+        && request.resource.data.keys().hasOnly(['epoch'])
+        && request.resource.data.epoch is int && request.resource.data.epoch > 0
+        && (resource == null || request.resource.data.epoch > resource.data.epoch)
+        && freshInvite();
     }
 
     match /datasets/{datasetId}/metadata/{metadataId} {
@@ -1038,16 +1349,15 @@ service cloud.firestore {
           )
         );
       allow update: if metadataId == 'cursor'
-        && request.resource.data.keys().hasOnly(['currentCursor'])
+        && request.resource.data.keys().hasOnly(['currentCursor','activeVersion'])
         && request.resource.data.currentCursor is int
-        && (
-          isServerLocal()
-          || (isActiveMember(datasetId)
-            && validMemberCursorPublication(datasetId, request.resource.data))
-        );
+        && (request.resource.data.get('activeVersion', null) == resource.data.get('activeVersion', null)
+          ? (isServerLocal() || ((isSpaceOwner(datasetId) || isActiveMember(datasetId))
+            && validMemberCursorPublication(datasetId, request.resource.data)))
+          : mayActivate(datasetId, request.resource.data));
       allow create, update, delete: if metadataId != 'cursor'
         && isServerLocal();
-      allow delete: if metadataId == 'cursor' && isServerLocal();
+      allow delete: if metadataId == 'cursor' && (isServerLocal() || discardingImport(datasetId));
     }
 
     match /datasets/{datasetId}/dataset_events/{eventId} {
@@ -1099,8 +1409,14 @@ service cloud.firestore {
 
     match /datasets/{datasetId}/shared_restore_events/{eventId} {
       allow read: if isServerLocal() || isDatasetOperator(datasetId) || isActiveMember(datasetId);
-      allow create: if isServerLocal()
-        && request.resource.data.eventId == eventId;
+      allow create: if request.resource.data.eventId == eventId
+        && (isServerLocal() || (isSpaceOwner(datasetId) && publishing(datasetId, eventId)
+          && request.resource.data.keys().hasOnly(['eventId','snapshotId','snapshotLabel','occurredAt','actorDeviceId','actorDisplayName'])
+          && request.resource.data.snapshotId == get(versionPath(datasetId,eventId)).data.snapshotId
+          && request.resource.data.snapshotLabel == get(versionPath(datasetId,eventId)).data.snapshotLabel
+          && request.resource.data.actorDeviceId == 'team-owner'
+          && request.resource.data.actorDisplayName == 'Team owner'
+          && clientEventTimeIsFresh(request.resource.data.occurredAt)));
       allow update, delete: if false;
     }
 
@@ -1119,7 +1435,7 @@ service cloud.firestore {
         && request.resource.data.submittedByDeviceId == memberDeviceId(datasetId)
         && clientEventTimeIsFresh(request.resource.data.submittedAt)
         && exists(devicePath(datasetId, request.resource.data.revokedDeviceId))
-        && get(devicePath(datasetId, request.resource.data.revokedDeviceId)).data.revokedAt is number
+        && disconnected(datasetId, request.resource.data.revokedDeviceId)
         && get(devicePath(datasetId, request.resource.data.revokedDeviceId)).data.authUid == request.auth.uid
         && rejoinManifestHasEveryEntryAfter(
           datasetId,

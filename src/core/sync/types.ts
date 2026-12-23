@@ -26,6 +26,7 @@ export interface CanonicalSyncChange<TPayload = unknown> {
   /** Privileged replacement provenance; bypasses ordinary local merge arbitration. */
   authoritativeReplacement?:
     | { kind: 'restore'; sourceId: string }
+    | { kind: 'restore-review'; sourceId: string; entryId: string }
     | { kind: 'rejoin-review'; sourceId: string; entryId: string };
   document: CanonicalSyncDocument<TPayload>;
 }
@@ -188,6 +189,7 @@ export interface CreateJoinCredentialInput {
   datasetId: string;
   operatorDeviceId: string;
   expiresAt?: number;
+  ownerInvite?: { recommendedEventKeys?: string[] };
 }
 
 export interface CreateCleanupCredentialInput {
@@ -350,6 +352,8 @@ export interface PushDocumentsInput<TPayload = unknown> {
 export interface PushDocumentsResult<TPayload = unknown> {
   committed: CanonicalSyncDocument<TPayload>[];
   cursor: number;
+  /** Transaction cursor immediately before a single newly published change. Absent on replay. */
+  appendedAfterCursor?: number;
 }
 
 export interface PullChangesInput {
@@ -469,7 +473,10 @@ export interface DatasetAdmissionClient {
   joinDataset(input: JoinDatasetInput): Promise<JoinedDeviceIdentity>;
 }
 
+export type RestoreEdit = Pick<CanonicalSyncDocument, 'documentType'|'documentId'|'scopeKey'|'payload'> & {submissionId:string};
+
 export interface JoinedDatasetClient {
+  submitRestoreEdit?(datasetId:string,deviceId:string,edit:RestoreEdit):Promise<void>;
   pushDocuments<TPayload = unknown>(
     input: PushDocumentsInput<TPayload>
   ): Promise<PushDocumentsResult<TPayload>>;
@@ -484,7 +491,27 @@ export interface JoinedDatasetClient {
   getJoinedDatasetOverview(input: GetJoinedDatasetOverviewInput): Promise<JoinedDatasetOverview>;
 }
 
+export type LoadCleanupRecords = (datasetId: string) => Promise<CanonicalSyncDocument[]>;
+
+export interface RestoreReview {
+  invalid?: boolean;
+  datasetId: string;
+  group: string;
+  id: string;
+  version: string;
+  proposed: CanonicalSyncDocument;
+  current: CanonicalSyncDocument;
+}
+
+export interface RestoreReviews {
+  list(datasetId: string): Promise<RestoreReview[]>;
+  decide(item: RestoreReview, decision: 'accept' | 'reject'): Promise<void>;
+}
+
 export interface CleanupDeviceClient {
+  reviews?: RestoreReviews;
+  captureBackup?(datasetId: string): Promise<import('./browserBackup').BackupCapture>;
+  listCleanupRecords?: LoadCleanupRecords;
   provisionCleanupAuthority(input: ProvisionCleanupAuthorityInput): Promise<CleanupAuthorityGrant>;
   deprovisionCleanupAuthority(input: DeprovisionCleanupAuthorityInput): Promise<void>;
   revokeJoinedDevice(input: RevokeJoinedDeviceInput): Promise<RevokeJoinedDeviceResult>;

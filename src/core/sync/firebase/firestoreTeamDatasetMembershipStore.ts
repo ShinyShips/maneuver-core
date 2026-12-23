@@ -1,5 +1,6 @@
 import {
   getDocs,
+  getDoc,
   runTransaction,
   writeBatch,
   type Firestore,
@@ -19,12 +20,15 @@ import {
 } from './firebaseCredentialSecurity';
 import {
   cleanupAuthorityClaimRef,
+  accessRef,
+  accessEpoch,
   credentialRef,
   credentialsCollection,
   cursorRef,
   datasetRef,
   datasetEventRef,
   deviceRef,
+  ownerInviteRef,
   devicesCollection,
   publicCleanupDeviceRef,
   readActiveDatasetMutation,
@@ -126,12 +130,13 @@ export class FirestoreTeamDatasetMembershipStore implements TeamDatasetMembershi
       'membership-reset'
     );
     try {
-      const [datasetSnapshot, deviceSnapshots, credentialSnapshots] = await Promise.all([
+      const [datasetSnapshot, deviceSnapshots, credentialSnapshots, marker] = await Promise.all([
         runTransaction(this.firestore, transaction =>
           transaction.get(datasetRef(this.firestore, datasetId))
         ),
         getDocs(devicesCollection(this.firestore, datasetId)),
         getDocs(credentialsCollection(this.firestore, datasetId)),
+        getDoc(accessRef(this.firestore, datasetId)),
       ]);
       const plan = decide({
         dataset: datasetSnapshot.data() as TeamDataset | undefined,
@@ -150,7 +155,12 @@ export class FirestoreTeamDatasetMembershipStore implements TeamDatasetMembershi
       });
 
       const credentialsToWrite = await Promise.all(
-        plan.credentialsToWrite.map(normalizeJoinCredentialForFirestore)
+        plan.credentialsToWrite.map(async key => {
+          const record = await normalizeJoinCredentialForFirestore(key);
+          if (record.revokedAt === undefined && accessEpoch(marker))
+            record.accessEpoch = accessEpoch(marker);
+          return record;
+        })
       );
       await commitMembershipPlan(this.firestore, datasetId, plan, credentialsToWrite, ownership);
       return plan.result;
@@ -191,11 +201,23 @@ async function commitMembershipPlan<TResult>(
       apply: (batch: Transaction) =>
         batch.set(deviceRef(firestore, datasetId, device.deviceId), device),
     })),
-    ...credentialsToWrite.map(credential => ({
-      writeCount: 1,
-      apply: (batch: Transaction) =>
-        batch.set(credentialRef(firestore, datasetId, credential.credentialId), credential),
-    }))
+    ...credentialsToWrite.map((credential, index) => {
+      const source = plan.credentialsToWrite[index]!;
+      const replacement = credential.revokedAt === undefined && Boolean(source.secret);
+      return {
+        writeCount: replacement ? 2 : 1,
+        apply: (batch: Transaction) => {
+          batch.set(credentialRef(firestore, datasetId, credential.credentialId), credential);
+          if (replacement) {
+            batch.set(ownerInviteRef(firestore, datasetId), {
+              credentialId: credential.credentialId,
+              secret: source.secret,
+              eventKeys: [],
+            });
+          }
+        },
+      };
+    })
   );
   if (plan.event) {
     const event: DatasetEventRecord = plan.event;

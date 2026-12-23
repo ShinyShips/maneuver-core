@@ -10,6 +10,7 @@ export interface RemoteSyncFirebaseProjectConfig {
 }
 
 export interface FirebaseRemoteSyncEnv {
+  readonly DEV?: boolean;
   readonly VITE_FIREBASE_API_KEY?: string;
   readonly VITE_FIREBASE_AUTH_DOMAIN?: string;
   readonly VITE_FIREBASE_PROJECT_ID?: string;
@@ -39,7 +40,7 @@ export interface FirebaseRemoteSyncConfig {
 export function isFirebaseRemoteSyncConfigured(
   env: FirebaseRemoteSyncEnv = getDefaultEnv()
 ): boolean {
-  return Boolean(env.VITE_FIREBASE_PROJECT_ID);
+  return getFirebaseRemoteSyncConfigFromEnv(env) !== null;
 }
 
 export function getFirebaseRemoteSyncConfigFromEnv(
@@ -51,37 +52,47 @@ export function getFirebaseRemoteSyncConfigFromEnv(
     return null;
   }
 
+  const emulatorRequested = [
+    env.VITE_FIREBASE_FIRESTORE_EMULATOR_HOST,
+    env.VITE_FIREBASE_FIRESTORE_EMULATOR_PORT,
+    env.VITE_FIREBASE_AUTH_EMULATOR_HOST,
+    env.VITE_FIREBASE_AUTH_EMULATOR_PORT,
+  ].some(Boolean);
+
   const firebase: FirebaseOptions & RemoteSyncFirebaseProjectConfig = {
-    apiKey: env.VITE_FIREBASE_API_KEY || 'local-dev-api-key',
+    apiKey: env.VITE_FIREBASE_API_KEY,
     authDomain: env.VITE_FIREBASE_AUTH_DOMAIN,
     projectId,
     storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET,
     messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-    appId: env.VITE_FIREBASE_APP_ID || `maneuver-${projectId}`,
+    appId: env.VITE_FIREBASE_APP_ID,
   };
 
-  const emulatorPort = Number(env.VITE_FIREBASE_FIRESTORE_EMULATOR_PORT);
-  const firestoreEmulator =
-    env.VITE_FIREBASE_FIRESTORE_EMULATOR_HOST && Number.isFinite(emulatorPort)
-      ? {
-          host: env.VITE_FIREBASE_FIRESTORE_EMULATOR_HOST,
-          port: emulatorPort,
-        }
-      : undefined;
+  // Never silently redirect a partially configured test setup to a live database.
+  if (!emulatorRequested) {
+    if (!firebase.apiKey || firebase.apiKey === 'local-dev-api-key' || !firebase.appId || !firebase.authDomain) {
+      return null;
+    }
+    return { firebase };
+  }
+  if (!env.DEV || !import.meta.env.DEV) return null;
 
+  const emulatorPort = Number(env.VITE_FIREBASE_FIRESTORE_EMULATOR_PORT);
   const authEmulatorPort = Number(env.VITE_FIREBASE_AUTH_EMULATOR_PORT);
-  const authEmulator =
-    env.VITE_FIREBASE_AUTH_EMULATOR_HOST && Number.isFinite(authEmulatorPort)
-      ? {
-          host: env.VITE_FIREBASE_AUTH_EMULATOR_HOST,
-          port: authEmulatorPort,
-        }
-      : undefined;
+  if (
+    !env.VITE_FIREBASE_FIRESTORE_EMULATOR_HOST ||
+    !env.VITE_FIREBASE_AUTH_EMULATOR_HOST ||
+    ![emulatorPort, authEmulatorPort].every(port => Number.isInteger(port) && port > 0 && port <= 65535)
+  ) return null;
 
   return {
-    firebase,
-    firestoreEmulator,
-    authEmulator,
+    firebase: {
+      ...firebase,
+      apiKey: firebase.apiKey || 'local-dev-api-key',
+      appId: firebase.appId || `maneuver-${projectId}`,
+    },
+    firestoreEmulator: { host: env.VITE_FIREBASE_FIRESTORE_EMULATOR_HOST, port: emulatorPort },
+    authEmulator: { host: env.VITE_FIREBASE_AUTH_EMULATOR_HOST, port: authEmulatorPort },
   };
 }
 

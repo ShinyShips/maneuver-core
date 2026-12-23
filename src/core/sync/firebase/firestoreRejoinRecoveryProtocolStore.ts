@@ -1,3 +1,4 @@
+import type { Auth } from 'firebase/auth';
 import {
   getDoc,
   getDocs,
@@ -27,14 +28,20 @@ import type {
 import {
   canonicalDocumentRef,
   changeRef,
+  activeVersion,
+  cursorRecord,
   cursorRef,
   datasetRef,
   deviceRef,
+  accessEpoch,
+  accessRef,
+  deviceAtEpoch,
   fromFirestoreCanonicalDocument,
   projectJoinedCleanupAuthorization,
   publicCleanupDeviceRef,
   readActiveDatasetMutation,
   readCurrentCursor,
+  ownerAuthorization,
   readJoinedCleanupAuthorization,
   rejoinRecoveryBatchRef,
   rejoinRecoveryBatchesCollection,
@@ -50,7 +57,10 @@ import {
 const FIRESTORE_REJOIN_RECOVERY_ENTRY_LIMIT = 5;
 
 export class FirestoreRejoinRecoveryProtocolStore implements RejoinRecoveryProtocolStore {
-  constructor(private readonly firestore: Firestore) {}
+  constructor(
+    private readonly firestore: Firestore,
+    private readonly auth?: Auth
+  ) {}
 
   async withSubmissionTransaction<TResult>(
     request: RejoinRecoverySubmissionRequest,
@@ -67,6 +77,9 @@ export class FirestoreRejoinRecoveryProtocolStore implements RejoinRecoveryProto
       );
       const revokedDeviceSnapshot = await transaction.get(
         deviceRef(this.firestore, request.datasetId, request.revokedDeviceId)
+      );
+      const epoch = accessEpoch(
+        await transaction.get(accessRef(this.firestore, request.datasetId))
       );
       let existingBatch: RejoinRecoveryBatch | undefined;
       if (request.batchId !== undefined) {
@@ -92,10 +105,17 @@ export class FirestoreRejoinRecoveryProtocolStore implements RejoinRecoveryProto
           ? { submittingDevice: submittingDeviceSnapshot.data() as JoinedDeviceIdentity }
           : {}),
         ...(revokedDeviceSnapshot.exists()
-          ? { revokedDevice: revokedDeviceSnapshot.data() as JoinedDeviceIdentity }
+          ? { revokedDevice: deviceAtEpoch(revokedDeviceSnapshot, epoch) }
           : {}),
       });
-      applyMutation(transaction, this.firestore, request.datasetId, mutation);
+      const cursorSnapshot = await transaction.get(cursorRef(this.firestore, request.datasetId));
+      applyMutation(
+        transaction,
+        this.firestore,
+        request.datasetId,
+        mutation,
+        activeVersion(cursorSnapshot)
+      );
       return mutation.result;
     });
   }
@@ -116,10 +136,12 @@ export class FirestoreRejoinRecoveryProtocolStore implements RejoinRecoveryProto
           : getDoc(publicCleanupDeviceRef(this.firestore, datasetId, authorizationDeviceId)),
       ]);
     requireDatasetSnapshot(datasetSnapshot, datasetId);
-    const authorization = projectJoinedCleanupAuthorization(
-      authorizationDeviceSnapshot,
-      authorizationCapabilitySnapshot
-    );
+    const authorization =
+      ownerAuthorization(datasetSnapshot, this.auth?.currentUser?.uid, authorizationDeviceId) ??
+      projectJoinedCleanupAuthorization(
+        authorizationDeviceSnapshot,
+        authorizationCapabilitySnapshot
+      );
     authorize(authorization);
     const manifests = await getDocs(rejoinRecoveryBatchesCollection(this.firestore, datasetId));
     const batches = await Promise.all(
@@ -158,10 +180,16 @@ export class FirestoreRejoinRecoveryProtocolStore implements RejoinRecoveryProto
             ),
       ]);
     requireDatasetSnapshot(datasetSnapshot, request.datasetId);
-    const authorization = projectJoinedCleanupAuthorization(
-      authorizationDeviceSnapshot,
-      authorizationCapabilitySnapshot
-    );
+    const authorization =
+      ownerAuthorization(
+        datasetSnapshot,
+        this.auth?.currentUser?.uid,
+        request.authorizationDeviceId
+      ) ??
+      projectJoinedCleanupAuthorization(
+        authorizationDeviceSnapshot,
+        authorizationCapabilitySnapshot
+      );
     authorize(authorization);
     const batchSnapshot = await getDoc(
       rejoinRecoveryBatchRef(this.firestore, request.datasetId, request.batchId)
@@ -172,15 +200,17 @@ export class FirestoreRejoinRecoveryProtocolStore implements RejoinRecoveryProto
     const batch = manifest
       ? await readRejoinRecoveryBatch<TPayload>(this.firestore, request.datasetId, manifest)
       : undefined;
-    const [cursorSnapshot, ...existingSnapshots] = await Promise.all([
-      getDoc(cursorRef(this.firestore, request.datasetId)),
+    const cursorSnapshot = await getDoc(cursorRef(this.firestore, request.datasetId));
+    const version = activeVersion(cursorSnapshot);
+    const existingSnapshots = await Promise.all([
       ...(batch?.entries.map(entry =>
         getDoc(
           canonicalDocumentRef(
             this.firestore,
             request.datasetId,
             entry.document.documentType,
-            entry.document.documentId
+            entry.document.documentId,
+            version
           )
         )
       ) ?? []),
@@ -233,12 +263,18 @@ export class FirestoreRejoinRecoveryProtocolStore implements RejoinRecoveryProto
         request.datasetId
       );
       requireDatasetSnapshot(datasetSnapshot, request.datasetId);
-      const joinedAuthorization = await readJoinedCleanupAuthorization(
-        transaction,
-        this.firestore,
-        request.datasetId,
-        request.authorizationDeviceId
-      );
+      const joinedAuthorization =
+        ownerAuthorization(
+          datasetSnapshot,
+          this.auth?.currentUser?.uid,
+          request.authorizationDeviceId
+        ) ??
+        (await readJoinedCleanupAuthorization(
+          transaction,
+          this.firestore,
+          request.datasetId,
+          request.authorizationDeviceId
+        ));
       const authorization: RejoinRecoveryAuthorizationSnapshot = {
         ...(activeDatasetMutation === undefined ? {} : { activeDatasetMutation }),
         ...joinedAuthorization,
@@ -263,6 +299,8 @@ export class FirestoreRejoinRecoveryProtocolStore implements RejoinRecoveryProto
       const canonicalReadEntryIds = new Set(
         request.canonicalReadEntryIds ?? batch?.entries.map(entry => entry.entryId) ?? []
       );
+      const cursorSnapshot = await transaction.get(cursorRef(this.firestore, request.datasetId));
+      const version = activeVersion(cursorSnapshot);
       const existingDocumentsByEntryId = new Map<string, CanonicalSyncDocument | undefined>();
       for (const entry of batch?.entries ?? []) {
         if (!canonicalReadEntryIds.has(entry.entryId)) continue;
@@ -271,7 +309,8 @@ export class FirestoreRejoinRecoveryProtocolStore implements RejoinRecoveryProto
             this.firestore,
             request.datasetId,
             entry.document.documentType,
-            entry.document.documentId
+            entry.document.documentId,
+            version
           )
         );
         existingDocumentsByEntryId.set(
@@ -281,7 +320,6 @@ export class FirestoreRejoinRecoveryProtocolStore implements RejoinRecoveryProto
             : undefined
         );
       }
-      const cursorSnapshot = await transaction.get(cursorRef(this.firestore, request.datasetId));
       const mutation = decide({
         ...authorization,
         ...(batch === undefined ? {} : { batch }),
@@ -289,7 +327,7 @@ export class FirestoreRejoinRecoveryProtocolStore implements RejoinRecoveryProto
           batch?.entries.map(entry => existingDocumentsByEntryId.get(entry.entryId)) ?? [],
         currentCursor: readCurrentCursor(cursorSnapshot),
       });
-      applyMutation(transaction, this.firestore, request.datasetId, mutation, batch);
+      applyMutation(transaction, this.firestore, request.datasetId, mutation, version, batch);
       return mutation.result;
     });
   }
@@ -300,6 +338,7 @@ function applyMutation<TResult>(
   firestore: Firestore,
   datasetId: string,
   mutation: RejoinRecoveryProtocolMutation<TResult>,
+  version: string | null,
   previousBatch?: RejoinRecoveryBatch
 ): void {
   if (mutation.batchToWrite) {
@@ -327,20 +366,24 @@ function applyMutation<TResult>(
       );
     }
     transaction.set(
-      canonicalDocumentRef(firestore, datasetId, document.documentType, document.documentId),
+      canonicalDocumentRef(
+        firestore,
+        datasetId,
+        document.documentType,
+        document.documentId,
+        version
+      ),
       toFirestoreCanonicalDocument(document, lastChangeCursor)
     );
   }
   for (const change of mutation.changesToAppend) {
     transaction.set(
-      changeRef(firestore, datasetId, change.cursor),
+      changeRef(firestore, datasetId, change.cursor, version),
       toFirestoreCanonicalChange(change)
     );
   }
   if (mutation.nextCursor !== undefined) {
-    transaction.set(cursorRef(firestore, datasetId), {
-      currentCursor: mutation.nextCursor,
-    });
+    transaction.set(cursorRef(firestore, datasetId), cursorRecord(mutation.nextCursor, version));
   }
 }
 

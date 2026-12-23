@@ -19,6 +19,8 @@ import {
   canonicalDocumentRef,
   canonicalDocumentsCollection,
   changeRef,
+  activeVersion,
+  cursorRecord,
   cursorRef,
   datasetEventRef,
   datasetRef,
@@ -58,10 +60,11 @@ export class FirestorePortableDatasetRecoveryStore implements PortableDatasetRec
       intent
     );
     try {
-      const [datasetSnapshot, cursorSnapshot, documentSnapshots] = await Promise.all([
+      const cursorSnapshot = await getDoc(cursorRef(this.firestore, datasetId));
+      const version = activeVersion(cursorSnapshot);
+      const [datasetSnapshot, documentSnapshots] = await Promise.all([
         getDoc(datasetRef(this.firestore, datasetId)),
-        getDoc(cursorRef(this.firestore, datasetId)),
-        getDocs(canonicalDocumentsCollection(this.firestore, datasetId)),
+        getDocs(canonicalDocumentsCollection(this.firestore, datasetId, version)),
       ]);
       const dataset = datasetSnapshot.data() as FirestoreTeamDatasetRecord | undefined;
       const canonicalDocumentRecords = documentSnapshots.docs.map(
@@ -130,12 +133,13 @@ export class FirestorePortableDatasetRecoveryStore implements PortableDatasetRec
                     this.firestore,
                     datasetId,
                     document.documentType,
-                    document.documentId
+                    document.documentId,
+                    version
                   ),
                   toFirestoreCanonicalDocument(document, change.cursor)
                 );
                 batch.set(
-                  changeRef(this.firestore, datasetId, change.cursor),
+                  changeRef(this.firestore, datasetId, change.cursor, version),
                   toFirestoreCanonicalChange(change)
                 );
               }
@@ -159,9 +163,10 @@ export class FirestorePortableDatasetRecoveryStore implements PortableDatasetRec
                 operatorRecord
               );
             }
-            finalPublication.set(cursorRef(this.firestore, datasetId), {
-              currentCursor: publication.cursor,
-            });
+            finalPublication.set(
+              cursorRef(this.firestore, datasetId),
+              cursorRecord(publication.cursor, version)
+            );
             finalPublication.set(
               datasetEventRef(this.firestore, datasetId, publication.event.eventId),
               publication.event

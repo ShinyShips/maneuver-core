@@ -26,6 +26,8 @@ import {
   changeRef,
   cleanupAuthorityClaimRef,
   cleanupCredentialRef,
+  activeVersion,
+  cursorRecord,
   cursorRef,
   datasetEventRef,
   datasetRef,
@@ -34,6 +36,7 @@ import {
   publicCleanupDeviceRef,
   readActiveDatasetMutation,
   readCurrentCursor,
+  ownerAuthorization,
   readJoinedCleanupAuthorization,
   requireDatasetSnapshot,
   sharedCleanupEventRef,
@@ -135,12 +138,18 @@ export class FirestoreCleanupProtocolStore implements CleanupProtocolStore {
       );
       requireDatasetSnapshot(datasetSnapshot, request.datasetId);
 
-      const authorization = await readJoinedCleanupAuthorization(
-        transaction,
-        this.firestore,
-        request.datasetId,
-        request.authorizationDeviceId
-      );
+      const authorization =
+        ownerAuthorization(
+          datasetSnapshot,
+          this.auth.currentUser?.uid,
+          request.authorizationDeviceId
+        ) ??
+        (await readJoinedCleanupAuthorization(
+          transaction,
+          this.firestore,
+          request.datasetId,
+          request.authorizationDeviceId
+        ));
       const targetDeviceSnapshot =
         request.targetDeviceId === undefined
           ? undefined
@@ -148,6 +157,7 @@ export class FirestoreCleanupProtocolStore implements CleanupProtocolStore {
               deviceRef(this.firestore, request.datasetId, request.targetDeviceId)
             );
       const cursorSnapshot = await transaction.get(cursorRef(this.firestore, request.datasetId));
+      const version = activeVersion(cursorSnapshot);
       const candidateSnapshots: DocumentSnapshot[] = [];
       for (const target of request.targets ?? []) {
         candidateSnapshots.push(
@@ -156,7 +166,8 @@ export class FirestoreCleanupProtocolStore implements CleanupProtocolStore {
               this.firestore,
               request.datasetId,
               target.documentType,
-              target.documentId
+              target.documentId,
+              version
             )
           )
         );
@@ -219,21 +230,20 @@ export class FirestoreCleanupProtocolStore implements CleanupProtocolStore {
             this.firestore,
             request.datasetId,
             document.documentType,
-            document.documentId
+            document.documentId,
+            version
           ),
           toFirestoreCanonicalDocument(document, lastChangeCursor)
         );
       }
       for (const change of plan.changesToAppend) {
         transaction.set(
-          changeRef(this.firestore, request.datasetId, change.cursor),
+          changeRef(this.firestore, request.datasetId, change.cursor, version),
           toFirestoreCanonicalChange(change)
         );
       }
       if (plan.nextCursor !== undefined) {
-        transaction.set(cursorRef(this.firestore, request.datasetId), {
-          currentCursor: plan.nextCursor,
-        });
+        transaction.set(cursorRef(this.firestore, request.datasetId), cursorRecord(plan.nextCursor, version));
       }
       if (plan.event) {
         writeDestructiveEvent(transaction, this.firestore, request.datasetId, plan.event);

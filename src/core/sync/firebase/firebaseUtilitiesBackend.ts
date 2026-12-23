@@ -1,3 +1,5 @@
+import { FirebaseAuthenticatedAccess } from './firebaseAuthenticatedAccess';
+import { FirestoreDatasetVersions } from './firestoreDatasetVersions';
 import { getApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
@@ -9,12 +11,38 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { collection, getDoc, getDocs, getFirestore, query, where } from 'firebase/firestore';
-import type { DatasetOperatorClient, JoinedDeviceIdentity, TeamDataset } from '../types';
-import { createFirebaseDatasetOperatorClient } from './firebaseRemoteSyncAdapter';
+import {
+  collection,
+  getDoc,
+  getDocs,
+  getFirestore,
+  query,
+  runTransaction,
+  where,
+} from 'firebase/firestore';
+import type {
+  DatasetJoinCredential,
+  DatasetOperatorClient,
+  JoinedDeviceIdentity,
+  TeamDataset,
+} from '../types';
+import { hashFirebaseCredentialSecret } from './firebaseCredentialSecurity';
+import {
+  createOwnerMaintenanceClient,
+  createFirebaseDatasetOperatorClient,
+} from './firebaseRemoteSyncAdapter';
 import {
   credentialsCollection,
+  accessEpoch,
+  accessRef,
+  deviceAtEpoch,
+  credentialRef,
+  ownerInviteRef,
   datasetRef,
+  deviceRef,
+  ownerActorId,
+  publicCleanupDeviceRef,
+  publicCleanupDevicesCollection,
   devicesCollection,
   firestoreDatasetCollections,
   toPortableTeamDataset,
@@ -38,7 +66,15 @@ export interface FirebaseJoinCredentialMetadata {
 }
 
 export interface FirebaseUtilitiesBackend {
+  versions: FirestoreDatasetVersions;
   operator: DatasetOperatorClient;
+  ownerAccess: {
+    disconnectEveryone: FirebaseAuthenticatedAccess['disconnectEveryone'];
+    actorId: string;
+    client: ReturnType<typeof createOwnerMaintenanceClient>;
+    list(datasetId: string): Promise<Map<string, { expiresAt?: number }>>;
+    set(datasetId: string, deviceId: string, enabled: boolean, expiresAt?: number): Promise<void>;
+  };
   getCurrentSession(): FirebaseOperatorSession | null;
   observeSession(listener: (session: FirebaseOperatorSession | null) => void): () => void;
   signInWithGoogle(): Promise<FirebaseOperatorSession>;
@@ -49,13 +85,15 @@ export interface FirebaseUtilitiesBackend {
   getOwnedDataset(datasetId: string): Promise<TeamDataset>;
   listJoinedDevices(datasetId: string): Promise<JoinedDeviceIdentity[]>;
   listJoinCredentialMetadata(datasetId: string): Promise<FirebaseJoinCredentialMetadata[]>;
+  getOwnerInvite(
+    datasetId: string
+  ): Promise<{ credential: DatasetJoinCredential; recommendedEventKeys: string[] } | null>;
 }
 
 export function createFirebaseUtilitiesBackend(
   config: FirebaseRemoteSyncConfig
 ): FirebaseUtilitiesBackend {
-  const appName =
-    config.appName ?? `maneuver-remote-sync-operator-${config.firebase.projectId}`;
+  const appName = config.appName ?? `maneuver-remote-sync-operator-${config.firebase.projectId}`;
   const normalizedConfig = { ...config, appName };
   const operator = createFirebaseDatasetOperatorClient(normalizedConfig);
   const app = getApp(appName);
@@ -64,17 +102,61 @@ export function createFirebaseUtilitiesBackend(
 
   return {
     operator,
+    versions: new FirestoreDatasetVersions(firestore),
+    ownerAccess: {
+      actorId: ownerActorId,
+      disconnectEveryone: (id, name) =>
+        new FirebaseAuthenticatedAccess(auth, firestore).disconnectEveryone(id, name),
+      client: createOwnerMaintenanceClient(normalizedConfig),
+      async list(datasetId) {
+        await assertDatasetOwner(auth, firestore, datasetId, 'Viewing permissions');
+        const epoch = accessEpoch(await getDoc(accessRef(firestore, datasetId)));
+        const grants = await getDocs(publicCleanupDevicesCollection(firestore, datasetId));
+        return new Map(
+          grants.docs.flatMap(snapshot => {
+            if ((snapshot.get('accessEpoch') ?? 0) !== epoch) return [];
+            const { revokedAt, expiresAt } = snapshot.data();
+            return revokedAt !== undefined || (expiresAt !== undefined && expiresAt <= Date.now())
+              ? []
+              : [[snapshot.id, { expiresAt }] as const];
+          })
+        );
+      },
+      async set(datasetId, deviceId, enabled, expiresAt) {
+        await assertDatasetOwner(auth, firestore, datasetId, 'Changing permissions');
+        await runTransaction(firestore, async transaction => {
+          const device = await transaction.get(deviceRef(firestore, datasetId, deviceId));
+          const epoch = accessEpoch(await transaction.get(accessRef(firestore, datasetId)));
+          if (!device.exists() || deviceAtEpoch(device, epoch).revokedAt !== undefined)
+            throw new Error('This device is no longer connected.');
+          transaction.set(publicCleanupDeviceRef(firestore, datasetId, deviceId), {
+            deviceId,
+            ownerManaged: true,
+            ...(epoch ? { accessEpoch: epoch } : {}),
+            ...(enabled
+              ? expiresAt === undefined
+                ? {}
+                : { expiresAt }
+              : { revokedAt: Date.now() }),
+          });
+        });
+      },
+    },
     getCurrentSession: () => toOperatorSession(auth.currentUser),
     observeSession: listener =>
       onAuthStateChanged(auth, user => {
         listener(toOperatorSession(user));
       }),
     signInWithGoogle: async () =>
-      toRequiredOperatorSession(
-        (await signInWithPopup(auth, new GoogleAuthProvider())).user
-      ),
-    signInWithEmailPassword: async (email, password) =>
-      toRequiredOperatorSession((await signInWithEmailAndPassword(auth, email, password)).user),
+      toRequiredOperatorSession((await signInWithPopup(auth, new GoogleAuthProvider())).user),
+    signInWithEmailPassword: async (email, password) => {
+      if (!config.authEmulator) {
+        throw new Error('Use Google to sign in to your team’s database.');
+      }
+      return toRequiredOperatorSession(
+        (await signInWithEmailAndPassword(auth, email, password)).user
+      );
+    },
     createEmulatorOperator: async (email, password) => {
       if (!config.authEmulator) {
         throw new Error('Operator account creation is available only with the Auth emulator.');
@@ -95,6 +177,7 @@ export function createFirebaseUtilitiesBackend(
       );
 
       return snapshot.docs
+        .filter(document => !document.get('importPending'))
         .map(document => toPortableTeamDataset(document.data() as FirestoreTeamDatasetRecord))
         .sort((left, right) => right.createdAt - left.createdAt);
     },
@@ -103,6 +186,7 @@ export function createFirebaseUtilitiesBackend(
       const snapshot = await getDoc(datasetRef(firestore, datasetId));
       if (!snapshot.exists()) throw new Error(`Team dataset not found: ${datasetId}`);
       const stored = snapshot.data() as FirestoreTeamDatasetRecord;
+      if (stored.importPending) throw new Error('This team space is still importing.');
       if (stored.ownerUid !== user.uid) {
         throw new Error(`Opening dataset ${datasetId} requires its owner session.`);
       }
@@ -110,17 +194,50 @@ export function createFirebaseUtilitiesBackend(
     },
     listJoinedDevices: async datasetId => {
       await assertDatasetOwner(auth, firestore, datasetId, 'Listing joined devices');
+      const epoch = accessEpoch(await getDoc(accessRef(firestore, datasetId)));
       const snapshot = await getDocs(devicesCollection(firestore, datasetId));
       return snapshot.docs
-        .map(document => toJoinedDevice(document.data() as FirestoreJoinedDeviceRecord))
+        .map(document => toJoinedDevice(deviceAtEpoch(document, epoch)))
         .sort((left, right) => left.displayName.localeCompare(right.displayName));
+    },
+    getOwnerInvite: async datasetId => {
+      await assertDatasetOwner(auth, firestore, datasetId, 'Opening a scout invite');
+      return runTransaction(firestore, async transaction => {
+        const invite = (await transaction.get(ownerInviteRef(firestore, datasetId))).data();
+        if (!invite) return null;
+        const { credentialId, secret, eventKeys } = invite;
+        const epoch = accessEpoch(await transaction.get(accessRef(firestore, datasetId)));
+        const record = (
+          await transaction.get(credentialRef(firestore, datasetId, credentialId))
+        ).data();
+        if (
+          !record ||
+          record.credentialKind !== 'join' ||
+          (record.accessEpoch ?? 0) !== epoch ||
+          record.revokedAt !== undefined ||
+          (record.expiresAt !== undefined && record.expiresAt <= Date.now()) ||
+          record.secretHash !== (await hashFirebaseCredentialSecret(secret))
+        )
+          return null;
+        return {
+          credential: {
+            datasetId,
+            credentialKind: 'join',
+            credentialId,
+            secret,
+            createdAt: record.createdAt,
+          },
+          recommendedEventKeys: eventKeys,
+        };
+      });
     },
     listJoinCredentialMetadata: async datasetId => {
       await assertDatasetOwner(auth, firestore, datasetId, 'Reading join credential metadata');
+      const epoch = accessEpoch(await getDoc(accessRef(firestore, datasetId)));
       const snapshot = await getDocs(credentialsCollection(firestore, datasetId));
       return snapshot.docs
         .map(document => document.data() as FirestorePrivateCredentialRecord)
-        .filter(record => record.credentialKind === 'join')
+        .filter(record => record.credentialKind === 'join' && (record.accessEpoch ?? 0) === epoch)
         .map(record => ({
           credentialId: record.credentialId,
           createdAt: record.createdAt,
@@ -132,7 +249,10 @@ export function createFirebaseUtilitiesBackend(
   };
 }
 
-async function requireOperatorUser(auth: ReturnType<typeof getAuth>, operation: string): Promise<User> {
+async function requireOperatorUser(
+  auth: ReturnType<typeof getAuth>,
+  operation: string
+): Promise<User> {
   await auth.authStateReady();
   const user = auth.currentUser;
   if (!user || user.isAnonymous) {

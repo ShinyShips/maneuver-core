@@ -8,6 +8,8 @@ import type { CanonicalSyncDocument, JoinedDeviceIdentity, PushDocumentsResult }
 import {
   canonicalDocumentRef,
   changeRef,
+  activeVersion,
+  cursorRecord,
   cursorRef,
   deviceRef,
   fromFirestoreCanonicalDocument,
@@ -18,7 +20,10 @@ import {
 } from './firestoreDatasetContext';
 
 export class FirestoreCanonicalDocumentCommitStore implements CanonicalDocumentCommitStore {
-  constructor(private readonly firestore: Firestore) {}
+  constructor(
+    private readonly firestore: Firestore,
+    private readonly pulledVersions: ReadonlyMap<string, string | null> = new Map()
+  ) {}
 
   async withTransaction<TPayload = unknown>(
     request: CanonicalDocumentCommitRequest,
@@ -34,12 +39,18 @@ export class FirestoreCanonicalDocumentCommitStore implements CanonicalDocumentC
         deviceRef(this.firestore, request.datasetId, request.deviceId)
       );
       const cursorSnapshot = await transaction.get(cursorRef(this.firestore, request.datasetId));
+      const version = activeVersion(cursorSnapshot);
+      const pulledVersion = this.pulledVersions.get(request.datasetId);
+      if (pulledVersion !== undefined && pulledVersion !== version) {
+        throw new Error('The space was restored during sync. Retry to check your offline work.');
+      }
       const documentReferences = request.targets.map(target =>
         canonicalDocumentRef(
           this.firestore,
           request.datasetId,
           target.documentType,
-          target.documentId
+          target.documentId,
+          version
         )
       );
       const existingDocuments: Array<CanonicalSyncDocument<TPayload> | undefined> = [];
@@ -80,23 +91,35 @@ export class FirestoreCanonicalDocumentCommitStore implements CanonicalDocumentC
             this.firestore,
             request.datasetId,
             document.documentType,
-            document.documentId
+            document.documentId,
+            version
           ),
           toFirestoreCanonicalDocument(document, lastChangeCursor)
         );
       }
       for (const change of plan.changesToAppend) {
         transaction.set(
-          changeRef(this.firestore, request.datasetId, change.cursor),
+          changeRef(this.firestore, request.datasetId, change.cursor, version),
           toFirestoreCanonicalChange(change)
         );
       }
       if (plan.nextCursor !== readCurrentCursor(cursorSnapshot)) {
-        transaction.set(cursorRef(this.firestore, request.datasetId), {
-          currentCursor: plan.nextCursor,
-        });
+        transaction.set(
+          cursorRef(this.firestore, request.datasetId),
+          cursorRecord(plan.nextCursor, version)
+        );
       }
 
+      // Only the successful transaction attempt can certify a contiguous publication.
+      const before = readCurrentCursor(cursorSnapshot);
+      if (
+        pulledVersion !== undefined &&
+        plan.changesToAppend.length === 1 &&
+        plan.changesToAppend[0]!.cursor === before + 1 &&
+        plan.nextCursor === before + 1
+      ) {
+        return { ...plan.result, appendedAfterCursor: before };
+      }
       return plan.result;
     });
   }

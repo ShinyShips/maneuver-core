@@ -387,7 +387,7 @@ function sortCanonicalDocuments(
   );
 }
 
-function stableJsonStringify(value: unknown): string {
+export function stableJsonStringify(value: unknown): string {
   const normalize = (child: unknown): unknown => {
     if (Array.isArray(child)) return child.map(normalize);
     if (typeof child !== 'object' || child === null) return child;
@@ -406,7 +406,7 @@ function normalizeOptionalRecoveryReason(value: string | undefined): string | un
   return normalized.length > 0 ? normalized : undefined;
 }
 
-function createPortableDatasetRestorePlan(
+export function createPortableDatasetRestorePlan(
   input: DatasetActorIdentity & {
     datasetId: string;
     snapshot: PortableDatasetSnapshot;

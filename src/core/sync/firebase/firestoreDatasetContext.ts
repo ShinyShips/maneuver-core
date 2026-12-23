@@ -46,6 +46,7 @@ export const firestoreDatasetMetadataIds = {
 
 export interface FirestoreCursorMetadata {
   currentCursor?: number;
+  activeVersion?: string;
 }
 
 export interface FirestoreDatasetOperatorRecord {
@@ -56,6 +57,8 @@ export interface FirestoreDatasetOperatorRecord {
 }
 
 export interface FirestoreTeamDatasetRecord {
+  importPending?: true;
+  importKey?: string;
   datasetId: string;
   displayName: string;
   teamNumber?: number;
@@ -84,7 +87,26 @@ export interface FirestoreCanonicalChangeRecord<TPayload = unknown> extends Omit
   document: FirestoreCanonicalDocumentRecord<TPayload>;
 }
 
+export function accessRef(firestore: Firestore, datasetId: string) {
+  return doc(datasetRef(firestore, datasetId), 'metadata', 'access');
+}
+
+export function accessEpoch(snapshot: DocumentSnapshot): number {
+  return snapshot.get('epoch') ?? 0;
+}
+
+export function deviceAtEpoch(
+  snapshot: DocumentSnapshot,
+  epoch: number
+): FirestoreJoinedDeviceRecord {
+  const device = snapshot.data() as FirestoreJoinedDeviceRecord;
+  return (device.accessEpoch ?? 0) === epoch || device.revokedAt !== undefined
+    ? device
+    : { ...device, revokedAt: epoch };
+}
+
 export interface FirestoreJoinedDeviceRecord {
+  accessEpoch?: number;
   datasetId: string;
   deviceId: string;
   displayName: string;
@@ -95,9 +117,10 @@ export interface FirestoreJoinedDeviceRecord {
   revocationEventId?: string;
 }
 
-export interface FirestoreRejoinRecoveryBatchManifestRecord<
-  TPayload = unknown,
-> extends Omit<RejoinRecoveryBatch<TPayload>, 'entries' | 'status'> {
+export interface FirestoreRejoinRecoveryBatchManifestRecord<TPayload = unknown> extends Omit<
+  RejoinRecoveryBatch<TPayload>,
+  'entries' | 'status'
+> {
   entryIds: string[];
 }
 
@@ -119,6 +142,7 @@ export interface FirestoreDatasetMembershipRecord {
 }
 
 export interface FirestorePrivateCredentialRecord {
+  accessEpoch?: number;
   datasetId: string;
   credentialId: string;
   credentialKind: 'join' | 'cleanup';
@@ -237,7 +261,29 @@ export function fromFirestoreCanonicalChange<TPayload>(
 export function toPortableTeamDataset(record: FirestoreTeamDatasetRecord): TeamDataset {
   const dataset = { ...record } as Partial<FirestoreTeamDatasetRecord>;
   delete dataset.ownerUid;
+  delete dataset.importPending;
+  delete dataset.importKey;
   return dataset as TeamDataset;
+}
+
+// The owner has an audit identity but never needs a scout membership.
+export const ownerActorId = 'team-owner';
+
+export function ownerAuthorization(
+  snapshot: DocumentSnapshot,
+  uid?: string,
+  actorId?: string
+): FirestoreJoinedCleanupAuthorizationSnapshot | undefined {
+  if (actorId !== ownerActorId || !uid || snapshot.data()?.ownerUid !== uid) return undefined;
+  return {
+    authorizationDevice: {
+      datasetId: snapshot.id,
+      deviceId: ownerActorId,
+      displayName: 'Team owner',
+      joinedAt: 0,
+    },
+    authorizationCapability: { deviceId: ownerActorId },
+  };
 }
 
 export async function readJoinedCleanupAuthorization(
@@ -304,10 +350,7 @@ export function cursorRef(firestore: Firestore, datasetId: string) {
   );
 }
 
-export function operationLockRef(
-  firestore: Firestore,
-  datasetId: string
-) {
+export function operationLockRef(firestore: Firestore, datasetId: string) {
   return doc(
     datasetRef(firestore, datasetId),
     firestoreDatasetCollections.metadata,
@@ -315,33 +358,57 @@ export function operationLockRef(
   );
 }
 
+export function activeVersion(snapshot: DocumentSnapshot): string | null {
+  return snapshot.data()?.activeVersion ?? null;
+}
+
+export function cursorRecord(currentCursor: number, version: string | null) {
+  return version === null ? { currentCursor } : { currentCursor, activeVersion: version };
+}
+
+export function versionRoot(firestore: Firestore, datasetId: string, version: string | null) {
+  const dataset = datasetRef(firestore, datasetId);
+  return version === null ? dataset : doc(dataset, 'versions', version);
+}
+
 export function canonicalDocumentRef(
   firestore: Firestore,
   datasetId: string,
   documentType: string,
-  documentId: string
+  documentId: string,
+  version: string | null
 ) {
   return doc(
-    datasetRef(firestore, datasetId),
-    firestoreDatasetCollections.documents,
-    `${documentType}_${documentId}`
+    canonicalDocumentsCollection(firestore, datasetId, version),
+    documentType + '_' + documentId
   );
 }
 
-export function canonicalDocumentsCollection(firestore: Firestore, datasetId: string) {
-  return datasetSubcollection(firestore, datasetId, firestoreDatasetCollections.documents);
-}
-
-export function changeRef(firestore: Firestore, datasetId: string, cursor: number) {
-  return doc(
-    datasetRef(firestore, datasetId),
-    firestoreDatasetCollections.changes,
-    cursor.toString()
+export function canonicalDocumentsCollection(
+  firestore: Firestore,
+  datasetId: string,
+  version: string | null
+) {
+  return collection(
+    versionRoot(firestore, datasetId, version),
+    firestoreDatasetCollections.documents
   );
 }
 
-export function changesCollection(firestore: Firestore, datasetId: string) {
-  return datasetSubcollection(firestore, datasetId, firestoreDatasetCollections.changes);
+export function changeRef(
+  firestore: Firestore,
+  datasetId: string,
+  cursor: number,
+  version: string | null
+) {
+  return doc(changesCollection(firestore, datasetId, version), cursor.toString());
+}
+
+export function changesCollection(firestore: Firestore, datasetId: string, version: string | null) {
+  return collection(
+    versionRoot(firestore, datasetId, version),
+    firestoreDatasetCollections.changes
+  );
 }
 
 export function deviceRef(firestore: Firestore, datasetId: string, deviceId: string) {
@@ -350,6 +417,10 @@ export function deviceRef(firestore: Firestore, datasetId: string, deviceId: str
 
 export function devicesCollection(firestore: Firestore, datasetId: string) {
   return datasetSubcollection(firestore, datasetId, firestoreDatasetCollections.devices);
+}
+
+export function ownerInviteRef(firestore: Firestore, datasetId: string) {
+  return doc(datasetRef(firestore, datasetId), 'owner_invites', 'current');
 }
 
 export function credentialRef(firestore: Firestore, datasetId: string, credentialId: string) {

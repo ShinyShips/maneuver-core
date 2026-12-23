@@ -2,6 +2,7 @@ import { signInAnonymously, type Auth, type User } from 'firebase/auth';
 import {
   deleteDoc,
   getDoc,
+  getDocFromServer,
   runTransaction,
   setDoc,
   Timestamp,
@@ -27,6 +28,9 @@ import type { CleanupCapabilityProjection } from '../datasetOverview';
 import { RemoteSyncDeviceNotJoinedError, RemoteSyncDeviceRevokedError } from '../remoteSyncErrors';
 import {
   cleanupAuthorityClaimRef,
+  accessEpoch,
+  accessRef,
+  deviceAtEpoch,
   cleanupCredentialRef,
   cleanupProofRef,
   credentialRef,
@@ -36,6 +40,7 @@ import {
   joinProofRef,
   membershipRef,
   operatorRef,
+  ownerInviteRef,
   publicCleanupDeviceRef,
   type FirestoreCleanupAuthorityClaimRecord,
   type FirestoreDatasetMembershipRecord,
@@ -59,7 +64,7 @@ export class FirebaseAuthenticatedAccess {
     private readonly firestore: Firestore
   ) {}
 
-  async createDataset(input: CreateDatasetInput): Promise<TeamDataset> {
+  async createDataset(input: CreateDatasetInput, importKey?: string): Promise<TeamDataset> {
     const operator = await this.requireNonAnonymousUser('Dataset creation');
     const dataset: TeamDataset = {
       datasetId: crypto.randomUUID(),
@@ -72,6 +77,7 @@ export class FirebaseAuthenticatedAccess {
     const storedDataset: FirestoreTeamDatasetRecord = {
       ...dataset,
       ownerUid: operator.uid,
+      ...(importKey ? { importPending: true, importKey } : {}),
     };
     const operatorRecord: FirestoreDatasetOperatorRecord = {
       datasetId: dataset.datasetId,
@@ -98,6 +104,68 @@ export class FirebaseAuthenticatedAccess {
     await this.requireDatasetOperator(datasetId, operation);
   }
 
+  async disconnectEveryone(datasetId: string, confirmation: string) {
+    const user = await this.requireDatasetOperator(datasetId, 'Disconnecting devices');
+    const credential: DatasetJoinCredential = {
+      datasetId,
+      credentialId: crypto.randomUUID(),
+      secret: createFirebaseCredentialSecret(),
+      credentialKind: 'join',
+      createdAt: Date.now(),
+    };
+    const record = await createPrivateCredentialRecord(credential, user.uid);
+    const marker = accessRef(this.firestore, datasetId);
+    const invite = ownerInviteRef(this.firestore, datasetId);
+    let recommendedEventKeys: string[] = [];
+    const expected = accessEpoch(await getDocFromServer(marker));
+    try {
+      await runTransaction(this.firestore, async tx => {
+        const [root, current, previous] = await Promise.all([
+          tx.get(datasetRef(this.firestore, datasetId)),
+          tx.get(marker),
+          tx.get(invite),
+        ]);
+        if (
+          root.get('ownerUid') !== user.uid ||
+          root.get('displayName') !== confirmation ||
+          root.get('importPending')
+        )
+          throw new Error('Enter the exact team space name to disconnect everyone.');
+        if (accessEpoch(current) !== expected)
+          throw new Error(
+            'Access has already changed. Reopen this space to see the current invite.'
+          );
+        const epoch = Math.max(Date.now(), expected + 1);
+        if (previous.exists()) {
+          const old = credentialRef(this.firestore, datasetId, previous.get('credentialId'));
+          const oldKey = await tx.get(old);
+          if (oldKey.exists() && oldKey.get('revokedAt') === undefined)
+            tx.update(old, { revokedAt: epoch });
+        }
+        tx.set(marker, { epoch });
+        tx.set(credentialRef(this.firestore, datasetId, credential.credentialId), {
+          ...record,
+          accessEpoch: epoch,
+        });
+        recommendedEventKeys = previous.get('eventKeys') ?? [];
+        tx.set(invite, {
+          credentialId: credential.credentialId,
+          secret: credential.secret,
+          eventKeys: recommendedEventKeys,
+        });
+      });
+    } catch (error) {
+      // A committed reset may have lost its response. Never rotate twice on retry.
+      const saved = await getDocFromServer(invite).catch(() => {
+        throw new Error(
+          'Could not confirm access. Reopen this space and check the current invite before retrying.'
+        );
+      });
+      if (saved.get('credentialId') !== credential.credentialId) throw error;
+    }
+    return { credential, recommendedEventKeys };
+  }
+
   async rotateJoinCredential(input: RotateJoinCredentialInput): Promise<DatasetJoinCredential> {
     const operator = await this.requireDatasetOperator(input.datasetId, 'Join credential rotation');
     const createdAt = Date.now();
@@ -119,17 +187,30 @@ export class FirebaseAuthenticatedAccess {
         input.previousCredentialId
       );
       const previousSnapshot = await transaction.get(previousReference);
-      if (!previousSnapshot.exists() || previousSnapshot.data()?.credentialKind !== 'join') {
+      const epoch = accessEpoch(await transaction.get(accessRef(this.firestore, input.datasetId)));
+      if (
+        !previousSnapshot.exists() ||
+        previousSnapshot.data()?.credentialKind !== 'join' ||
+        (previousSnapshot.get('accessEpoch') ?? 0) !== epoch ||
+        previousSnapshot.data()?.revokedAt !== undefined
+      ) {
         throw new Error('Previous join credential not found.');
       }
       transaction.set(previousReference, {
         ...(previousSnapshot.data() as FirestorePrivateCredentialRecord),
         revokedAt: createdAt,
       });
-      transaction.set(
-        credentialRef(this.firestore, input.datasetId, replacement.credentialId),
-        replacementRecord
-      );
+      transaction.set(credentialRef(this.firestore, input.datasetId, replacement.credentialId), {
+        ...replacementRecord,
+        ...(epoch ? { accessEpoch: epoch } : {}),
+      });
+      if (input.ownerInvite) {
+        transaction.set(ownerInviteRef(this.firestore, input.datasetId), {
+          credentialId: replacement.credentialId,
+          secret,
+          eventKeys: input.ownerInvite.recommendedEventKeys ?? [],
+        });
+      }
     });
 
     return replacement;
@@ -155,9 +236,12 @@ export class FirebaseAuthenticatedAccess {
       const previousDeviceSnapshot = await getDoc(
         deviceRef(this.firestore, datasetId, membership.deviceId)
       );
-      const previousDevice = previousDeviceSnapshot.data() as
-        | FirestoreJoinedDeviceRecord
-        | undefined;
+      const previousDevice = previousDeviceSnapshot.exists()
+        ? deviceAtEpoch(
+            previousDeviceSnapshot,
+            accessEpoch(await getDoc(accessRef(this.firestore, datasetId)))
+          )
+        : undefined;
       if (membership.deviceId === input.deviceId) {
         if (previousDevice?.revokedAt !== undefined) {
           throw new RemoteSyncDeviceRevokedError(datasetId, input.deviceId);
@@ -197,6 +281,8 @@ export class FirebaseAuthenticatedAccess {
     try {
       await withTransientCredentialProof(proofReference, proof, async () => {
         const batch = writeBatch(this.firestore);
+        const epoch = accessEpoch(await getDocFromServer(accessRef(this.firestore, datasetId)));
+        if (epoch) device.accessEpoch = epoch;
         batch.set(membershipRef(this.firestore, datasetId, user.uid), membership);
         batch.set(deviceRef(this.firestore, datasetId, input.deviceId), device);
         await batch.commit();
@@ -250,11 +336,12 @@ export class FirebaseAuthenticatedAccess {
     const proofReference = cleanupProofRef(this.firestore, input.datasetId, user.uid);
     await withTransientCredentialProof(proofReference, proof, async () => {
       const batch = writeBatch(this.firestore);
+      const epoch = accessEpoch(await getDocFromServer(accessRef(this.firestore, input.datasetId)));
       batch.set(cleanupAuthorityClaimRef(this.firestore, input.datasetId, input.deviceId), claim);
-      batch.set(
-        publicCleanupDeviceRef(this.firestore, input.datasetId, input.deviceId),
-        capability
-      );
+      batch.set(publicCleanupDeviceRef(this.firestore, input.datasetId, input.deviceId), {
+        ...capability,
+        ...(epoch ? { accessEpoch: epoch } : {}),
+      });
       await batch.commit();
     });
 
@@ -269,10 +356,22 @@ export class FirebaseAuthenticatedAccess {
 
   async deprovisionCleanupAuthority(input: DeprovisionCleanupAuthorityInput): Promise<void> {
     await this.requireCurrentUser('Cleanup authority deprovisioning');
-    const batch = writeBatch(this.firestore);
-    batch.delete(cleanupAuthorityClaimRef(this.firestore, input.datasetId, input.deviceId));
-    batch.delete(publicCleanupDeviceRef(this.firestore, input.datasetId, input.deviceId));
-    await batch.commit();
+    const capability = publicCleanupDeviceRef(this.firestore, input.datasetId, input.deviceId);
+    await runTransaction(this.firestore, async transaction => {
+      const device = await transaction.get(
+        deviceRef(this.firestore, input.datasetId, input.deviceId)
+      );
+      if (!device.exists() || device.data().revokedAt !== undefined) return;
+      const grant = (await transaction.get(capability)).data();
+      if (!grant || grant.revokedAt !== undefined) return;
+      if (grant.ownerManaged) {
+        transaction.update(capability, { revokedAt: Date.now() });
+        return;
+      }
+      if (grant.expiresAt !== undefined && grant.expiresAt <= Date.now()) return;
+      transaction.delete(cleanupAuthorityClaimRef(this.firestore, input.datasetId, input.deviceId));
+      transaction.delete(capability);
+    });
   }
 
   private async createCredential(
@@ -304,7 +403,15 @@ export class FirebaseAuthenticatedAccess {
         ? credentialRef(this.firestore, input.datasetId, credential.credentialId)
         : cleanupCredentialRef(this.firestore, input.datasetId, credential.credentialId);
     const batch = writeBatch(this.firestore);
-    batch.set(reference, record);
+    const epoch = accessEpoch(await getDocFromServer(accessRef(this.firestore, input.datasetId)));
+    batch.set(reference, { ...record, ...(epoch ? { accessEpoch: epoch } : {}) });
+    if (credentialKind === 'join' && 'ownerInvite' in input && input.ownerInvite) {
+      batch.set(ownerInviteRef(this.firestore, input.datasetId), {
+        credentialId: credential.credentialId,
+        secret: credential.secret,
+        eventKeys: input.ownerInvite.recommendedEventKeys ?? [],
+      });
+    }
     await batch.commit();
 
     return credential;
@@ -365,7 +472,10 @@ export class FirebaseAuthenticatedAccess {
     if (!membership || membership.deviceId !== deviceId || !deviceSnapshot.exists()) {
       throw new RemoteSyncDeviceNotJoinedError(datasetId, deviceId);
     }
-    const device = deviceSnapshot.data() as FirestoreJoinedDeviceRecord;
+    const device = deviceAtEpoch(
+      deviceSnapshot,
+      accessEpoch(await getDoc(accessRef(this.firestore, datasetId)))
+    );
     if (device.revokedAt !== undefined) {
       throw new RemoteSyncDeviceRevokedError(datasetId, deviceId);
     }

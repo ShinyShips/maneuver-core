@@ -335,7 +335,7 @@ function hasValidOptionalEndpoint(
   value: Record<string, unknown>,
   key: 'authEmulator' | 'firestoreEmulator'
 ): boolean {
-  return value[key] === undefined || decodeEndpoint(value[key]) !== undefined;
+  return value[key] === undefined || (import.meta.env.DEV && decodeEndpoint(value[key]) !== undefined);
 }
 
 function decodeRecommendedEventKeys(value: Record<string, unknown>): string[] | undefined {

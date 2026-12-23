@@ -338,7 +338,7 @@ class InMemoryRemoteSyncAdapter
 
     return {
       datasetId,
-      documentCount: dataset.currentDocuments.size,
+      documentCount: [...dataset.currentDocuments.values()].filter(row => !row.tombstone).length,
       deviceCount: dataset.devices.size,
       currentCursor: dataset.cursor,
       queueHealth: {
@@ -361,7 +361,7 @@ class InMemoryRemoteSyncAdapter
 
     return projectJoinedDatasetOverview({
       dataset: dataset.dataset,
-      documentCount: dataset.currentDocuments.size,
+      documentCount: [...dataset.currentDocuments.values()].filter(row => !row.tombstone).length,
       currentCursor: dataset.cursor,
       devices: [...dataset.devices.values()],
       cleanupCapabilities: [...dataset.cleanupCapabilities.values()],

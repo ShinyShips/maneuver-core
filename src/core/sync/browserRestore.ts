@@ -1,0 +1,216 @@
+import { makeBackup, parseBackup, type BackupCapture, type BrowserBackup } from './browserBackup';
+import {
+  createPortableDatasetRestorePlan,
+  stableJsonStringify,
+} from './portableDatasetRecoveryProtocol';
+import { createCanonicalDocumentKey } from './canonicalDocumentIdentity';
+import type { CanonicalSyncDocument, TeamDataset, RestoreReviews } from './types';
+
+type Snapshot = Pick<BackupCapture, 'cursor' | 'version' | 'documents'> & { datasetId: string };
+type Attempt = { datasetId: string; id: string };
+export type ResumePoint = { digest: string; safetyCursor: number; previousId?: string };
+export type UnfinishedRestore = Attempt & {
+  snapshotLabel: string;
+  state: 'staging' | 'sealed' | 'abandoned';
+  digest?: string;
+  safetyCursor?: number;
+  sourceVersion: string | null;
+};
+export async function backupDigest(file: BrowserBackup) {
+  const bytes = new TextEncoder().encode(stableJsonStringify(file));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+export interface BrowserRestoreStore {
+  unfinished?(datasetId: string): Promise<UnfinishedRestore[]>;
+  discard?(attempt: Attempt): Promise<void>;
+  readonly reviews?: RestoreReviews;
+  readonly source: string;
+  readonly operatorId: string | undefined;
+  capture(datasetId: string): Promise<BackupCapture>;
+  read(datasetId: string): Promise<Snapshot>;
+  readChanges(snapshot: Snapshot, afterCursor: number): Promise<CanonicalSyncDocument[]>;
+  stage(
+    source: Snapshot,
+    id: string,
+    label: string,
+    rows: CanonicalSyncDocument[],
+    conflicts: CanonicalSyncDocument[],
+    point?: ResumePoint
+  ): Promise<Attempt>;
+  activate(attempt: Attempt): Promise<'changed' | 'activated'>;
+  abandon(attempt: Attempt): Promise<void>;
+}
+
+type Destination = Pick<TeamDataset, 'datasetId' | 'displayName'>;
+const key = (row: CanonicalSyncDocument) =>
+  createCanonicalDocumentKey(row.documentType, row.documentId);
+
+export function checkDestination(
+  store: BrowserRestoreStore,
+  target: Destination,
+  file: BrowserBackup
+) {
+  if (file.source !== store.source || file.snapshot.dataset.datasetId !== target.datasetId)
+    throw new Error(
+      'This backup belongs to a different team space. Choose a backup from this space.'
+    );
+}
+
+// Compare against the original safety boundary on every retry. Stage conflicting edits
+// with the replacement before switching versions. Never advance the boundary on contention.
+async function reconcile(
+  store: BrowserRestoreStore,
+  boundary: BackupCapture,
+  live: Snapshot,
+  file: BrowserBackup
+) {
+  if (live.version !== boundary.version || live.cursor < boundary.cursor)
+    throw new Error('Another restore changed this space. Start again with a new safety backup.');
+  const conflicts: CanonicalSyncDocument[] = [];
+  const original = new Map(boundary.documents.map(row => [key(row), row]));
+  const desired = new Map(file.snapshot.documents.map(row => [key(row), row]));
+  const changes =
+    live.cursor === boundary.cursor ? [] : await store.readChanges(live, boundary.cursor);
+  const seen = new Map(original);
+  for (const row of changes) {
+    const id = key(row);
+
+    seen.set(id, row);
+    const saved = desired.get(id);
+    if (
+      saved &&
+      saved.tombstone === row.tombstone &&
+      saved.scopeKey === row.scopeKey &&
+      stableJsonStringify(saved.payload) === stableJsonStringify(row.payload)
+    )
+      continue;
+    const corrected = row.payload as { isCorrected?: boolean; correctionCount?: number } | null;
+    if (
+      // A revision-one change after the original cutoff is a creation, even
+      // when a new safety capture after restart already includes it.
+      !saved &&
+      row.revision === 1 &&
+      !row.tombstone &&
+      row.documentType !== 'scout-profile' &&
+      !corrected?.isCorrected &&
+      !corrected?.correctionCount
+    ) {
+      desired.set(id, row);
+      continue;
+    }
+    conflicts.push(row);
+  }
+  if (
+    seen.size !== live.documents.length ||
+    live.documents.some(row => seen.get(key(row))?.revision !== row.revision)
+  )
+    throw new Error('The live dataset changed unexpectedly. Check the space before retrying.');
+  const rows = createPortableDatasetRestorePlan({
+    datasetId: live.datasetId,
+    currentDocuments: live.documents,
+    currentCursor: live.cursor,
+    snapshot: { ...file.snapshot, documents: [...desired.values()] },
+    actorDeviceId: 'team-owner',
+    actorDisplayName: 'Team owner',
+    occurredAt: Date.now(),
+    eventId: crypto.randomUUID(),
+  }).restoredDocuments;
+  return { rows, conflicts };
+}
+
+export async function prepareRestore(
+  store: BrowserRestoreStore,
+  target: Destination,
+  input: BrowserBackup,
+  name: string,
+  resume?: UnfinishedRestore
+) {
+  const owner = store.operatorId;
+  const file = parseBackup(JSON.stringify(input));
+  checkDestination(store, target, file);
+  if (!owner || name !== target.displayName) throw new Error('Enter the exact team space name.');
+  const { datasetId } = target;
+  const digest = await backupDigest(file);
+  if (
+    resume &&
+    (resume.datasetId !== datasetId ||
+      resume.digest !== digest ||
+      resume.state === 'abandoned' ||
+      resume.safetyCursor === undefined)
+  )
+    throw new Error('Select the original backup file for this unfinished restore.');
+  const boundary = await store.capture(datasetId);
+  if (
+    resume &&
+    (boundary.version !== resume.sourceVersion || boundary.cursor < (resume.safetyCursor ?? 0))
+  )
+    throw new Error('Another restore changed this space. Discard this attempt.');
+  const safetyCursor = resume?.safetyCursor ?? boundary.cursor;
+  let previousId = resume?.id;
+  if (
+    boundary.dataset.datasetId !== datasetId ||
+    boundary.dataset.displayName !== name ||
+    boundary.dataset.createdAt !== file.snapshot.dataset.createdAt ||
+    boundary.source !== file.source ||
+    boundary.cursor < file.snapshot.cursor ||
+    store.operatorId !== owner
+  )
+    throw new Error('The destination or signed-in owner changed. Check the space and backup.');
+  const safety = makeBackup(boundary);
+  const expires = Date.now() + 10 * 60 * 1000;
+  let used = false;
+  function checkSession() {
+    if (store.operatorId !== owner || Date.now() >= expires)
+      throw new Error('Restore authorization expired. Start again.');
+  }
+  return {
+    safety,
+    async commit(confirm: 'saved' | 'emergency') {
+      if (used || !['saved', 'emergency'].includes(confirm))
+        throw new Error('Start a new restore and confirm the safety backup.');
+      used = true;
+      for (let retry = 0; retry < 3; retry++) {
+        checkSession();
+        const current = await store.read(datasetId);
+        const { rows, conflicts } = await reconcile(
+          store,
+          { ...boundary, cursor: safetyCursor },
+          current,
+          file
+        );
+        checkSession();
+        let attempt: Attempt;
+        try {
+          attempt = await store.stage(
+            current,
+            'browser-' + file.snapshot.snapshotId,
+            file.snapshot.snapshotLabel,
+            rows,
+            conflicts,
+            { digest, safetyCursor, previousId }
+          );
+          previousId = undefined;
+        } catch (error) {
+          if ((error as { code?: string })?.code === 'permission-denied') {
+            const latest = await store.read(datasetId);
+            if (latest.version === current.version && latest.cursor !== current.cursor) continue;
+          }
+          throw error;
+        }
+        checkSession();
+        try {
+          if ((await store.activate(attempt)) === 'activated') return;
+        } catch (error) {
+          // A lost response can follow a successful atomic switch.
+          if ((await store.read(datasetId)).version === attempt.id) return;
+          throw error;
+        }
+        await store.abandon(attempt);
+      }
+      throw new Error(
+        'New submissions kept arriving. The original space is still live. Retry between matches.'
+      );
+    },
+  };
+}
