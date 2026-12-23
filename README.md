@@ -69,7 +69,8 @@ The shell currently provides these routes out of the box:
 - `/json-transfer`
 - `/peer-transfer`
 - `/qr-transfer`
-- `/remote-sync`
+- **Data Actions → Remote Sync** (`/remote-sync`) offers **My Device** (`/remote-sync/device`)
+  for scouts and **Manage Sync** (`/remote-sync/manage`) for leads. Joined devices open **My Device** directly.
 - `/team-stats`
 - `/strategy-overview`
 - `/match-strategy`

@@ -95,80 +95,16 @@ function App() {
 }
 ```
 
-### How it Works
+### How it works
 
-**1. Service Worker Registration (main.tsx):**
-```typescript
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js')
-      .then((registration) => {
-        registration.addEventListener('updatefound', () => {
-          const newWorker = registration.installing;
-          if (newWorker) {
-            newWorker.addEventListener('statechange', () => {
-              if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-                window.dispatchEvent(new CustomEvent('sw-update-available', {
-                  detail: { waiting: newWorker }
-                }));
-              }
-            });
-          }
-        });
-      });
-  });
-}
-```
-
-**2. Update Prompt Listens:**
-```typescript
-window.addEventListener('sw-update-available', (event) => {
-  setWaitingWorker(event.detail.waiting);
-  setShowPrompt(true);
-});
-```
-
-**3. User Clicks "Update Now":**
-```typescript
-waitingWorker.postMessage({ type: 'SKIP_WAITING' });
-window.location.reload();
-```
-
-**4. Service Worker Activates:**
-```javascript
-// In service worker (sw.js)
-self.addEventListener('message', (event) => {
-  if (event.data.type === 'SKIP_WAITING') {
-    self.skipWaiting();
-  }
-});
-```
-
-### Update Flow
-
-```
-User opens app
-    ↓
-Service worker checks for update
-    ↓
-New version available
-    ↓
-Download new service worker
-    ↓
-New SW enters "installed" state
-    ↓
-Dispatch 'sw-update-available' event
-    ↓
-Show update prompt to user
-    ↓
-User clicks "Update Now"
-    ↓
-Send SKIP_WAITING message
-    ↓
-New SW activates immediately
-    ↓
-Page reloads with new version
-```
+1. On production builds, the app registers `/sw.js` when the window loads.
+2. The prompt checks for a waiting worker and watches any installation in progress.
+   The first installation does not prompt for an update.
+3. **Update Now** sends `SKIP_WAITING` once and disables both buttons while the
+   new worker activates. **Later** dismisses the prompt without activating it.
+4. The accepting tab reloads once when `controllerchange` fires. Reloading sooner
+   can serve the old app again. Other tabs dismiss their prompt without reloading
+   so scouts can finish work in progress.
 
 ## usePWA Hook
 

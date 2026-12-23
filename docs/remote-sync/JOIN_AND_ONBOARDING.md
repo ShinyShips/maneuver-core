@@ -1,20 +1,21 @@
 # Join and onboarding guide
 
-This guide is for an ordinary scouting device. Obtain a Dataset join artifact from the team
-operator, then open `/remote-sync` in the scouting app. Dataset creation, credential rotation, and
-recovery belong in the separate Utilities app.
+Ask your scouting lead for an invite, then open **Remote sync** in the scouting app.
+Scouts do not need the owner's login. Team leads can [manage invites in Manage Sync](UTILITIES_APP.md).
 
-## Artifact-first join
+## Join your team space
 
-1. Scan the artifact QR. If camera access is unavailable, import the downloaded JSON file or expand
-   the paste fallback and paste the artifact JSON.
-2. Review the decoded artifact before anything is saved. Confirm the Team dataset name and backend
-   are expected.
-3. Give the device a recognizable display name.
-4. Review the recommended Event keys. They are device-local defaults, not dataset permissions.
-5. Confirm any warning about pruning out-of-scope local records or unsynced writes.
-6. Complete the join. The app validates remote admission before it saves the connection or changes
-   the local Event scope.
+1. Scan the QR code or choose **Open invite file**. If you received text, choose **Paste invite
+   instead**, paste all of it, and select **Check invite**.
+2. Under **Check your team**, make sure you recognize the name. If two spaces have the same
+   name, ask your lead to compare the team space ID under **Invite details**.
+3. Give this device a name your team will recognize, like “Red 1 tablet”.
+4. Open **Events to sync**. Search by name or code, choose one or more events, then tap
+   **Done**. Choose **All events** to sync everything. Use **Enter event codes** for a
+   custom event that isn’t listed.
+5. Choose **Join team space**. If a warning says you could lose work, choose **Keep my work**
+   and ask your lead before removing anything.
+6. Look for **Connected to** and your team name. Tap **Sync now** to check for updates.
 
 The join artifact contains a reusable Dataset admission secret. Handle every QR, JSON file, and
 pasted copy like a team access token. Rotation stops an old artifact from admitting new devices;
@@ -76,8 +77,7 @@ It cannot:
 - obtain Cleanup authority from a normal join artifact;
 - use an operator or cleanup artifact as a join artifact.
 
-Cleanup authority requires a separate device-targeted provisioning artifact and an explicit
-provisioning step. It is not implied by lead mode, operator sign-in, or ordinary membership.
+The owner can manage team data directly and delegate access to a joined device in **Manage Sync → Device permissions**.
 
 ## Revocation, disconnect, and rejoin
 

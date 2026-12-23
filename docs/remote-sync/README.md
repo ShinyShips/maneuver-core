@@ -5,15 +5,21 @@ Maneuver-compatible backend. Scouting remains local-first: writes are saved loca
 replayed when the backend is reachable. Offline transfer and Peer transfer remain independent
 fallbacks.
 
-The supported backend is a Firebase project operated by the team. The operator surface is the
-separate `/utilities.html` app, and trusted recovery runs through a loopback Recovery agent on a
-team-controlled workstation. Maneuver does not host a sync, operator, or recovery service.
+Open **Data Actions → Remote Sync** (`/remote-sync`). Joined devices go straight to
+**My Device** and can use **Back to Remote Sync** to see both choices.
+**My Device** (`/remote-sync/device`) lets scouts join and
+sync. **Manage Sync** (`/remote-sync/manage`) lets leads connect the team's Firebase project,
+share invites and manage access. Old `/utilities.html` bookmarks redirect to Manage Sync.
+Trusted recovery runs on a team-controlled workstation.
 
-Read the guides in this order:
+Use the [team walkthrough](TEAM_FIREBASE_WALKTHROUGH.md) to join with an invite,
+sync reports during an event, or set up Remote Sync for your team.
 
-1. [Firebase setup](FIREBASE_SETUP.md) — create the team project, enable Auth, configure the two app
-   entry points, deploy Rules and indexes, and enable proof TTL.
-2. [Utilities app](UTILITIES_APP.md) — sign in as an operator, create or reopen a **Team dataset**,
+For more detail, read the guides in this order:
+
+1. [Firebase setup](FIREBASE_SETUP.md) — create the team project, enable Auth, configure both
+   views, deploy Rules and indexes, and enable proof TTL.
+2. [Manage Sync](UTILITIES_APP.md) — sign in as an operator, create or reopen a **Team dataset**,
    issue join access, and connect the Recovery agent.
 3. [Join and onboarding](JOIN_AND_ONBOARDING.md) — attach an ordinary scouting device and choose its
    device-local Event sync scope.
@@ -37,7 +43,7 @@ use all three paths.
 
 | Principal                       | What it can do                                                                                 |
 | ------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Signed-in Utilities operator    | Create and reopen owned datasets, inspect health, and issue or rotate join access              |
+| Signed-in Manage Sync operator    | Manage owned spaces, invites, device permissions, shared records and recovery reviews              |
 | Ordinary joined scouting device | Push and pull its selected events, see broad dataset health, and export readable data          |
 | Cleanup-capable joined device   | Perform attributed replicated cleanup, revoke devices, and review Post-rejoin submissions      |
 | Server-local Recovery agent     | Perform trusted recovery operations, global reset, Portable snapshots, and Destructive restore |

@@ -51,7 +51,7 @@ including their transaction-store contracts, live in `rejoinRecoveryProtocol.ts`
 `server-local` explicitly. Store requests may omit a device to avoid loading device records, but
 that omission does not select the authorization policy. Mutation-lock checks apply to both modes.
 
-The Utilities dataset controller coordinates asynchronous work; `operatorDatasetWorkspaceState.ts`
+The Manage Sync dataset controller coordinates asynchronous work; `operatorDatasetWorkspaceState.ts`
 owns the successful lifecycle transitions and the drafts or authority each transition clears.
 The browser Recovery-agent port lives separately in `browserUtilitiesRecoveryAgentPort.ts`.
 
@@ -69,7 +69,7 @@ documents bypass that ingress so they are not echoed back to the backend.
 `getFirebaseRemoteSyncConfigFromEnv` reads Firebase Web and emulator settings. Firebase uses
 separately named apps for:
 
-- the non-anonymous Utilities operator;
+- the non-anonymous Manage Sync operator;
 - anonymous scouts and Cleanup-capable devices;
 - the server-local Recovery agent.
 
@@ -94,7 +94,8 @@ The emulator launcher requires Java 21 under `.local-tools/temurin21-jre`; it se
 directory recursively for `java` or `java.exe` and does not fall back to system Java. Extract a
 Temurin 21 JRE there and keep it untracked.
 
-Configure both Auth and Firestore emulators:
+Configure both Auth and Firestore emulators in `.env.development.local`. Keep these settings
+out of `.env.local` and the hosting environment. Use the Vite dev server for local testing.
 
 ```dotenv
 VITE_FIREBASE_PROJECT_ID=maneuver-dev
@@ -113,7 +114,7 @@ npm run firebase:emulators
 npm run dev:vite
 ```
 
-Open the scouting app at `/`, Remote sync at `/remote-sync`, Utilities at `/utilities.html`, and the
+Open the scouting app at `/`, Remote sync at `/remote-sync`, Manage Sync at `/remote-sync/manage`, and the
 Emulator Suite UI at `http://127.0.0.1:4000`.
 
 For server-local work, set `MANEUVER_FIREBASE_AUTH_EMULATOR`,
@@ -225,7 +226,7 @@ Before an internet-accessible deployment:
 2. run the Auth/Firestore Rules conformance contract;
 3. deploy the checked Rules and indexes to the intended project;
 4. enable TTL for `expiresAt` on `join_proofs` and `cleanup_proofs`;
-5. verify Utilities operator/scout session isolation;
+5. verify Manage Sync operator/scout session isolation;
 6. configure a trusted Recovery-agent workstation and protected snapshot directory;
 7. verify fresh join, rotation, revocation, snapshot, and restore in a non-production dataset.
 

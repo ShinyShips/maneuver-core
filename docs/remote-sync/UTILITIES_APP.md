@@ -1,14 +1,13 @@
-# Utilities app guide
+# Manage Sync guide
 
-The separate `/utilities.html` app is the supported operator surface for Remote sync. Dataset
-administration does not run in the scouting app.
+Open **Data Actions → Remote Sync → Manage Sync** (`/remote-sync/manage`). Switch back
+to **My Device** to scout. The two views use separate sign-ins in the same app.
 
-Utilities composes three distinct authorities:
+Manage Sync composes three distinct authorities:
 
 - a signed-in, non-anonymous Firebase operator creates and reopens owned datasets and manages join
   access;
-- a separately provisioned Cleanup-capable Utilities device performs replicated cleanup,
-  revocation, and Post-rejoin review;
+- the owner manages data and can grant a joined device permission to delete shared records, disconnect devices and review recovery data.
 - the team-run loopback Recovery agent performs Global reset, Portable snapshots, and Destructive
   restore.
 
@@ -17,41 +16,42 @@ agent on a trusted workstation.
 
 ## Sign in as an operator
 
-1. Confirm the Backend summary names the expected Firebase project and transport.
+1. Follow [Firebase setup](FIREBASE_SETUP.md) to paste your team's Web app settings in Manage Sync.
+   Check the displayed project ID. To switch, sign out and choose **Change Firebase project**.
 2. For a hosted project, sign in with the team-managed Google account that owns the dataset.
 3. For local development, sign in with an Auth-emulator email/password account or create a
    disposable emulator account.
-4. Confirm Utilities shows a non-anonymous operator session before creating or reopening a dataset.
+4. Confirm Manage Sync shows a non-anonymous operator session before creating or reopening a dataset.
 
-Utilities Auth and scout Auth use separately named Firebase apps. Signing into Utilities never
+Manage Sync Auth and scout Auth use separately named Firebase apps. Signing into Manage Sync never
 signs the scouting app in as the operator. Sign out when operator work is complete; in-memory
-artifacts and Recovery-agent secrets are cleared, and this Utilities session's Cleanup authority is
-deprovisioned.
+artifacts and Recovery-agent secrets are cleared. Device permissions remain in effect.
 
-## Create a Team dataset
+## Create a team space
 
-1. Enter a recognizable dataset name, team number, and season.
-2. Optionally enter recommended Event keys. A scout reviews these as device-local defaults; they
-   are not dataset permissions.
-3. Select **Create dataset** once.
-4. Save the displayed Dataset join artifact immediately.
+1. Choose a name your scouts will recognize. Team number and season are optional.
+2. Under **Suggested events**, search by name or code, choose events, and tap **Done**.
+   The default is **All events**. Scouts can change the list on their devices.
+3. Select **Create space and get QR code**.
+4. Have scouts open **Remote sync** and scan the code. You can also copy or download the invite.
 
 Dataset creation binds ownership to the current Firebase operator UID. It does not create a
-Maneuver-hosted account or join a scouting device. A Cleanup provisioning artifact can be created
-only after its target device has joined normally.
+Maneuver-hosted account or join a scouting device.
 
 ## Reopen an owned dataset and inspect health
 
-After signing in, choose a dataset from **Owned Team datasets** and reopen it. The list is queried by
-the authenticated owner UID, not reconstructed from browser storage or an operator secret.
+After signing in, choose **Already have a team space? Find your invite**. Select the team
+space and tap **Open team space**. Changing the selection closes the previous space.
 
-Refresh **Dataset health** after reopening and before high-impact work. The workspace reports the
-active dataset, Canonical document count, joined-device count, current cursor, and check time.
+Use **Refresh status** to check shared records and joined devices before making changes.
 
-Raw join and Cleanup secrets are not recoverable from Firestore. Reopening can show active
-credential metadata, but it cannot recreate an earlier artifact. Use **Issue replacement join
-artifact** to create the first credential for a freshly restored dataset or rotate the single active
-credential. Retain the Cleanup provisioning artifact if Cleanup-capable work is required.
+Sign in with the owner's account on any device. Choose **Open team space** and **Show
+invite QR code**. Manage Sync checks the saved invite against its active credential before
+showing it. Refreshing or signing out does not replace it.
+
+Spaces created before owner invite storage may have only a hash. A downloaded invite
+still works while active. Choose **Make a new invite** once to save a replacement to the
+space. This invalidates the old invite without disconnecting scouts who already joined.
 
 ## Copy, download, issue, and rotate join access
 
@@ -61,39 +61,26 @@ copyable JSON, and downloaded JSON are equivalent representations.
 - Share it only with intended scouts.
 - Do not put it in source control, screenshots, tickets, or public chat.
 - The scout uses the secret only during explicit join; its durable connection does not retain it.
-- Copy or download a newly created or rotated artifact before leaving the current workspace.
+- Download a copy if you need to share the invite offline.
 
 To issue access:
 
 1. Acknowledge that an existing active artifact may stop admitting new devices.
-2. Select **Issue replacement join artifact** once.
+2. Select **Make a new invite** once.
 3. Copy or download the replacement immediately.
 4. Replace every distributed copy of the old artifact.
 
 If the dataset has no active credential, as after a fresh migration, the action creates its first
 one. If it has one, the action revokes that credential and creates a replacement. More than one
 active credential is treated as an inconsistent state that must be investigated. Issuance works
-after reopening because Utilities queries credential metadata; it does not need or reveal an old
+after reopening because Manage Sync queries credential metadata; it does not need or reveal an old
 secret. Rotation leaves existing memberships connected. Direct Firestore edits are not supported.
 
-## Enable Cleanup-capable controls
+## Device permissions
 
-Operator ownership alone does not authorize cleanup, revocation, or Post-rejoin review:
-
-1. Join the intended Cleanup device through the normal scouting flow.
-2. Reopen the dataset in Utilities and select that device from the joined-device list.
-3. Create and save a Cleanup provisioning artifact targeted to that exact device ID.
-4. Transfer the artifact privately to that device.
-5. On the target device, open Utilities on the same origin as its joined scouting app and import the
-   artifact.
-
-Utilities reuses that browser's separate anonymous scout Auth session, proves the Cleanup
-credential, and provisions authority for the already-joined target. Controls remain disabled until
-this step succeeds. An artifact targeted at a different device, Auth membership, or dataset is
-rejected. Operator sign-in alone never joins a device.
-
-Treat this artifact as a destructive-authority secret. It is not a Dataset join artifact and must
-never be distributed to ordinary scouting devices.
+The owner can manage data immediately. Follow the
+[walkthrough](TEAM_FIREBASE_WALKTHROUGH.md#let-a-trusted-teammate-manage-data)
+to grant a trusted device access or remove its permission without disconnecting it.
 
 ## Connect the Recovery agent
 
@@ -104,7 +91,7 @@ Start the process using the [operations runbook](OPERATIONS.md). It prints:
 - a nonce.
 
 Paste all three into the Recovery-agent panel and connect. The agent's allowed origin must exactly
-match the Utilities page origin, including scheme and port but excluding the path. Token and nonce
+match the Manage Sync page origin, including scheme and port but excluding the path. Token and nonce
 fields are masked, remain memory-only, and are not echoed in status or error messages. Stop the
 agent when the session is over.
 
@@ -115,10 +102,12 @@ is no remote Maneuver endpoint to substitute.
 
 With Cleanup authority active:
 
-1. enter one target per line in the displayed `document-type|document-id` format;
+1. choose **Browse records**, search for reports or scout profiles and select the records to delete;
 2. enter an attributed reason;
 3. acknowledge the replicated deletion;
 4. submit once and refresh health.
+
+The app deletes up to five records at a time. If a group fails, review the remaining selection before retrying.
 
 Cleanup writes Canonical tombstones so every joined device eventually observes the removal. Take a
 labeled Portable snapshot first when the data may be needed later.
@@ -156,7 +145,7 @@ of up to five entries, and failed submissions retain retry progress without dupl
 
 ## Create and download Portable snapshots
 
-With the Recovery agent connected, enter a useful label and create a snapshot. Utilities can
+With the Recovery agent connected, enter a useful label and create a snapshot. Manage Sync can
 list and download completed snapshots from the agent's durable local archive, including snapshots
 created before the current process started. Snapshot payloads remain in the configured local
 directory; Firestore stores only their attributed Backup events, and Rules deny browser access to
@@ -176,13 +165,13 @@ Before restore:
 
 Each restore request repeats the dataset-ID and exact-name checks. The Recovery agent first attempts
 a Pre-restore safety snapshot when an existing target would be replaced. If that fails, the request
-stops and Utilities reveals a separate Emergency override acknowledgement. Only a later
+stops and Manage Sync reveals a separate Emergency override acknowledgement. Only a later
 acknowledged retry may proceed. The opaque override token stays inside the recovery port and cannot
 bypass identity checks. It expires after five minutes, is consumed before restore publication, and
 is bound to the exact snapshot, current state, recovery principal, typed name, and reason. A fresh
 target has no prior dataset to snapshot.
 
-An existing dataset preserves its current Firebase owner UID. After a fresh restore, Utilities
+An existing dataset preserves its current Firebase owner UID. After a fresh restore, Manage Sync
 refreshes the owned list and reopens the dataset only when the signed-in operator matches the
 configured target UID; otherwise that target owner must sign in. See
 [Restore into a fresh Firebase deployment](OPERATIONS.md#restore-into-a-fresh-firebase-deployment).
