@@ -172,6 +172,63 @@ export class FirestoreDatasetVersions {
     });
   }
 
+  async repair(
+    { datasetId, cursor, version }: VersionSnapshot,
+    snapshotId: string,
+    snapshotLabel: string,
+    row: CanonicalSyncDocument
+  ): Promise<'activated' | 'changed'> {
+    const pointer = cursorRef(this.db, datasetId);
+    const { documentId, documentType, revision } = row;
+    const target = canonicalDocumentRef(this.db, datasetId, documentType, documentId, version);
+    const eventId = 'browser-repair-' + crypto.randomUUID();
+    const event = sharedRestoreEventRef(this.db, datasetId, eventId);
+    const next = cursor + 1;
+    if (!Number.isSafeInteger(next)) throw new Error('Invalid repair cursor.');
+    try {
+      return await runTransaction(this.db, async tx => {
+        const head = await tx.get(pointer);
+        if (activeVersion(head) !== version || readCurrentCursor(head) !== cursor) return 'changed';
+        const before = await tx.get(target);
+        if (
+          !before.get('tombstone') ||
+          before.get('revision') + 1 !== revision ||
+          before.get('scopeKey') !== row.scopeKey
+        )
+          return 'changed';
+        const occurredAt = Date.now();
+        const notice: SharedRestoreEvent = {
+          eventId,
+          occurredAt,
+          snapshotId,
+          snapshotLabel,
+          actorDeviceId: ownerActorId,
+          actorDisplayName: 'Team owner',
+        };
+        const change = toFirestoreCanonicalChange({
+          datasetId,
+          documentId,
+          documentType,
+          revision,
+          cursor: next,
+          changedAt: occurredAt,
+          operation: 'upsert',
+          authoritativeReplacement: { kind: 'restore', sourceId: eventId },
+          document: { ...row, datasetId, updatedAt: occurredAt, updatedByDeviceId: ownerActorId },
+        });
+        tx.set(target, change.document);
+        tx.set(changeRef(this.db, datasetId, next, version), change);
+        tx.set(pointer, { ...cursorRecord(next, version), lastRepairCursor: next });
+        tx.set(event, notice);
+        return 'activated';
+      });
+    } catch (error) {
+      // The notice is created atomically, even if the commit response was lost.
+      if ((await getDocFromServer(event)).exists()) return 'activated';
+      throw error;
+    }
+  }
+
   // The reconciled projection must include tombstones for removed records.
   async stage(
     source: VersionSnapshot,

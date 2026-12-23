@@ -176,6 +176,85 @@ Run the emulator proofs in a fresh, automatically stopped suite:
 npm run test:remote-sync:emulator
 ```
 
+### Competition and season workloads
+
+Run these independently with Java 21 available. The runner starts disposable Auth and
+Firestore emulators on loopback ports 19096 and 18083. It checks the project and both
+addresses before creating any data. No hosted Firebase project is needed.
+
+| Command | Workload |
+| --- | --- |
+| `npm run test:remote-sync:competition` | Original 600-report baseline |
+| `npm run test:remote-sync:competition -- --district` | 550 reports |
+| `npm run test:remote-sync:competition -- --championship` | 1,000 reports |
+| `npm run test:remote-sync:competition -- --season` | 5,500 reports across ten events, then a 10,000-report storage and export check |
+
+The day workloads compress eight hours of submissions and scheduled polls across ten
+scouts. They back up the reports, remove one, restore it and verify every replica.
+Add `--offline` to exercise an interrupted queue upload after the measured run.
+
+The season workload stages nine 500-report districts and one 1,000-report championship.
+It compares two scouts on the same history. One selects the championship and the other
+selects all events. It checks every retained payload and cursor at initial sync, after
+one deletion and after restoring the backup. The larger storage check stages a separate
+10,000-report version and verifies the exported JSON against every input payload.
+Use `--season --smoke` for a 66-report rehearsal without the storage check.
+
+The meter separates SDK document lookups (`gets`) from query results (`rows`). It
+excludes rule lookups, index charges and internal retries. Replica storage is in memory.
+Synthetic payload sizes and emulator counts cannot establish hosted quota usage or
+phone memory requirements.
+
+#### Scale measurements, December 2026
+
+With six-minute polling, ten scouts and 80 poll cycles, both day runs restored
+every payload. Each row below sums SDK lookups and returned documents.
+
+| Reports | Through scouting | Previous reconnect | Current reconnect | Previous whole run | Current whole run |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 550 | 9,892 | 5,690 | 50 | 17,510 | 11,316 |
+| 1,000 | 16,642 | 10,310 | 50 | 30,230 | 18,966 |
+
+Totals include permission checks, backup, cleanup, safety backup and recovery.
+Each reconnect now takes four lookups and one returned row per scout. The
+championship run also verified nine offline reports and review of a correction
+after the measured portion. These recovery changes leave the cost of ordinary
+scouting unchanged.
+
+The season comparison below separates returned rows from SDK lookups. Both
+replicas start at cursor zero. Each query requests one extra row to detect the
+next page, so the result can exceed the number of retained reports.
+
+| Season operation per device | Previous rows | Current rows | Previous lookups | Current lookups |
+| --- | ---: | ---: | ---: | ---: |
+| First sync, all events | 11,108 | 5,554 | 222 | 112 |
+| First sync, championship only | 11,108 | 1,009 | 222 | 22 |
+| Reconnect after one repair, either scope | 11,108 | 1 | 222 | 4 |
+
+A selected device queries its events and all scout profiles. A drained query
+can advance past unrelated events only after local application succeeds.
+Widening the selection still resets the cursor. Validated pages can be reused
+locally up to 64 MiB of serialized pages. Invalid history, unrelated restore
+sources and overflow still trigger a second read.
+
+The owner still captures the full safety backup. If exactly one deleted match
+is the only difference, a transaction checks the live cursor and tombstone
+before writing the report, history entry, cursor and restore notice. This took
+two lookups and four writes, down from 11,005 writes for full publication.
+Concurrent changes invalidate this shortcut and trigger reconciliation against
+the original safety backup. Resumed and multi-record restores still stage a
+full version. See [Firebase setup](FIREBASE_SETUP.md#4-verify-and-deploy-rules-and-indexes)
+for indexes and client compatibility.
+
+The synthetic season export was 2,290,129 bytes. The 10,000-report export was
+4,179,189 bytes and every payload matched. Staging and publishing that larger
+version required 20,005 writes. This exceeds the [Firestore free daily write
+quota](https://firebase.google.com/docs/firestore/quotas) even before scouting.
+The fixture stages full versions for measurement. Ordinary reports accumulate
+over many days.
+
+### Running individual emulator checks
+
 If Auth and Firestore emulators are already running, the individual commands are:
 
 ```bash

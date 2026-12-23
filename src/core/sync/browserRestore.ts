@@ -30,6 +30,12 @@ export interface BrowserRestoreStore {
   capture(datasetId: string): Promise<BackupCapture>;
   read(datasetId: string): Promise<Snapshot>;
   readChanges(snapshot: Snapshot, afterCursor: number): Promise<CanonicalSyncDocument[]>;
+  repair?(
+    source: Snapshot,
+    snapshotId: string,
+    label: string,
+    document: CanonicalSyncDocument
+  ): Promise<'activated' | 'changed'>;
   stage(
     source: Snapshot,
     id: string,
@@ -119,6 +125,27 @@ async function reconcile(
   return { rows, conflicts };
 }
 
+// Only a single explicit resurrection can use the short transaction. Any
+// other difference requires the full reconciliation and publication protocol.
+function singleDeletedMatch(boundary: BackupCapture, file: BrowserBackup) {
+  const saved = new Map(file.snapshot.documents.map(row => [key(row), row]));
+  if (saved.size !== boundary.documents.length) return;
+  let repair: CanonicalSyncDocument | undefined;
+  for (const live of boundary.documents) {
+    const row = saved.get(key(live));
+    if (!row || row.scopeKey !== live.scopeKey) return;
+    if (
+      row.tombstone === live.tombstone &&
+      stableJsonStringify(row.payload) === stableJsonStringify(live.payload)
+    )
+      continue;
+    if (repair || row.documentType !== 'match-scouting-entry' || row.tombstone || !live.tombstone)
+      return;
+    repair = { ...row, revision: live.revision + 1 };
+  }
+  return repair;
+}
+
 export async function prepareRestore(
   store: BrowserRestoreStore,
   target: Destination,
@@ -170,6 +197,22 @@ export async function prepareRestore(
       if (used || !['saved', 'emergency'].includes(confirm))
         throw new Error('Start a new restore and confirm the safety backup.');
       used = true;
+      if (!resume && store.repair) {
+        checkSession();
+        const match = singleDeletedMatch(boundary, file);
+        if (
+          match &&
+          (await store.repair(
+            { ...boundary, datasetId },
+            'browser-' + file.snapshot.snapshotId,
+            file.snapshot.snapshotLabel,
+            match
+          )) === 'activated'
+        )
+          return;
+        // A concurrent submission invalidates the shortcut. Reconcile from
+        // the original safety boundary, including all intervening changes.
+      }
       for (let retry = 0; retry < 3; retry++) {
         checkSession();
         const current = await store.read(datasetId);

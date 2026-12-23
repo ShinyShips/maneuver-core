@@ -95,7 +95,6 @@ export class FirestoreRestoreReviews implements RestoreReviews {
         } catch {
           invalid = true;
         }
-        if (!version) throw new Error('Restore version missing.');
         const ref = canonicalDocumentRef(
           this.db,
           datasetId,
@@ -173,7 +172,7 @@ export class FirestoreRestoreReviews implements RestoreReviews {
       });
       tx.set(target, toFirestoreCanonicalDocument(document, next));
       tx.set(changeRef(this.db, datasetId, next, version), change);
-      tx.set(pointer, cursorRecord(next, version));
+      tx.set(pointer, cursorRecord(next, version), { merge: true });
     });
   }
 }

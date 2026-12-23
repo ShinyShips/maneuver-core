@@ -3,6 +3,8 @@ import { FirestoreDatasetVersions } from './firestoreDatasetVersions';
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth, signOut, type Auth } from 'firebase/auth';
 import {
+  and,
+  or,
   connectFirestoreEmulator,
   getCountFromServer,
   getDoc,
@@ -280,7 +282,7 @@ class FirebaseRemoteSyncAdapter
   private readonly authenticatedAccess: FirebaseAuthenticatedAccess;
   private readonly officialSyncProtocol: OfficialSyncProtocol;
   readonly reviews: FirestoreRestoreReviews;
-  private readonly pulledVersions = new Map<string, string | null>();
+  private readonly pulledVersions = new Map<string, { version: string | null; cursor: number }>();
 
   constructor(
     config: FirebaseRemoteSyncConfig,
@@ -683,36 +685,71 @@ class FirebaseRemoteSyncAdapter
         throw error;
       }
     );
-    const publishedCursor =
-      (cursorSnapshot.data() as FirestoreCursorMetadata | undefined)?.currentCursor ?? 0;
+    const publishedCursor = Math.min(
+      (cursorSnapshot.data() as FirestoreCursorMetadata | undefined)?.currentCursor ?? 0,
+      input.throughCursor ?? Number.POSITIVE_INFINITY
+    );
     if (publishedCursor <= input.afterCursor) {
-      this.pulledVersions.set(input.datasetId, activeVersion(cursorSnapshot));
+      this.pulledVersions.set(datasetId, {
+        version: activeVersion(cursorSnapshot),
+        cursor: publishedCursor,
+      });
       return {
         changes: [],
         nextCursor: input.afterCursor,
         hasMore: false,
       };
     }
-    const changesQuery = query(
-      changesCollection(this.firestore, input.datasetId, activeVersion(cursorSnapshot)),
+    const source = changesCollection(this.firestore, datasetId, activeVersion(cursorSnapshot));
+    const range = and(
       where('cursor', '>', input.afterCursor),
-      where('cursor', '<=', publishedCursor),
-      orderBy('cursor', 'asc'),
-      limit(pageSize + 1)
+      where('cursor', '<=', publishedCursor)
     );
-    const snapshot = await getDocsFromServer(changesQuery);
-    this.pulledVersions.set(input.datasetId, activeVersion(cursorSnapshot));
+    // One of Firestore's 30 disjunctions is reserved for global profiles.
+    const keys = input.eventKeys;
+    let scoped = !!keys?.length && keys.length <= 29;
+    const fetchPage = () =>
+      getDocsFromServer(
+        query(
+          source,
+          scoped
+            ? and(
+                range,
+                or(
+                  where('document.scopeKey', 'in', keys),
+                  where('documentType', '==', 'scout-profile')
+                )
+              )
+            : range,
+          orderBy('cursor', 'asc'),
+          limit(pageSize + 1)
+        )
+      );
+    const snapshot = await fetchPage().catch(error => {
+      // Self-hosted projects may still be building the composite indexes.
+      if (!scoped || error.code !== 'failed-precondition' || !/index/i.test(error.message))
+        throw error;
+      scoped = false;
+      return fetchPage();
+    });
     const changes = snapshot.docs
       .slice(0, pageSize)
       .map(changeDocument =>
         fromFirestoreCanonicalChange(changeDocument.data() as CanonicalSyncChange<TPayload>)
       );
     const lastChange = changes.at(-1);
+    const hasMore = snapshot.docs.length > pageSize;
+    const scannedThrough = scoped && !hasMore ? publishedCursor : undefined;
+    this.pulledVersions.set(datasetId, {
+      version: activeVersion(cursorSnapshot),
+      cursor: scannedThrough ?? lastChange?.cursor ?? input.afterCursor,
+    });
 
     return {
       changes,
       nextCursor: lastChange?.cursor ?? input.afterCursor,
-      hasMore: snapshot.docs.length > pageSize,
+      hasMore,
+      scannedThrough,
     };
   }
 

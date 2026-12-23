@@ -34,13 +34,14 @@ try {
   configureStrategySnapshotBuilder(() => ({}));
   let scenarioNumber = 0;
 
-  function scenario(changes) {
+  function scenario(changes, eventSyncScope) {
     const datasetId = `poisoned-history-${++scenarioNumber}`;
     saveRemoteSyncConnection({
       ...createRemoteSyncConnection({
         datasetId, datasetName: datasetId, credentialId: 'join', credentialSecret: 'secret',
         supportedBackend: createFirebaseBackendConnection({ firebase: { projectId: 'poisoned-history' } }),
       }, { deviceDisplayName: 'Reader' }), deviceId: 'reader',
+      ...(eventSyncScope ? { eventSyncScope } : {}),
     });
     const port = createInMemoryScoutProfileSyncPort();
     configureScoutProfileSyncPort(port);
@@ -88,6 +89,18 @@ try {
   assert.deepEqual(ordinary.requests, [0, 2], 'the next idle poll checks once from the saved cursor');
   assert.equal(await db.scoutingData.count(), 2);
   await db.scoutingData.clear();
+
+  const scoped = scenario([], { mode: 'selected', eventKeys: ['2026miket'] });
+  scoped.adapter.pullChanges = async input => {
+    assert.deepEqual(input.eventKeys, ['2026miket']);
+    assert.equal(input.afterCursor, 0);
+    return { changes: [], hasMore: false, scannedThrough: 517 };
+  };
+  assert.equal((await syncScoutingEntries(scoped.adapter)).cursor, 517);
+  assert.equal(loadSyncCursor(scoped.datasetId), 517);
+  scoped.adapter.pullChanges = async () => ({ changes: [], hasMore: false, scannedThrough: 1 });
+  await assert.rejects(syncScoutingEntries(scoped.adapter), /Invalid remote sync boundary/);
+  assert.equal(loadSyncCursor(scoped.datasetId), 517);
 
   for (const mode of ['adjacent', 'concurrent', 'unconfirmed']) {
     const history = [];
@@ -163,7 +176,7 @@ try {
     ...restoreRows[0], cursor: index + 1,
   })));
   await syncScoutingEntries(tooMany.adapter);
-  assert.equal(tooMany.requests.filter(cursor => cursor === 0).length, 2, 'row cap forces replay');
+  assert.equal(tooMany.requests.filter(cursor => cursor === 0).length, 1, 'large restores reuse validated pages');
   assert.equal(loadSyncCursor(tooMany.datasetId), 1001);
   await db.scoutingData.clear();
 
@@ -171,7 +184,7 @@ try {
   for (const row of oversizedRows) row.document.payload.comments = '界'.repeat(4000);
   const oversized = scenario(oversizedRows);
   assert.equal((await syncScoutingEntries(oversized.adapter)).cursor, 101);
-  assert.deepEqual(oversized.requests, [0, 100, 0, 100, 101], 'large UTF-8 restores replay in pages');
+  assert.deepEqual(oversized.requests, [0, 100, 101], 'large UTF-8 restores reuse validated pages');
   await db.scoutingData.clear();
 
   const invalidRestore = scenario([...restoreRows, profileChange(102)]);
@@ -184,8 +197,8 @@ try {
     ...filler,
   ]);
   assert.equal((await syncScoutingEntries(longPrefix.adapter)).cursor, 101);
-  assert.deepEqual(longPrefix.requests, [0, 100, 0, 100, 101],
-    'a prefix larger than one page uses bounded replay');
+  assert.deepEqual(longPrefix.requests, [0, 100, 101],
+    'a clean multi-page history reuses validated pages');
   assert.equal(await db.scoutingData.count(), 101);
   await db.scoutingData.clear();
 

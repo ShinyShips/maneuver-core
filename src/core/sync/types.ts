@@ -361,11 +361,16 @@ export interface PullChangesInput {
   deviceId: string;
   afterCursor: number;
   pageSize?: number;
+  /** Replays must not certify newer changes that the caller will not apply. */
+  throughCursor?: number;
+  eventKeys?: readonly string[];
 }
 
 export interface PullChangesResult<TPayload = unknown> {
   changes: CanonicalSyncChange<TPayload>[];
   nextCursor: number;
+  /** Published boundary after draining all selected events and profiles. */
+  scannedThrough?: number;
   hasMore: boolean;
 }
 
@@ -498,7 +503,7 @@ export interface RestoreReview {
   datasetId: string;
   group: string;
   id: string;
-  version: string;
+  version: string | null;
   proposed: CanonicalSyncDocument;
   current: CanonicalSyncDocument;
 }

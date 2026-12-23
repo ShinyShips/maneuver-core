@@ -243,7 +243,11 @@ export class FirestoreCleanupProtocolStore implements CleanupProtocolStore {
         );
       }
       if (plan.nextCursor !== undefined) {
-        transaction.set(cursorRef(this.firestore, request.datasetId), cursorRecord(plan.nextCursor, version));
+        transaction.set(
+          cursorRef(this.firestore, request.datasetId),
+          cursorRecord(plan.nextCursor, version),
+          { merge: true }
+        );
       }
       if (plan.event) {
         writeDestructiveEvent(transaction, this.firestore, request.datasetId, plan.event);

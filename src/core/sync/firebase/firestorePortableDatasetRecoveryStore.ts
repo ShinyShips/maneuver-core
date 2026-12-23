@@ -165,7 +165,8 @@ export class FirestorePortableDatasetRecoveryStore implements PortableDatasetRec
             }
             finalPublication.set(
               cursorRef(this.firestore, datasetId),
-              cursorRecord(publication.cursor, version)
+              cursorRecord(publication.cursor, version),
+              { merge: true }
             );
             finalPublication.set(
               datasetEventRef(this.firestore, datasetId, publication.event.eventId),

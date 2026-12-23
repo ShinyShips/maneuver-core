@@ -394,6 +394,27 @@ service cloud.firestore {
         && before.proposed.payload == record.payload;
     }
 
+    function validOwnerRepair(datasetId, data, marker) {
+      let event = /databases/$(database)/documents/datasets/$(datasetId)/shared_restore_events/$(marker.sourceId);
+      let before = canonicalPathForChange(datasetId, data);
+      return isSpaceOwner(datasetId)
+        && marker.sourceId.matches('^browser-repair-[a-f0-9-]{36}$')
+        && data.documentType == 'match-scouting-entry' && data.operation == 'upsert'
+        && data.document.updatedByDeviceId == 'team-owner'
+        && get(before).data.tombstone && get(before).data.scopeKey == data.document.scopeKey
+        && data.cursor == get(cursorPath(datasetId)).data.currentCursor + 1
+        && getAfter(cursorPath(datasetId)).data.lastRepairCursor == data.cursor
+        && !exists(event) && getAfter(event).data.occurredAt == data.changedAt;
+    }
+
+    function validRepairNotice(datasetId, eventId, notice) {
+      let next = get(cursorPath(datasetId)).data.currentCursor + 1;
+      return eventId.matches('^browser-repair-[a-f0-9-]{36}$')
+        && notice.snapshotId is string && notice.snapshotLabel is string
+        && getAfter(changePath(datasetId,next)).data.authoritativeReplacement
+          == {'kind':'restore','sourceId':eventId};
+    }
+
     function validAuthoritativeReplacement(datasetId, data, staging) {
       let marker = data.get('authoritativeReplacement', null);
       return !('authoritativeReplacement' in data) || (
@@ -402,7 +423,7 @@ service cloud.firestore {
         && (
           (marker.kind == 'restore'
             && marker.keys().hasOnly(['kind', 'sourceId'])
-            && (staging || isServerLocal()))
+            && (staging || isServerLocal() || validOwnerRepair(datasetId,data,marker)))
           || (marker.kind == 'restore-review'
             && marker.keys().hasOnly(['kind','sourceId','entryId'])
             && marker.entryId is string && marker.entryId.size() > 0
@@ -1109,6 +1130,7 @@ service cloud.firestore {
       let manifest = get(path).data;
       let event = /databases/$(database)/documents/datasets/$(datasetId)/shared_restore_events/$(id);
       return isSpaceOwner(datasetId)
+        && !('lastRepairCursor' in data)
         && hasNoDatasetMutationLock(datasetId)
         && !getAfter(/databases/$(database)/documents/datasets/$(datasetId)).data.get('importPending',false)
         && manifest.state == 'sealed'
@@ -1216,7 +1238,7 @@ service cloud.firestore {
           && validOfflineEdit(request.resource.data.proposed);
 
         function validOfflineEdit(edit) {
-          return liveVersion(datasetId) != null
+          return (liveVersion(datasetId) != null || get(cursorPath(datasetId)).data.get('lastRepairCursor',0) > 0)
             && edit.datasetId == datasetId && edit.updatedByDeviceId == memberDeviceId(datasetId)
             && edit.keys().hasOnly(['documentId','documentType','scopeKey','datasetId','updatedByDeviceId',
                 'revision','updatedAt','tombstone','payload'])
@@ -1349,10 +1371,14 @@ service cloud.firestore {
           )
         );
       allow update: if metadataId == 'cursor'
-        && request.resource.data.keys().hasOnly(['currentCursor','activeVersion'])
+        && request.resource.data.keys().hasOnly(['currentCursor','activeVersion','lastRepairCursor'])
         && request.resource.data.currentCursor is int
         && (request.resource.data.get('activeVersion', null) == resource.data.get('activeVersion', null)
           ? (isServerLocal() || ((isSpaceOwner(datasetId) || isActiveMember(datasetId))
+            && (request.resource.data.get('lastRepairCursor',0) == resource.data.get('lastRepairCursor',0)
+              || (isSpaceOwner(datasetId)
+                && request.resource.data.lastRepairCursor == request.resource.data.currentCursor
+                && getAfter(changePath(datasetId,request.resource.data.currentCursor)).data.authoritativeReplacement.kind == 'restore'))
             && validMemberCursorPublication(datasetId, request.resource.data)))
           : mayActivate(datasetId, request.resource.data));
       allow create, update, delete: if metadataId != 'cursor'
@@ -1410,10 +1436,12 @@ service cloud.firestore {
     match /datasets/{datasetId}/shared_restore_events/{eventId} {
       allow read: if isServerLocal() || isDatasetOperator(datasetId) || isActiveMember(datasetId);
       allow create: if request.resource.data.eventId == eventId
-        && (isServerLocal() || (isSpaceOwner(datasetId) && publishing(datasetId, eventId)
+        && (isServerLocal() || (isSpaceOwner(datasetId)
           && request.resource.data.keys().hasOnly(['eventId','snapshotId','snapshotLabel','occurredAt','actorDeviceId','actorDisplayName'])
-          && request.resource.data.snapshotId == get(versionPath(datasetId,eventId)).data.snapshotId
-          && request.resource.data.snapshotLabel == get(versionPath(datasetId,eventId)).data.snapshotLabel
+          && (validRepairNotice(datasetId,eventId,request.resource.data)
+            || (publishing(datasetId,eventId)
+              && request.resource.data.snapshotId == get(versionPath(datasetId,eventId)).data.snapshotId
+              && request.resource.data.snapshotLabel == get(versionPath(datasetId,eventId)).data.snapshotLabel))
           && request.resource.data.actorDeviceId == 'team-owner'
           && request.resource.data.actorDisplayName == 'Team owner'
           && clientEventTimeIsFresh(request.resource.data.occurredAt)));

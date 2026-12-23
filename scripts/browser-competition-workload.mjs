@@ -50,6 +50,13 @@ const vite = await createServer({
   ],
 });
 try {
+  await runWorkload();
+} finally {
+  await Promise.all(getApps().map(deleteApp));
+  await vite.close();
+}
+
+async function runWorkload() {
   const load = name => vite.ssrLoadModule('/src/core/sync/' + name + '.ts');
   const { measure, report } = await vite.ssrLoadModule(meterPath);
   const { withReplica } = await vite.ssrLoadModule(replicaPath);
@@ -59,11 +66,16 @@ try {
   const { makeBackup, serializeBackup, parseBackup } = await load('browserBackup');
   const { prepareRestore } = await load('browserRestore');
   const smoke = process.argv.includes('--smoke');
+  const sizes = { '--district': 550, '--championship': 1000 };
+  const modes = [...Object.keys(sizes), '--season'].filter(flag => process.argv.includes(flag));
+  assert.ok(modes.length <= 1, 'Run one workload at a time');
+  const season = modes[0] === '--season';
+  assert.ok(!season || !process.argv.includes('--offline'), 'Offline retries use the day workload');
   const { DEFAULT_POLL_INTERVAL_MS } = await load('remoteSyncRuntime');
   const pollMinutes = DEFAULT_POLL_INTERVAL_MS / 60_000;
   const ticks = smoke ? 2 : (8 * 60) / pollMinutes;
   assert.ok(Number.isInteger(ticks) && ticks > 0, 'Polls must span the full competition day');
-  const changes = smoke ? 6 : 600;
+  const changes = smoke ? 6 : (sizes[modes[0]] ?? 600);
   measure('setup');
   const owner = createFirebaseUtilitiesBackend({ ...config, appName: 'console' });
   await owner.createEmulatorOperator('operator@example.test', 'local-password');
@@ -81,7 +93,7 @@ try {
     ownerInvite: {},
   });
   const scouts = await Promise.all(
-    Array.from({ length: 10 }, async (_, index) => {
+    Array.from({ length: season ? 2 : 10 }, async (_, index) => {
       const deviceId = 'client-' + index;
       const client = createFirebaseScoutRemoteSyncClient({ ...config, appName: deviceId });
       await client.joinDataset({
@@ -105,9 +117,28 @@ try {
     measure(phase);
     await Promise.all(scouts.map(sync));
   }
-  assert.equal(report().setup.deletes, 10, 'Meter must observe proof deletions');
+  assert.equal(report().setup.deletes, scouts.length, 'Meter must observe proof deletions');
   await syncAll('startup');
-  assert.equal(report().startup.gets, 20, 'One membership and protected cursor read per scout');
+  assert.equal(
+    report().startup.gets,
+    2 * scouts.length,
+    'One membership and protected cursor read per scout'
+  );
+  if (season) {
+    return runSeason({
+      owner,
+      dataset,
+      scouts,
+      sync,
+      measure,
+      report,
+      makeBackup,
+      serializeBackup,
+      parseBackup,
+      prepareRestore,
+      smoke,
+    });
+  }
   console.log('Ten authenticated scouts ready.');
   let submitted = 0;
   function enqueue(scout) {
@@ -176,11 +207,14 @@ try {
   assert.equal(parseBackup(safety).counts.deleted, 1);
   measure('restore');
   await session.commit('saved');
+  assert.equal(report().restore.writes, 4);
+  assert.equal(report().restore.gets, 2);
   await syncAll('reconnect');
+  assert.equal(report().reconnect.rows, scouts.length);
   const expected = new Map(file.snapshot.documents.map(d => [d.documentId, d.payload]));
   for (const scout of scouts) {
     assert.deepEqual(scout.records, expected);
-    assert.equal(scout.cursor, changes * 2 + 1);
+    assert.equal(scout.cursor, changes + 2);
   }
   const usage = report();
   console.table(usage);
@@ -228,12 +262,149 @@ try {
     for (const replica of scouts) {
       assert.equal(replica.queue.length, 0);
       assert.equal(replica.records.size, changes + 9);
-      assert.equal(replica.cursor, changes * 2 + 10);
+      assert.equal(replica.cursor, changes + 11);
       assert.deepEqual(replica.records, scout.records);
     }
     console.log('Nine offline reports converged on ten replicas in three commits.');
+    // A space that has never switched versions can still have a repaired report.
+    await client.submitRestoreEdit(datasetId, scout.connection.deviceId, {
+      documentType: 'match-scouting-entry',
+      documentId: 'report-0',
+      scopeKey: '2026miket',
+      payload: matchScoutingPayload('report-0', { comments: 'Offline correction' }),
+      submissionId: crypto.randomUUID(),
+    });
+    const [edit] = await owner.versions.reviews.list(datasetId);
+    assert.equal(edit.version, null);
+    await owner.versions.reviews.decide(edit, 'accept');
+    assert.equal((await owner.versions.reviews.list(datasetId)).length, 0);
   }
-} finally {
-  await Promise.all(getApps().map(deleteApp));
-  await vite.close();
+}
+
+// Compare both scopes against the same ten-event history. The seed is a bulk
+// fixture, so its cost is separate from a day of individual submissions.
+async function runSeason({
+  owner,
+  dataset,
+  scouts,
+  sync,
+  measure,
+  report,
+  makeBackup,
+  serializeBackup,
+  parseBackup,
+  prepareRestore,
+  smoke,
+}) {
+  const { datasetId } = dataset;
+  const [all, selected] = scouts;
+  const championship = '2026champ';
+  selected.connection.eventSyncScope = { mode: 'selected', eventKeys: [championship] };
+  const districtSize = smoke ? 6 : 500;
+  const championshipSize = districtSize * 2;
+  const count = districtSize * 9 + championshipSize;
+  function fixture(index, perDistrict = districtSize) {
+    const event = Math.floor(index / perDistrict);
+    const scopeKey = event >= 9 ? championship : '2026district' + event;
+    const offset = index - Math.min(event, 9) * perDistrict;
+    const documentId = 'season-' + index;
+    const matchNumber = Math.floor(offset / 6) + 1;
+    return {
+      datasetId,
+      documentId,
+      documentType: 'match-scouting-entry',
+      scopeKey,
+      revision: 1,
+      updatedByDeviceId: 'client-' + (index % 10),
+      updatedAt: 100,
+      tombstone: false,
+      payload: matchScoutingPayload(documentId, {
+        eventKey: scopeKey,
+        matchNumber,
+        matchKey: 'qm' + matchNumber,
+        teamNumber: 1000 + (offset % 6),
+        allianceColor: offset % 6 < 3 ? 'red' : 'blue',
+        scoutName: 'Scout ' + (index % 10),
+        gameData: { score: index % 30 },
+      }),
+    };
+  }
+  const rows = Array.from({ length: count }, (_, i) => fixture(i));
+  const expected = new Map(rows.map(d => [d.documentId, d.payload]));
+  const scoped = new Map([...expected].filter(([, p]) => p.eventKey === championship));
+  const versions = owner.versions;
+  async function seed(documents) {
+    const snapshot = await versions.read(datasetId);
+    const attempt = await versions.stage(
+      snapshot,
+      'browser-season-fixture',
+      'Season fixture',
+      documents
+    );
+    assert.equal(await versions.activate(attempt), 'activated');
+  }
+  async function compare(phase, cursor) {
+    for (const [scout, records, label] of [
+      [all, expected, 'All'],
+      [selected, scoped, 'Selected'],
+    ]) {
+      const name = phase + label;
+      measure(name);
+      await sync(scout);
+      assert.equal(scout.cursor, cursor);
+      assert.deepEqual(scout.records, records);
+      console.log(name, records.size, 'retained', report()[name].rows, 'rows returned');
+    }
+  }
+  measure('seed');
+  await seed(rows);
+  console.log('Seeded', count, 'season reports');
+  await compare('initial', count);
+  assert.ok(report().initialAll.rows <= count + Math.ceil(count / 100));
+  assert.ok(report().initialSelected.rows <= scoped.size + Math.ceil(scoped.size / 100));
+  measure('backup');
+  const json = serializeBackup(makeBackup(await versions.capture(datasetId)));
+  const file = parseBackup(json);
+  assert.equal(file.events.length, 10);
+  assert.equal(file.counts.matches, count);
+  const documentId = rows.at(-1).documentId;
+  measure('cleanup');
+  await owner.ownerAccess.client.cleanupCanonicalDocuments({
+    datasetId,
+    deviceId: 'team-owner',
+    targets: [{ documentType: 'match-scouting-entry', documentId }],
+  });
+  expected.delete(documentId);
+  scoped.delete(documentId);
+  await compare('incremental', count + 1);
+  measure('safety');
+  const session = await prepareRestore(versions, dataset, file, dataset.displayName);
+  const safety = serializeBackup(session.safety);
+  assert.equal(parseBackup(safety).counts.deleted, 1);
+  measure('restore');
+  await session.commit('saved');
+  expected.set(documentId, rows.at(-1).payload);
+  scoped.set(documentId, rows.at(-1).payload);
+  assert.equal(report().restore.writes, 4);
+  await compare('reconnect', count + 2);
+  assert.equal(report().reconnectAll.rows, 1);
+  assert.equal(report().reconnectSelected.rows, 1);
+  measure('idle');
+  for (const scout of scouts) assert.equal((await sync(scout)).pulledCount, 0);
+  assert.equal(report().idle.rows, 0);
+  console.log('Season backup and safety bytes', Buffer.byteLength(json), Buffer.byteLength(safety));
+  if (!smoke) {
+    // A separate synthetic storage ceiling. Count all seed costs separately.
+    measure('stressSeed');
+    const expanded = Array.from({ length: 10000 }, (_, i) => fixture(i, 1000));
+    await seed(expanded);
+    measure('stressBackup');
+    const stress = serializeBackup(makeBackup(await versions.capture(datasetId)));
+    const parsed = parseBackup(stress);
+    assert.equal(parsed.counts.matches, expanded.length);
+    const actual = new Map(parsed.snapshot.documents.map(d => [d.documentId, d.payload]));
+    assert.deepEqual(actual, new Map(expanded.map(d => [d.documentId, d.payload])));
+    console.log('Stress backup bytes', Buffer.byteLength(stress));
+  }
+  console.table(report());
 }

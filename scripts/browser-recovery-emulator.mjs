@@ -404,9 +404,14 @@ try {
   );
   await assert.rejects(restarted.discard({ datasetId, id: resumedView.version }), /published/i);
   const deleteRow = (id, expected, auth) =>
-    rest(':commit', {
-      writes: [{ delete: root + path + '/versions/' + id + '/documents/match-scouting-entry_a' }],
-    }, expected, auth);
+    rest(
+      ':commit',
+      {
+        writes: [{ delete: root + path + '/versions/' + id + '/documents/match-scouting-entry_a' }],
+      },
+      expected,
+      auth
+    );
   await deleteRow(resumedView.version, 403, token);
   await deleteRow(interruptedAttempt.id, 403, scoutToken);
   // Simulate closing the tab after just one deletion.
@@ -420,6 +425,109 @@ try {
   assert.equal((await reviews.list(datasetId)).length, 3);
   console.log('Interrupted restore, reconciliation and cleanup passed.');
   console.log('Versioned restore and continued sync passed.');
+
+  const repairFile = makeBackup(await restarted.capture(datasetId));
+  await owner.ownerAccess.client.cleanupCanonicalDocuments({
+    datasetId,
+    deviceId: 'team-owner',
+    targets: [{ documentType: 'match-scouting-entry', documentId: 'late' }],
+  });
+  const prior = await restarted.read(datasetId);
+  await pull(prior.cursor);
+  const repair = await prepareRestore(
+    restarted,
+    captured.dataset,
+    repairFile,
+    captured.dataset.displayName
+  );
+  const { getFirestore } = await import('firebase/firestore');
+  const unauthorized = new versions.constructor(getFirestore(getApp('scout')));
+  const saved = repairFile.snapshot.documents.find(row => row.documentId === 'late');
+  const live = prior.documents.find(row => row.documentId === 'late');
+  await assert.rejects(
+    () =>
+      unauthorized.repair(prior, 'browser-test', 'Repair', {
+        ...saved,
+        revision: live.revision + 1,
+      }),
+    /permission.denied|insufficient permissions/i
+  );
+  await repair.commit('saved');
+  await assert.rejects(() => push('late'), /restored during sync/);
+  const delta = await pull(prior.cursor);
+  assert.deepEqual(
+    delta.changes.map(row => row.documentId),
+    ['late']
+  );
+  assert.match(delta.changes[0].authoritativeReplacement.sourceId, /^browser-repair-/);
+  assert.equal((await restarted.read(datasetId)).version, prior.version);
+
+  const scopedPull = afterCursor =>
+    scout.pullChanges({
+      datasetId,
+      deviceId,
+      afterCursor,
+      eventKeys: ['unrelated'],
+    });
+  const empty = await scopedPull(prior.cursor);
+  assert.deepEqual(empty.changes, []);
+  assert.equal(empty.scannedThrough, delta.nextCursor);
+  await scout.pushDocuments({
+    datasetId,
+    deviceId,
+    documents: [
+      {
+        documentType: 'scout-profile',
+        documentId: 'test scout',
+        tombstone: false,
+        payload: {
+          scout: {
+            name: 'Test Scout',
+            stakes: 0,
+            stakesFromPredictions: 0,
+            totalPredictions: 0,
+            correctPredictions: 0,
+            currentStreak: 0,
+            longestStreak: 0,
+            detailedCommentsCount: 0,
+            createdAt: 1,
+            lastUpdated: 1,
+          },
+          predictions: [],
+          achievements: [],
+        },
+      },
+    ],
+  });
+  await push('other-event');
+  const global = await scopedPull(empty.scannedThrough);
+  assert.deepEqual(
+    global.changes.map(row => row.documentType),
+    ['scout-profile']
+  );
+  assert.equal(global.scannedThrough, global.nextCursor + 1);
+  console.log('Owner-only incremental restore, stale push and scoped profiles passed.');
+
+  const beforeRace = makeBackup(await restarted.capture(datasetId));
+  await owner.ownerAccess.client.cleanupCanonicalDocuments({
+    datasetId,
+    deviceId: 'team-owner',
+    targets: [{ documentType: 'match-scouting-entry', documentId: 'late' }],
+  });
+  const pendingRepair = await prepareRestore(
+    restarted,
+    captured.dataset,
+    beforeRace,
+    captured.dataset.displayName
+  );
+  await push('during-repair');
+  await pendingRepair.commit('saved');
+  const reconciled = await restarted.read(datasetId);
+  assert.notEqual(reconciled.version, prior.version);
+  for (const id of ['late', 'during-repair']) {
+    assert.ok(reconciled.documents.some(row => row.documentId === id && !row.tombstone));
+  }
+  console.log('A submission during repair survived full reconciliation.');
 } finally {
   await Promise.all(getApps().map(deleteApp));
   await vite.close();

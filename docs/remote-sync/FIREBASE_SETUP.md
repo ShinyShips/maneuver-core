@@ -166,6 +166,15 @@ npx firebase-tools login
 npx firebase-tools deploy --only "firestore:rules,firestore:indexes" --project your-project-id
 ```
 
+Selected-event pulls use the two `document_changes` composite indexes for
+`document.scopeKey` and `documentType`, each ordered by cursor. While an index builds,
+the client falls back to filtering locally. The same fallback applies above 29 selected
+events, reserving one query alternative for shared scout profiles. Event selection only
+controls downloads. Membership and revocation rules still govern access.
+
+Upgrade writing clients before the first incremental repair. Older clients that overwrite
+cursor metadata will be denied after a repair because they drop its stale-upload guard.
+
 Do not respond to `permission-denied` by making dataset collections public. Confirm the selected
 project, enabled Auth provider, signed-in principal, operator ownership, and scout membership.
 

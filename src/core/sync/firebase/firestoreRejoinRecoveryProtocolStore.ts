@@ -383,7 +383,9 @@ function applyMutation<TResult>(
     );
   }
   if (mutation.nextCursor !== undefined) {
-    transaction.set(cursorRef(firestore, datasetId), cursorRecord(mutation.nextCursor, version));
+    transaction.set(cursorRef(firestore, datasetId), cursorRecord(mutation.nextCursor, version), {
+      merge: true,
+    });
   }
 }
 

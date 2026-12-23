@@ -310,47 +310,66 @@ async function pushQueuedScoutProfiles(
 }
 
 const CHANGE_PAGE_SIZE = 100;
-const MAX_BUFFERED_RESTORE_CHANGES = 1_000;
-const MAX_BUFFERED_RESTORE_BYTES = 1024 * 1024;
+// Validate the complete history before applying anything. Keep the first
+// page as objects and spill completed pages to immutable UTF-8 blobs. Fall
+// back to replay on invalid history, unrelated replacements or overflow.
+const MAX_BUFFERED_PULL_BYTES = 64 * 1024 * 1024;
 
-// A single browser restore can span many pages. Keep the actual validated objects
-// and use UTF-8 size only for budgeting. Mixed or oversized histories use replay.
 function createPullBuffer() {
   let rows: CanonicalSyncChange[] | undefined = [];
   let restoreId: string | undefined;
   let bytes = 0;
-  const encoder = new TextEncoder();
+  const pages: Blob[] = [];
+
+  async function* bufferedPages() {
+    for (const page of pages) {
+      const changes: CanonicalSyncChange[] = JSON.parse(await page.text());
+      yield* changes;
+    }
+    yield* rows ?? [];
+  }
+
   function discard() {
+    pages.length = 0;
     rows = undefined;
   }
+
   function retain(change: CanonicalSyncChange) {
     if (!rows) return;
-    if (change.document.tombstone) return discard();
     const replacement = change.authoritativeReplacement;
     if (replacement) {
       if (replacement.kind !== 'restore' || !replacement.sourceId.startsWith('browser-')) {
         return discard();
       }
-      if (rows.length === 0) restoreId = replacement.sourceId;
-      if (restoreId !== replacement.sourceId || rows.length >= MAX_BUFFERED_RESTORE_CHANGES) {
-        return discard();
-      }
-      try {
-        bytes += encoder.encode(JSON.stringify(change)).byteLength;
-      } catch {
-        return discard();
-      }
-      if (bytes > MAX_BUFFERED_RESTORE_BYTES) return discard();
-    } else if (restoreId !== undefined || rows.length >= CHANGE_PAGE_SIZE) {
-      return discard();
+      // An incremental repair appends to the existing version. A second
+      // full restore can invalidate the prefix we have already collected.
+      if (
+        !replacement.sourceId.startsWith('browser-repair-') &&
+        (pages.length || rows.length) &&
+        restoreId !== replacement.sourceId
+      ) return discard();
+      restoreId ??= replacement.sourceId;
     }
+    if (change.document.tombstone && !restoreId) return discard();
+
     rows.push(change);
+    if (rows.length === CHANGE_PAGE_SIZE) {
+      try {
+        const page = new Blob([JSON.stringify(rows)]);
+        bytes += page.size;
+        if (bytes > MAX_BUFFERED_PULL_BYTES) return discard();
+        pages.push(page);
+        rows = [];
+      } catch {
+        discard();
+      }
+    }
   }
   return {
     retain,
     discard,
-    get rows() { return rows; },
-    get needsFollowUp() { return rows === undefined || restoreId !== undefined; },
+    get rows() { return pages.length ? bufferedPages() : rows; },
+    get needsFollowUp() { return !rows || pages.length > 0 || restoreId !== undefined; },
   };
 }
 
@@ -362,13 +381,17 @@ async function pullRemoteChanges(
   assertCurrentScope();
   const initialCursor = loadSyncCursor(connection.datasetId);
   let validatedCursor = initialCursor;
+  let scannedThrough = initialCursor;
   const invalidDocuments = new Map<string, unknown>();
   const repairedHistory = new Map<number, string>();
   const buffer = createPullBuffer();
 
   // Validate the complete visible prefix before changing local data or acknowledging
   // queued intent. A later valid revision (including cleanup) repairs bad history.
-  for await (const change of readRemoteChanges(connection, adapter, initialCursor)) {
+  const history = readRemoteChanges(connection, adapter, initialCursor, undefined, end => {
+    scannedThrough = end;
+  });
+  for await (const change of history) {
     assertCurrentScope();
     const key = createCanonicalDocumentKey(change.documentType, change.documentId);
     try {
@@ -410,6 +433,7 @@ async function pullRemoteChanges(
   await submitPreservedEdits(connection,adapter);
   // Never overwrite a scope-widening reset with progress from an old replica.
   assertCurrentScope();
+  cursor = Math.max(cursor, scannedThrough);
   saveSyncCursor(connection.datasetId, cursor);
   return { pulledCount, cursor, needsFollowUp: buffer.needsFollowUp };
 }
@@ -459,7 +483,8 @@ async function* readRemoteChanges(
   connection: RemoteSyncConnection,
   adapter: JoinedDatasetClient,
   afterCursor: number,
-  throughCursor = Number.POSITIVE_INFINITY
+  throughCursor = Number.POSITIVE_INFINITY,
+  onDrained?: (cursor: number) => void
 ): AsyncGenerator<CanonicalSyncChange<unknown>> {
   let cursor = afterCursor;
   let hasMore = true;
@@ -470,6 +495,10 @@ async function* readRemoteChanges(
       deviceId: connection.deviceId,
       afterCursor: cursor,
       pageSize: CHANGE_PAGE_SIZE,
+      ...(Number.isFinite(throughCursor) ? { throughCursor } : {}),
+      eventKeys: connection.eventSyncScope.mode === 'selected'
+        ? connection.eventSyncScope.eventKeys
+        : undefined,
     });
 
     for (const change of result.changes) {
@@ -482,6 +511,11 @@ async function* readRemoteChanges(
     }
 
     hasMore = result.hasMore;
+    if (!hasMore && result.scannedThrough !== undefined) {
+      if (!Number.isSafeInteger(result.scannedThrough) || result.scannedThrough < cursor)
+        throw new Error('Invalid remote sync boundary.');
+      onDrained?.(result.scannedThrough);
+    }
     if (hasMore && result.changes.length === 0) {
       throw new Error('Remote sync history did not advance. Retry syncing.');
     }

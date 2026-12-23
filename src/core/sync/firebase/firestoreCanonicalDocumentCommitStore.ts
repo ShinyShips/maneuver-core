@@ -22,7 +22,10 @@ import {
 export class FirestoreCanonicalDocumentCommitStore implements CanonicalDocumentCommitStore {
   constructor(
     private readonly firestore: Firestore,
-    private readonly pulledVersions: ReadonlyMap<string, string | null> = new Map()
+    private readonly pulledVersions: ReadonlyMap<
+      string,
+      { version: string | null; cursor: number }
+    > = new Map()
   ) {}
 
   async withTransaction<TPayload = unknown>(
@@ -41,7 +44,11 @@ export class FirestoreCanonicalDocumentCommitStore implements CanonicalDocumentC
       const cursorSnapshot = await transaction.get(cursorRef(this.firestore, request.datasetId));
       const version = activeVersion(cursorSnapshot);
       const pulledVersion = this.pulledVersions.get(request.datasetId);
-      if (pulledVersion !== undefined && pulledVersion !== version) {
+      if (
+        pulledVersion !== undefined &&
+        (pulledVersion.version !== version ||
+          (cursorSnapshot.data()?.lastRepairCursor ?? 0) > pulledVersion.cursor)
+      ) {
         throw new Error('The space was restored during sync. Retry to check your offline work.');
       }
       const documentReferences = request.targets.map(target =>
@@ -106,7 +113,8 @@ export class FirestoreCanonicalDocumentCommitStore implements CanonicalDocumentC
       if (plan.nextCursor !== readCurrentCursor(cursorSnapshot)) {
         transaction.set(
           cursorRef(this.firestore, request.datasetId),
-          cursorRecord(plan.nextCursor, version)
+          cursorRecord(plan.nextCursor, version),
+          { merge: true }
         );
       }
 
