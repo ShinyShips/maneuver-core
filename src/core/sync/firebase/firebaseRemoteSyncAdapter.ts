@@ -84,7 +84,7 @@ import {
 } from '../datasetOverview';
 import { RemoteSyncDeviceNotJoinedError, RemoteSyncDeviceRevokedError } from '../remoteSyncErrors';
 import { OfficialSyncProtocol } from '../officialSyncProtocol';
-import { FirestoreCanonicalDocumentCommitStore } from './firestoreCanonicalDocumentCommitStore';
+import { FirestoreCanonicalDocumentCommitStore, type PulledHead } from './firestoreCanonicalDocumentCommitStore';
 import { FirestoreCleanupProtocolStore } from './firestoreCleanupProtocolStore';
 import { FirestoreRejoinRecoveryProtocolStore } from './firestoreRejoinRecoveryProtocolStore';
 import { FirestorePortableDatasetRecoveryStore } from './firestorePortableDatasetRecoveryStore';
@@ -282,7 +282,7 @@ class FirebaseRemoteSyncAdapter
   private readonly authenticatedAccess: FirebaseAuthenticatedAccess;
   private readonly officialSyncProtocol: OfficialSyncProtocol;
   readonly reviews: FirestoreRestoreReviews;
-  private readonly pulledVersions = new Map<string, { version: string | null; cursor: number }>();
+  private readonly pulledVersions = new Map<string, PulledHead>();
 
   constructor(
     config: FirebaseRemoteSyncConfig,
@@ -689,10 +689,13 @@ class FirebaseRemoteSyncAdapter
       (cursorSnapshot.data() as FirestoreCursorMetadata | undefined)?.currentCursor ?? 0,
       input.throughCursor ?? Number.POSITIVE_INFINITY
     );
+    const scoutDeviceId =
+      user?.isAnonymous && input.throughCursor === undefined ? deviceId : undefined;
     if (publishedCursor <= input.afterCursor) {
       this.pulledVersions.set(datasetId, {
         version: activeVersion(cursorSnapshot),
         cursor: publishedCursor,
+        scoutDeviceId: publishedCursor === input.afterCursor ? scoutDeviceId : undefined,
       });
       return {
         changes: [],
@@ -743,6 +746,10 @@ class FirebaseRemoteSyncAdapter
     this.pulledVersions.set(datasetId, {
       version: activeVersion(cursorSnapshot),
       cursor: scannedThrough ?? lastChange?.cursor ?? input.afterCursor,
+      scoutDeviceId:
+        !hasMore && (scannedThrough ?? lastChange?.cursor) === publishedCursor
+          ? scoutDeviceId
+          : undefined,
     });
 
     return {

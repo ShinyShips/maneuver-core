@@ -528,6 +528,43 @@ try {
     assert.ok(reconciled.documents.some(row => row.documentId === id && !row.tombstone));
   }
   console.log('A submission during repair survived full reconciliation.');
+
+  // Two devices both see the same head. The second device has to retry
+  // against the first one's new cursor without overwriting its history.
+  const peer = createFirebaseScoutRemoteSyncClient({ ...config, appName: 'peer' });
+  const identity = { datasetId, deviceId: 'peer' };
+  await peer.joinDataset({
+    ...identity,
+    deviceDisplayName: 'Peer',
+    credentialId: invite.credentialId,
+    credentialSecret: invite.secret,
+  });
+  const start = reconciled.cursor;
+  await pull(start);
+  await peer.pullChanges({ ...identity, afterCursor: start });
+  const firstAppend = await push('first-writer');
+  assert.equal(firstAppend.appendedAfterCursor, start);
+  const peerEntry = {
+    documentId: 'second-writer',
+    documentType: 'match-scouting-entry',
+    scopeKey: '2026miket',
+    tombstone: false,
+    payload: matchScoutingPayload('second-writer', { timestamp: 500, comments: 'Keep this' }),
+  };
+  const secondAppend = await peer.pushDocuments({ ...identity, documents: [peerEntry] });
+  assert.equal(secondAppend.appendedAfterCursor, start + 1);
+  const sharedHistory = await pull(start);
+  assert.deepEqual(
+    sharedHistory.changes.map(row => row.documentId),
+    ['first-writer', 'second-writer']
+  );
+  // Even with an up-to-date cursor, an existing record cannot be replaced
+  // by revision one. The regular reconciliation keeps the newer content.
+  const replay = await push('second-writer');
+  assert.equal(replay.committed[0].revision, 2);
+  assert.equal(replay.committed[0].payload.comments, 'Keep this');
+  assert.equal((await pull(start + 2)).changes.length, 1);
+  console.log('Concurrent append and stale match replay passed.');
 } finally {
   await Promise.all(getApps().map(deleteApp));
   await vite.close();

@@ -181,7 +181,7 @@ async function runWorkload() {
       );
   }
   assert.equal(report().uploads.writes, changes * 3);
-  assert.equal(report().uploads.gets, changes * 6, 'One pull and one transaction per submission');
+  assert.equal(report().uploads.gets, changes * 3, 'One pull and one device check per new report');
   assert.ok(
     scouts.every(s => s.cursor === changes && s.queue.length === 0 && s.records.size === changes)
   );

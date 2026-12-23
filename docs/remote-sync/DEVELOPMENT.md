@@ -210,16 +210,44 @@ phone memory requirements.
 With six-minute polling, ten scouts and 80 poll cycles, both day runs restored
 every payload. Each row below sums SDK lookups and returned documents.
 
-| Reports | Through scouting | Previous reconnect | Current reconnect | Previous whole run | Current whole run |
+| Reports | Scouting before | Scouting now | Original whole run | With incremental recovery | With recovery and faster submissions |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 550 | 9,892 | 5,690 | 50 | 17,510 | 11,316 |
-| 1,000 | 16,642 | 10,310 | 50 | 30,230 | 18,966 |
+| 550 | 9,892 | 8,242 | 17,510 | 11,316 | 9,666 |
+| 1,000 | 16,642 | 13,642 | 30,230 | 18,966 | 15,966 |
 
 Totals include permission checks, backup, cleanup, safety backup and recovery.
 Each reconnect now takes four lookups and one returned row per scout. The
 championship run also verified nine offline reports and review of a correction
-after the measured portion. These recovery changes leave the cost of ordinary
-scouting unchanged.
+after the measured portion. Before incremental repair, the reconnect phase alone
+used 5,690 and 10,310 lookups and rows respectively across the ten scouts.
+
+A single new match submission after a completed pull uses three document lookups
+instead of six. The client reads membership and the protected cursor during the
+pull, then reads the device in the transaction. It tries to create revision one
+at the next cursor. The deployed rules must enforce revision increments, atomic
+publication, active membership, mutation locks and version checks. A denial sends
+the submission through the full transaction so existing matches and concurrent
+writers get the usual reconciliation. Batches and profiles always take that path.
+No polling interval or upload timing changed.
+
+#### Hosted submission comparison
+
+On December 23, the Practice comparison used ten anonymous scouts in a new
+synthetic space per run. It stopped immediately after submission 100 of the
+600-report schedule, after 13 complete poll cycles (130 scout polls). Both
+runs used six-minute simulated polling. No backup, deletion or restore was
+included in this checkpoint.
+
+| Metric | Before | After |
+| --- | ---: | ---: |
+| SDK lookups plus returned rows | 1,778 | 1,478 |
+| Project read quota consumed | 5,614 | 4,321 |
+| Project writes | 335 | 335 |
+| Project deletes | 10 | 10 |
+
+Cloud Monitoring counts include any other project activity in each window.
+The 23% reduction applies to this checkpoint. A full hosted championship
+remains unverified and contention can require extra reads.
 
 The season comparison below separates returned rows from SDK lookups. Both
 replicas start at cursor zero. Each query requests one extra row to detect the
