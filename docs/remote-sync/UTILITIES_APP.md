@@ -7,12 +7,12 @@ Manage Sync composes three distinct authorities:
 
 - a signed-in, non-anonymous Firebase operator creates and reopens owned datasets and manages join
   access;
-- the owner manages data and can grant a joined device permission to delete shared records, disconnect devices and review recovery data.
-- the team-run loopback Recovery agent performs Global reset, Portable snapshots, and Destructive
-  restore.
+- the owner manages data, backs up and restores the space, disconnects devices, and can grant a joined
+  device permission to delete shared records, disconnect devices, download backups and review recovery data;
+- an optional team-run loopback Recovery agent archives Portable snapshots and restores from them.
 
-Maneuver hosts none of these services. The team owns the Firebase project and runs the Recovery
-agent on a trusted workstation.
+Maneuver hosts none of these services. The team owns the Firebase project and, if it uses one, the
+Recovery agent workstation.
 
 ## Sign in as an operator
 
@@ -82,7 +82,15 @@ The owner can manage data immediately. Follow the
 [walkthrough](TEAM_FIREBASE_WALKTHROUGH.md#let-a-trusted-teammate-manage-data)
 to grant a trusted device access or remove its permission without disconnecting it.
 
-## Connect the Recovery agent
+## Back up and restore
+
+Open the team space and use **Backup & Restore**. To copy a backup into a new space, choose **Create
+from backup** before opening one. Follow the [browser backup and restore guide](BROWSER_RECOVERY.md).
+
+## Connect the Recovery agent (optional)
+
+The **Back up or restore team data** section needs the Recovery agent. Skip it unless your team archives
+Portable snapshots on a workstation.
 
 Start the process using the [operations runbook](OPERATIONS.md). It prints:
 
@@ -95,8 +103,8 @@ match the Manage Sync page origin, including scheme and port but excluding the p
 fields are masked, remain memory-only, and are not echoed in status or error messages. Stop the
 agent when the session is over.
 
-Global reset, snapshots, and restore stay disabled until the loopback connection is healthy. There
-is no remote Maneuver endpoint to substitute.
+Portable snapshots and restoring from them stay disabled until the loopback connection is healthy.
+There is no remote Maneuver endpoint to substitute.
 
 ## Canonical cleanup
 
@@ -109,8 +117,8 @@ With Cleanup authority active:
 
 The app deletes up to five records at a time. If a group fails, review the remaining selection before retrying.
 
-Cleanup writes Canonical tombstones so every joined device eventually observes the removal. Take a
-labeled Portable snapshot first when the data may be needed later.
+Cleanup writes Canonical tombstones so every joined device eventually observes the removal.
+[Download a backup](BROWSER_RECOVERY.md#download-a-backup) first when the data may be needed later.
 
 ## Revoke one joined device
 
@@ -118,14 +126,13 @@ Select a visible device, acknowledge the immediate loss of Remote sync access, a
 device keeps local scouting records, but its old membership cannot push or pull. Other joined
 devices remain connected.
 
-## Global reset and rejoin
+## Disconnect everyone
 
-For broad credential or membership compromise, connect the Recovery agent, type the exact dataset
-name, and run Global reset. It revokes every active device and join credential, then returns one
-replacement join artifact. Save the replacement immediately and have every scout complete the
-normal join flow.
+If an invite or several devices may be compromised, open **Disconnect everyone**, type the exact space
+name and confirm. Every device stops syncing, device permissions are removed and the old invite stops
+working. Team records stay in place. Share the new invite so scouts can join again.
 
-Global reset is not ordinary rotation: it intentionally disconnects all devices.
+This is not ordinary rotation. **Make a new invite** leaves joined devices connected.
 
 ## Review Post-rejoin recovery
 
@@ -154,7 +161,7 @@ become listable.
 
 ## Import and restore a snapshot
 
-Before restore:
+These steps are for Portable snapshots made by the Recovery agent. Before restore:
 
 1. import and inspect the file's dataset ID, display name, and document count;
 2. for an existing target, reopen it and confirm its dataset ID matches the snapshot;

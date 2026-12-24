@@ -5,10 +5,15 @@ This runbook covers high-impact Remote sync work. Use the least authority that f
 | Operation                                                          | Required authority                 |
 | ------------------------------------------------------------------ | ---------------------------------- |
 | Create/reopen a dataset, inspect health, issue/rotate join access  | Signed-in dataset operator         |
+| Browser backup | Space owner or authorized device |
+| Browser restore, disconnect everyone | Space owner |
 | Replicated cleanup, targeted device revocation, Post-rejoin review | Space owner or authorized device |
-| Global rejoin reset, Portable snapshot, Destructive restore        | Team-run loopback Recovery agent   |
+| Portable snapshot, Destructive restore from a snapshot | Team-run loopback Recovery agent   |
 
 Joining as a scout grants ordinary sync access. Only the owner can delegate management.
+
+Use [browser backup and restore](BROWSER_RECOVERY.md) for everyday recovery. The Recovery agent is
+optional. It suits teams that want snapshots archived on a workstation.
 
 ## Export choices
 
@@ -17,12 +22,15 @@ Joining as a scout grants ordinary sync access. Only the owner can delegate mana
 | Current device local replica      | Any device; works offline      | Records currently on that device; may be incomplete and labels known unsynced work   |
 | Selected events from Team dataset | Ordinary joined device; online | Reads requested remote events without widening local retention                       |
 | Full Team dataset                 | Ordinary joined device; online | Every current Canonical sync document, including scouting records and Scout profiles |
+| Browser backup                    | Space owner or authorized device; online | Every synced record at one point in time, for restoring or copying the space |
 | Portable dataset snapshot         | Recovery agent                 | Restore-grade dataset identity, Canonical documents, and cursor identity             |
 
 If an online export fails, explicitly choose whether to fall back to the local replica. Never label
 a local fallback as dataset-complete.
 
 ## Start the loopback Recovery agent
+
+Skip this section unless you need Portable snapshots.
 
 The Recovery agent is a Node process on a trusted team workstation. It binds only to `127.0.0.1`,
 accepts one exact Manage Sync origin, and requires both a random bearer token and an independent
@@ -102,7 +110,7 @@ Remove permission when the device no longer needs it.
 
 Use cleanup only for shared records that should disappear from every joined replica.
 
-1. Prefer a Portable snapshot first when the data may be needed again.
+1. [Download a backup](BROWSER_RECOVERY.md#download-a-backup) first when the data may be needed again.
 2. Choose **Browse records** and review the event, scout and time for each selected record.
 3. Enter an operator-visible reason.
 4. Acknowledge the replicated deletion and submit once.
@@ -112,13 +120,17 @@ Use cleanup only for shared records that should disappear from every joined repl
 Cleanup publishes Canonical tombstones; it is not a local database delete. Every joined device
 eventually observes the deletion through the cursor log.
 
-Cleanup removes the obsolete payload from the current Canonical document. Take a Portable snapshot
-before cleanup if that content may be needed again; the tombstone is not a recovery copy.
+Cleanup removes the obsolete payload from the current Canonical document. The tombstone is not a
+recovery copy.
+
+A late or retried upload cannot undo a cleanup. A scout who received the deletion can scout the match
+again and the new report is accepted. Edits made without seeing the deletion are held for review. See
+[what happens to deleted reports](BROWSER_RECOVERY.md#what-happens-to-deleted-reports).
 
 If sync reports an invalid Canonical payload, investigate the affected record and use authorized
 Cleanup if it should be removed. Devices can then replay past its malformed historical revision
 to the valid deletion. Until the current record is repaired, sync stops without discarding queued
-work. A malformed current record may also prevent a Portable snapshot; retain any usable local
+work. A malformed current record may also prevent a backup or Portable snapshot; retain any usable local
 export before destructive action.
 
 ## Targeted device revocation
@@ -132,14 +144,18 @@ Use targeted revocation when one device should lose push and pull access.
 The device keeps local scouting data, but its old membership cannot push or pull and its queued
 writes are not replayed. Other joined devices remain connected.
 
-## Global rejoin reset
+## Disconnect everyone
 
-Use Global reset only for broad credential or membership compromise. It requires the connected
-Recovery agent and the exact typed dataset name.
+Use this only when an invite or several devices may be compromised. In Manage Sync, the owner opens
+**Delete records or disconnect devices → Disconnect everyone**, types the exact space name and
+confirms. The Recovery agent is not needed.
 
-The operation revokes every active device and join credential, then returns one replacement join
-artifact. Save that replacement immediately and have every scout complete the normal join flow.
-Global reset is intentionally more disruptive than ordinary join-credential rotation.
+Every device stops syncing, device permissions are removed and the old invite stops working. Team
+records stay in place. Share the new invite and have every scout join again.
+
+If the result is unclear, for example after losing the connection, reopen the space and check the
+current invite before retrying. To replace an invite without disconnecting anyone, use
+**Make a new invite** instead.
 
 ## Review Post-rejoin recovery
 
@@ -175,6 +191,9 @@ downloaded or read from the snapshot directory.
 
 ## Destructive restore
 
+This section covers restoring a Portable snapshot with the Recovery agent. For a file downloaded in
+the browser, follow [browser restore](BROWSER_RECOVERY.md#restore-a-space).
+
 Restore replaces a Team dataset rather than merging it. Before submitting:
 
 1. inspect the imported snapshot's dataset identity and document count;
@@ -194,12 +213,13 @@ An existing target keeps its current Firebase `ownerUid`; the portable file does
 provider ownership.
 
 Joined devices apply a published Destructive restore as authoritative even when their local
-records have newer corrections. Catch-up clears queued versions of the replaced records before
-pushing, so those displaced edits cannot immediately undo the operator's restore.
+records have newer corrections. Queued edits to the replaced records are saved for review before the
+restored version is applied, so they cannot immediately undo the restore and are not lost.
 
-### Interrupted recovery
+### Interrupted agent recovery
 
-Destructive restore and Global rejoin reset hold a dataset mutation lease. A running Recovery agent
+Recovery agent restores and resets hold a dataset mutation lease. Browser restores do not block
+sync. A running Recovery agent
 renews it every 20 seconds; the durable lease lasts 120 seconds. Ordinary sync remains blocked while
 the mutation record exists, including after a crash or expiry.
 
@@ -241,8 +261,8 @@ a test scout, and verify cursor-zero catch-up before moving the team.
 
 - Verify Queue health on more than one device.
 - Check the authorized devices and their expiration times.
-- Keep join and Recovery-agent secrets in separate trusted locations.
-- Take a labeled Portable snapshot before risky maintenance.
-- Prefer targeted revocation over Global reset.
+- Keep invites private. If you run the Recovery agent, store its secrets separately.
+- Download a backup before risky maintenance and at the end of each day.
+- Prefer disconnecting one device over **Disconnect everyone**.
 - Record a reason for cleanup and restore actions.
 - Preserve Offline transfer as a fallback; Remote sync availability must never block scouting.

@@ -20,8 +20,6 @@ A yearly repo should customize the `src\game-template\` layer and keep `src\core
 - **Game-specific UI**: scouting screens, pit questions, option panels, labels, field images, and season workflows
 - **Season-specific tests**: `src\game-template\testing\editable-yearly\`
 
-See [CONTEXT.md](CONTEXT.md) for the shared language used in this repo, especially **template authority**, **framework shell**, **game compatibility suite**, **PR lane**, and **heavy confidence lane**.
-
 ## Repository structure
 
 ```text
@@ -213,7 +211,6 @@ The schema is a starter pattern, not the framework contract. The actual framewor
 
 | Topic | Link |
 | --- | --- |
-| Shared terminology | [CONTEXT.md](CONTEXT.md) |
 | Documentation index | [docs/README.md](docs/README.md) |
 | Framework contract | [docs/FRAMEWORK_DESIGN.md](docs/FRAMEWORK_DESIGN.md) |
 | Architecture strategy | [docs/ARCHITECTURE_STRATEGY.md](docs/ARCHITECTURE_STRATEGY.md) |

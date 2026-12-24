@@ -154,7 +154,7 @@ The current shell owns these routes and should remain year-agnostic:
 - home
 - scouting workflow pages
 - JSON, QR, and peer transfer pages
-- `/remote-sync` for optional Remote sync discovery, joining, and joined-device operations
+- `/remote-sync` for optional Remote sync, with `/remote-sync/device` for scouts and `/remote-sync/manage` for team leads
 - team stats
 - strategy overview
 - match strategy

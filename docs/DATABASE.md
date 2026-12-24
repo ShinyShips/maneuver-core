@@ -614,4 +614,3 @@ if (navigator.storage && navigator.storage.estimate) {
 - [Dexie.js Documentation](https://dexie.org/)
 - [IndexedDB API](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API)
 - [Framework Design Docs](../docs/FRAMEWORK_DESIGN.md)
-- [Integration Guide](../docs/INTEGRATION_GUIDE.md)

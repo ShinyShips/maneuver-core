@@ -206,7 +206,8 @@ timing.
    dataset list.
 4. Open the scouting app separately, join with the generated artifact, and confirm the scout uses
    an anonymous Firebase session rather than the Manage Sync identity.
-5. Follow the [Manage Sync guide](UTILITIES_APP.md) for rotation and recovery setup.
+5. Follow the [Manage Sync guide](UTILITIES_APP.md) for invites and device access, and
+   [download a test backup](BROWSER_RECOVERY.md).
 
 ## Troubleshooting
 
@@ -221,5 +222,5 @@ timing.
 - **A hosted build includes test settings:** remove every `VITE_FIREBASE_*_EMULATOR_*` variable from
   that build and rebuild it.
 - **A cursor query requests an index:** deploy `firestore.indexes.json` to the same project.
-- **Trusted recovery is unavailable:** start the team-run loopback process described in the
-  [operations guide](OPERATIONS.md). There is no Maneuver-hosted fallback.
+- **Portable snapshots are unavailable:** start the optional loopback process described in the
+  [operations guide](OPERATIONS.md). [Browser backup and restore](BROWSER_RECOVERY.md) works without it.

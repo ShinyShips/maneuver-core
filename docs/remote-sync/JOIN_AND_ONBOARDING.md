@@ -54,6 +54,11 @@ After joining:
 - pulled changes are applied without being requeued;
 - Scout profiles remain season-wide rather than Event-scoped.
 
+If the team deletes or restores a record while this device has an unsent edit to it, the edit is saved
+for review instead of being lost or published. Look for **Offline edits saved on this device** in **My
+Device**. A match scouted again after the device received its deletion syncs normally. See
+[what happens to deleted reports](BROWSER_RECOVERY.md#what-happens-to-deleted-reports).
+
 The Event sync scope is a mutable device-local selection. Widening it catches up matching history
 from the existing cursor log. Narrowing it can prune local records and requires confirmation when
 unsynced work would be discarded.
@@ -71,7 +76,7 @@ An ordinary joined device can:
 It cannot:
 
 - create, rotate, or recover Dataset join credentials;
-- create or restore Portable dataset snapshots;
+- download a team backup or restore the space;
 - perform replicated cleanup or revoke another device;
 - inspect or approve privileged Post-rejoin recovery batches;
 - obtain Cleanup authority from a normal join artifact;

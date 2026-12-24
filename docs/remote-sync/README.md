@@ -10,7 +10,8 @@ Open **Data Actions → Remote Sync** (`/remote-sync`). Joined devices go straig
 **My Device** (`/remote-sync/device`) lets scouts join and
 sync. **Manage Sync** (`/remote-sync/manage`) lets leads connect the team's Firebase project,
 share invites and manage access. Old `/utilities.html` bookmarks redirect to Manage Sync.
-Trusted recovery runs on a team-controlled workstation.
+Owners can back up, restore and disconnect everyone from the browser. The workstation Recovery
+agent is optional.
 
 Use the [team walkthrough](TEAM_FIREBASE_WALKTHROUGH.md) to join with an invite,
 sync reports during an event, or set up Remote Sync for your team.
@@ -20,12 +21,14 @@ For more detail, read the guides in this order:
 1. [Firebase setup](FIREBASE_SETUP.md) — create the team project, enable Auth, configure both
    views, deploy Rules and indexes, and enable proof TTL.
 2. [Manage Sync](UTILITIES_APP.md) — sign in as an operator, create or reopen a **Team dataset**,
-   issue join access, and connect the Recovery agent.
+   issue join access and manage devices.
 3. [Join and onboarding](JOIN_AND_ONBOARDING.md) — attach an ordinary scouting device and choose its
    device-local Event sync scope.
-4. [Operations](OPERATIONS.md) — run cleanup, revocation, global rejoin, recovery review, snapshots,
-   and restore safely.
-5. [Development](DEVELOPMENT.md) — understand the Official sync capability seams and run the local
+4. [Browser backup and restore](BROWSER_RECOVERY.md) — save, restore or copy a team space, and see
+   what happens to deleted reports and conflicting edits.
+5. [Operations](OPERATIONS.md) — run cleanup, revocation, a full disconnect, recovery review and
+   the optional Recovery agent.
+6. [Development](DEVELOPMENT.md) — understand the Official sync capability seams and run the local
    contract, Rules, and emulator lanes.
 
 ## Pick the right transfer path
@@ -43,10 +46,10 @@ use all three paths.
 
 | Principal                       | What it can do                                                                                 |
 | ------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Signed-in Manage Sync operator    | Manage owned spaces, invites, device permissions, shared records and recovery reviews              |
+| Signed-in Manage Sync operator    | Manage owned spaces, invites, device permissions, shared records, backup, restore, full disconnect and recovery reviews |
 | Ordinary joined scouting device | Push and pull its selected events, see broad dataset health, and export readable data          |
-| Cleanup-capable joined device   | Perform attributed replicated cleanup, revoke devices, and review Post-rejoin submissions      |
-| Server-local Recovery agent     | Perform trusted recovery operations, global reset, Portable snapshots, and Destructive restore |
+| Cleanup-capable joined device   | Perform attributed replicated cleanup, revoke devices, download backups, and review restore conflicts and Post-rejoin submissions |
+| Server-local Recovery agent     | Optional. Keep a local archive of Portable snapshots and perform Destructive restore from them |
 
 A Dataset join artifact grants admission only. It does not grant operator, Cleanup, or server-local
-authority. Dataset administration does not belong in the scouting app.
+authority. Manage Sync uses its own sign-in, separate from the scout session on the same device.

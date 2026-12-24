@@ -4,10 +4,9 @@ This folder is the user-facing documentation set for the **template authority**.
 
 ## Read these first
 
-1. [../CONTEXT.md](../CONTEXT.md) - Shared language for the framework shell, yearly repos, and test harness
-2. [FRAMEWORK_DESIGN.md](FRAMEWORK_DESIGN.md) - Current framework contract and yearly integration points
-3. [ARCHITECTURE_STRATEGY.md](ARCHITECTURE_STRATEGY.md) - Architecture direction and ownership boundaries
-4. [GAME_COMPATIBILITY_SUITE.md](GAME_COMPATIBILITY_SUITE.md) - Locked vs editable testing layers
+1. [FRAMEWORK_DESIGN.md](FRAMEWORK_DESIGN.md) - Current framework contract and yearly integration points
+2. [ARCHITECTURE_STRATEGY.md](ARCHITECTURE_STRATEGY.md) - Architecture direction and ownership boundaries
+3. [GAME_COMPATIBILITY_SUITE.md](GAME_COMPATIBILITY_SUITE.md) - Locked vs editable testing layers
 
 ## Framework contract and customization
 
@@ -28,7 +27,7 @@ This folder is the user-facing documentation set for the **template authority**.
 | [QR_DATA_TRANSFER.md](QR_DATA_TRANSFER.md)       | Offline transfer via QR fountain packets                                     |
 | [JSON_DATA_TRANSFER.md](JSON_DATA_TRANSFER.md)   | File export and import flows                                                 |
 | [PEER_TRANSFER.md](PEER_TRANSFER.md)             | WebRTC room-based peer transfer                                              |
-| [remote-sync/README.md](remote-sync/README.md)   | Firebase setup, onboarding, operations, and developer guides for Remote sync |
+| [remote-sync/README.md](remote-sync/README.md)   | Firebase setup, onboarding, backup and restore, operations, and developer guides for Remote sync |
 | [DATA_TRANSFORMATION.md](DATA_TRANSFORMATION.md) | How raw scouting interactions become persisted counters                      |
 | [CLEAR_DATA.md](CLEAR_DATA.md)                   | Data-reset and cleanup flows                                                 |
 | [DEV_UTILITIES.md](DEV_UTILITIES.md)             | Debug and seeding tools exposed by the shell                                 |
@@ -52,7 +51,6 @@ This folder is the user-facing documentation set for the **template authority**.
 
 | Topic                                        | Purpose                                                       |
 | -------------------------------------------- | ------------------------------------------------------------- |
-| [TEST_HARNESS_PLAN.md](TEST_HARNESS_PLAN.md) | Historical planning context for the inherited harness rollout |
 
 ## Documentation maintenance rules
 

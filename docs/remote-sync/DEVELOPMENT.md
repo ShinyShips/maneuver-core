@@ -11,7 +11,9 @@ all-powerful adapter:
 - `CleanupDeviceClient` — provisioned cleanup, revocation, and recovery review;
 - `ScoutRemoteSyncClient` — the scouting-side composition of the preceding client capabilities;
 - `DatasetOperatorClient` — owned dataset creation, join-credential lifecycle, and operator health;
-- `ServerLocalRecoveryClient` — trusted cleanup/reset/recovery plus Portable snapshot and restore.
+- `ServerLocalRecoveryClient` — trusted cleanup/reset/recovery plus Portable snapshot and restore;
+- `BrowserRestoreStore` in [`browserRestore.ts`](../../src/core/sync/browserRestore.ts) — owner backup
+  and staged restore from the browser.
 
 Callers should request the smallest capability they need. Browser code must not gain server-local
 methods merely because one provider implementation happens to support them.
@@ -54,6 +56,18 @@ that omission does not select the authorization policy. Mutation-lock checks app
 The Manage Sync dataset controller coordinates asynchronous work; `operatorDatasetWorkspaceState.ts`
 owns the successful lifecycle transitions and the drafts or authority each transition clears.
 The browser Recovery-agent port lives separately in `browserUtilitiesRecoveryAgentPort.ts`.
+
+### Deletions, rescouts and restores
+
+`canonicalDocumentReconciliation.ts` decides ordinary uploads. A deleted record accepts only a match
+report whose `rescoutAfterRevision` names the current deletion. The device records that revision when
+the scout submits the match, never at upload time. "Ignore for stats" and corrections keep the evidence
+of an unsent rescout. Imports do not. Anything else returns in `blockedByCleanup`.
+
+`browserRestoreEdits.ts` saves a pending edit for review before a deletion or replacement is applied,
+and acknowledges only the queued version it handled. `browserRestore.ts` compares every change since
+the first safety backup before it stages a version. Publishing a version switches one pointer in a
+transaction, so an interrupted restore leaves the live records unchanged.
 
 ## Runtime ownership
 
@@ -132,7 +146,7 @@ Hosted recovery uses ADC to mint and exchange a custom token inside the Node pro
 
 The PR lane runs unit tests, Chromium browser tests, core transfer regression and the
 in-memory Official sync contracts. Install Chromium with `npx playwright install chromium`.
-
+CI runs it on `ubuntu-24.04`. Check that Playwright supports a newer image before changing it.
 ```bash
 npm test
 # equivalent to npm run test:pr
@@ -175,6 +189,16 @@ Run the emulator proofs in a fresh, automatically stopped suite:
 ```bash
 npm run test:remote-sync:emulator
 ```
+
+Browser backup and restore have their own emulator checks. These also need Java 21:
+
+```bash
+node scripts/run-browser-recovery-emulator.mjs
+npm run test:remote-sync:browser-e2e
+```
+
+The first covers staged restore, cleanup races, access reset and cross-project import. The second
+drives the interface in Chromium and WebKit and replays offline work with real IndexedDB.
 
 ### Competition and season workloads
 
@@ -334,8 +358,10 @@ Before an internet-accessible deployment:
 3. deploy the checked Rules and indexes to the intended project;
 4. enable TTL for `expiresAt` on `join_proofs` and `cleanup_proofs`;
 5. verify Manage Sync operator/scout session isolation;
-6. configure a trusted Recovery-agent workstation and protected snapshot directory;
-7. verify fresh join, rotation, revocation, snapshot, and restore in a non-production dataset.
+6. verify fresh join, rotation, revocation, browser backup and restore, and **Disconnect everyone** in a
+   non-production dataset;
+7. if the team uses the Recovery agent, configure a trusted workstation and protected snapshot
+   directory, then verify a snapshot and restore.
 
 Do not weaken snapshot, credential, Cleanup, audit-history, or server-local protections to make a
 browser flow pass.

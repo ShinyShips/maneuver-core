@@ -327,7 +327,14 @@ distinguish similar reports. Select the records you want to remove and review **
 deletion**. Enter a reason, confirm the warning and choose **Delete shared records**.
 Large selections are deleted in groups of five. If deletion stops, completed groups stay deleted.
 Review the remaining selection on this screen and confirm again to retry.
-Each device removes those records the next time it syncs.
+Each device removes those records the next time it syncs. If a match needs to be scouted again,
+have the scout tap **Sync now** first.
+
+### Back up and restore
+
+In **Backup & Restore**, choose **Download backup** before deleting records and at the end of each
+day. Keep the file private. To undo a mistake, [restore the space from that
+file](BROWSER_RECOVERY.md#restore-a-space).
 
 ### Scouting on the owner’s device
 
@@ -347,7 +354,7 @@ You’ll need an invite to rejoin as a scout. You’ll still own the team space.
    device card. Choose **Refresh status** if the device just joined.
 3. Choose **Allow managing data**, select how long access should last and choose
    **Confirm access**. This gives the device permission to delete shared records,
-   disconnect devices and review recovery data.
+   disconnect devices, download backups and review recovery data.
 4. Ask your teammate to tap **Sync now** on **My Device**, then open **Delete
    records or disconnect devices**. They can keep using their usual scout sign-in.
 
@@ -364,9 +371,8 @@ rules](#3-install-maneuvers-access-rules), then reopen the space. If you’re us
 a scout device, tap **Sync now** and ask the owner to check your device ID and
 whether your access has expired.
 
-**Disconnect everyone** requires a separate backup tool connection. Choose **Open
-backup tool settings** for connection details. This action invalidates old invites
-and requires every scout to rejoin.
+Only the owner can use **Disconnect everyone**. It invalidates old invites and requires
+every scout to rejoin.
 
 ### Other common issues
 
@@ -377,6 +383,7 @@ and requires every scout to rejoin.
 | A match is missing. | Check the team space and event on both devices. Sync the sending device, then the receiving device. Check the event and team filters in **Team Stats**. |
 | Google sign-in won’t open. | Allow pop-ups for your Maneuver site and try again. |
 | Sign-in says the domain is unauthorized. | [Add the exact site name in Firebase](#authorize-the-maneuver-site), including `www` if shown. |
+| A scout sees **Offline edits saved on this device**. | The team deleted or restored that record before the edit was sent. Keep the browser’s data, then have the owner choose **Check pending edits** under **Backup & Restore**. |
 | I can’t find my team space. | Check the project ID and the Google account that created the space before creating another one. |
 | Firebase says permission denied. | Ask the lead to check the project ID, both sign-in providers, the **(default)** database, and the [published rules](#3-install-maneuvers-access-rules). |
 
