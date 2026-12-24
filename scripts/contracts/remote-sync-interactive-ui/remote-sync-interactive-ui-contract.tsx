@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { act } from 'react';
+import { saveSkippedScoutProfiles } from '@/core/sync/skippedScoutProfiles';
 import { RemoteSyncRuntimeProvider } from '@/core/contexts/RemoteSyncRuntimeContext';
 import RemoteSyncPage from '@/core/pages/RemoteSyncPage';
 import JSONDataTransferPage from '@/core/pages/JSONDataTransferPage';
@@ -194,6 +196,15 @@ assert.equal(
   screen.queryByText('Provision cleanup authority'),
   null,
   'the scouting page cannot provision operator authority'
+);
+
+assert.equal(screen.queryByText('A scout profile couldn’t be synced'), null);
+act(() => saveSkippedScoutProfiles(storedConnection.datasetId, ['sam']));
+await screen.findByText('A scout profile couldn’t be synced');
+assert.ok(screen.getByText('sam'), 'the notice names the broken profile');
+act(() => saveSkippedScoutProfiles(storedConnection.datasetId, []));
+await waitFor(() =>
+  assert.equal(screen.queryByText('A scout profile couldn’t be synced'), null)
 );
 assert.equal(
   screen.queryByRole('button', { name: 'Delete selected shared documents' }),

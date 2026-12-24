@@ -71,7 +71,8 @@ late, retried and outdated uploads, not a member who deliberately scouts the mat
 
 Rules also match `scopeKey` to the report's event and a plain ASCII scout name to its profile ID.
 They cannot loop over lists or apply Unicode normalization. Clients validate every name, prediction
-and achievement, and stop syncing at an invalid record until a lead deletes or repairs it.
+and achievement. They skip a broken profile and show a notice, but stop syncing at a broken match or
+pit report until a lead deletes or repairs it.
 
 `browserRestoreEdits.ts` saves a pending edit for review before a deletion or replacement is applied,
 and acknowledges only the queued version it handled. `browserRestore.ts` compares every change since
@@ -346,7 +347,10 @@ carry authenticated replacement provenance; ordinary writes cannot forge that au
 
 Catch-up validates a complete visible history prefix before applying it. A malformed historical
 revision is bypassed only when a later valid revision or Cleanup tombstone repairs the same
-identity. An unresolved malformed document blocks the run without advancing the cursor or
+identity. A malformed scout profile is skipped instead: `skippedScoutProfiles.ts` records it for the
+Sync page before the cursor advances, and a later valid revision or deletion clears it. An upload from
+the linked scout replaces a malformed profile rather than merging with it. Any other unresolved
+malformed document, including a restored profile, blocks the run without advancing the cursor or
 discarding queued work. Replay reads the validated prefix in pages instead of retaining all
 payloads in memory; storage failures still stop the run.
 

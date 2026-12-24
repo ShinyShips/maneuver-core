@@ -53,6 +53,17 @@ export function assertCanonicalDocumentPayload(
   }
 }
 
+export function isCanonicalDocumentPayloadValid(
+  document: CanonicalDocumentPayloadEnvelope
+): boolean {
+  try {
+    assertCanonicalDocumentPayload(document);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function assertMatchScoutingPayload(
   document: CanonicalDocumentPayloadEnvelope,
   payload: Record<string, unknown>

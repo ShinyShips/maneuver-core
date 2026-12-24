@@ -8,11 +8,14 @@ export async function testScoutProfileClaims({
   second,
   datasetId,
   backend,
+  corruptProfile,
 }: {
   first: { client: JoinedDatasetClient; deviceId: string };
   second: { client: JoinedDatasetClient; deviceId: string };
   datasetId: string;
   backend: string;
+  /** Overwrites the shared copy with a broken one, as a client that skips the app could. */
+  corruptProfile?: (documentId: string) => Promise<void>;
 }) {
   await test(`${backend}: concurrent first-use claims commit only one scout identity`, async () => {
     const documentId = 'concurrent claim';
@@ -75,6 +78,24 @@ export async function testScoutProfileClaims({
       accepted.changes.at(-1)?.document.updatedByDeviceId,
       loser.deviceId,
       'an explicitly accepted existing identity can merge normally'
+    );
+
+    if (!corruptProfile) return;
+    await corruptProfile(documentId);
+    await assert.rejects(
+      winner.client.pushDocuments({ ...claim, deviceId: winner.deviceId }),
+      error => error instanceof Error && error.name === 'ScoutProfileClaimConflictError',
+      'a broken profile still holds its name'
+    );
+    const { committed } = await loser.client.pushDocuments({
+      datasetId,
+      deviceId: loser.deviceId,
+      documents,
+    });
+    assert.deepEqual(
+      committed[0]?.payload,
+      documents[0]?.payload,
+      'a valid copy from the linked scout replaces the broken profile'
     );
   });
 }

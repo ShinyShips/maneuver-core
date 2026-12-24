@@ -35,6 +35,7 @@ import {
   type ScoutProfileSyncPayload,
 } from './scoutProfileDocuments';
 import { getScoutProfileSyncPort } from './scoutProfileSyncPort';
+import { loadSkippedScoutProfiles, saveSkippedScoutProfiles } from './skippedScoutProfiles';
 import {
   isScoutProfileIdentityBound,
   markScoutProfileIdentityBound,
@@ -438,6 +439,10 @@ async function pullRemoteChanges(
   const invalidDocuments = new Map<string, unknown>();
   const repairedHistory = new Map<number, string>();
   const lastReplacement = new Map<string, number>();
+  // A replay from the start finds every broken profile again.
+  const skippedProfiles = new Set(
+    initialCursor === 0 ? [] : loadSkippedScoutProfiles(connection.datasetId)
+  );
   const buffer = createPullBuffer();
 
   // Validate the complete visible prefix before changing local data or acknowledging
@@ -451,12 +456,16 @@ async function pullRemoteChanges(
     try {
       assertCanonicalDocumentPayload(change.document);
       invalidDocuments.delete(key);
+      if (change.documentType === 'scout-profile') skippedProfiles.delete(change.documentId);
       if (change.document.tombstone || change.authoritativeReplacement)
         lastReplacement.set(key, change.cursor);
       buffer.retain(change);
     } catch (error) {
       buffer.discard();
-      invalidDocuments.set(key, error);
+      // One broken profile must not stop everyone's reports. Keep the last good copy
+      // and report it. Broken reports and restored records still stop the sync.
+      if (canSkipBrokenProfile(change)) skippedProfiles.add(change.documentId);
+      else invalidDocuments.set(key, error);
       repairedHistory.set(change.cursor, await fingerprintChange(change));
     }
     validatedCursor = change.cursor;
@@ -500,8 +509,20 @@ async function pullRemoteChanges(
   // Never overwrite a scope-widening reset with progress from an old replica.
   assertCurrentScope();
   cursor = Math.max(cursor, scannedThrough);
+  // Save the notice first: once the cursor moves on, the profile isn't read again.
+  saveSkippedScoutProfiles(connection.datasetId, [...skippedProfiles]);
   saveSyncCursor(connection.datasetId, cursor);
   return { pulledCount, cursor, needsFollowUp: buffer.needsFollowUp };
+}
+
+function canSkipBrokenProfile(change: CanonicalSyncChange<unknown>): boolean {
+  return (
+    change.documentType === 'scout-profile' &&
+    change.document.documentType === change.documentType &&
+    change.document.documentId === change.documentId &&
+    change.document.tombstone === false &&
+    !change.authoritativeReplacement
+  );
 }
 
 async function fingerprintChange(change: CanonicalSyncChange<unknown>): Promise<string> {

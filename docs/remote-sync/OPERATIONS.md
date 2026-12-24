@@ -127,11 +127,17 @@ A late or retried upload cannot undo a cleanup. A scout who received the deletio
 again and the new report is accepted. Edits made without seeing the deletion are held for review. See
 [what happens to deleted reports](BROWSER_RECOVERY.md#what-happens-to-deleted-reports).
 
-If sync reports an invalid Canonical payload, investigate the affected record and use authorized
-Cleanup if it should be removed. Devices can then replay past its malformed historical revision
-to the valid deletion. Until the current record is repaired, sync stops without discarding queued
-work. A malformed current record may also prevent a backup or Portable snapshot; retain any usable local
-export before destructive action.
+If a device says a scout profile couldn't be synced, the shared copy of that profile is broken.
+Reports still sync, and each device keeps the last good copy it has. The scout's own next change
+usually replaces the broken copy. Otherwise, delete that profile here. The notice clears after the next
+sync.
+
+If sync reports an invalid Canonical payload, a match report, pit report or restored record is broken.
+Investigate the affected record and use authorized Cleanup if it should be removed. Devices can then
+replay past its malformed historical revision to the valid deletion. Until the current record is
+repaired, sync stops without discarding queued work. A malformed current record, including a scout
+profile, may also prevent a backup or Portable snapshot; retain any usable local export before
+destructive action.
 
 ## Targeted device revocation
 

@@ -26,6 +26,7 @@ try {
   const { createRemoteSyncConnection, saveRemoteSyncConnection } = await load('remoteSyncConnection');
   const { syncScoutingEntries } = await load('remoteSyncEngine');
   const { loadSyncCursor } = await load('remoteSyncCursor');
+  const { loadSkippedScoutProfiles } = await load('skippedScoutProfiles');
   const { canonicalDocumentQueue, enqueueScoutingEntryUpsert } = await load('canonicalDocumentQueue');
   const { configureScoutProfileSyncPort } = await load('scoutProfileSyncPort');
   const { createInMemoryScoutProfileSyncPort } = await load('testing/inMemoryScoutProfileSyncPort');
@@ -73,6 +74,11 @@ try {
     predictions: valid ? [] : [null], achievements: [] };
     return change(cursor, 'scout-profile', id, payload, tombstone);
   }
+
+  // Only broken profiles are skipped. A broken report still stops sync.
+  const brokenReport = (cursor, id = 'broken report') =>
+    change(cursor, 'match-scouting-entry', id, { ...matchScoutingPayload(id), gameData: null });
+  const brokenReportError = /match gameData must be an object/;
 
   function change(cursor, documentType, documentId, payload, tombstone = false) {
     return { cursor, documentType, documentId, operation: tombstone ? 'delete' : 'upsert',
@@ -481,8 +487,8 @@ try {
   assert.deepEqual(oversized.requests, [0, 100, 101], 'large UTF-8 restores reuse validated pages');
   await db.scoutingData.clear();
 
-  const invalidRestore = scenario([...restoreRows, profileChange(102)]);
-  await assert.rejects(syncScoutingEntries(invalidRestore.adapter), /prediction 0 must be an object/);
+  const invalidRestore = scenario([...restoreRows, brokenReport(102)]);
+  await assert.rejects(syncScoutingEntries(invalidRestore.adapter), brokenReportError);
   assert.equal(loadSyncCursor(invalidRestore.datasetId), 0);
   assert.equal(await db.scoutingData.count(), 0, 'an invalid tail prevents earlier replacements');
 
@@ -513,17 +519,62 @@ try {
   const queuedEntry = matchScoutingPayload('pending-local');
   const unresolved = scenario([
     change(1, 'match-scouting-entry', queuedEntry.id, queuedEntry, true),
-    profileChange(2),
-    // Same ID in a different family must not clear the invalid profile identity.
-    change(3, 'match-scouting-entry', 'broken scout', matchScoutingPayload('broken scout')),
+    brokenReport(2),
+    // Same ID in a different family must not clear the invalid report identity.
+    profileChange(3, { valid: true, id: 'broken report' }),
   ]);
   enqueueScoutingEntryUpsert(queuedEntry);
   const beforeQueue = canonicalDocumentQueue.list({ datasetId: unresolved.datasetId });
-  await assert.rejects(syncScoutingEntries(unresolved.adapter), /prediction 0 must be an object/);
+  await assert.rejects(syncScoutingEntries(unresolved.adapter), brokenReportError);
   assert.equal(loadSyncCursor(unresolved.datasetId), 0, 'current invalid data never advances the cursor');
   assert.deepEqual(canonicalDocumentQueue.list({ datasetId: unresolved.datasetId }), beforeQueue,
     'validation finishes before even an earlier valid tombstone can consume queued work');
-  assert.equal(await unresolved.port.loadProfile('broken scout'), undefined);
+  assert.equal(await unresolved.port.loadProfile('broken report'), undefined);
+
+  await test('a broken scout profile is skipped and reported without stopping sync', async () => {
+    const good = profileChange(1, { valid: true });
+    const history = [good, profileChange(2), ...filler.map(row => ({ ...row, cursor: row.cursor + 1 }))];
+    const { adapter, datasetId, port } = scenario(history);
+    await db.scoutingData.clear();
+    assert.equal((await syncScoutingEntries(adapter)).cursor, 102);
+    assert.equal(loadSyncCursor(datasetId), 102);
+    assert.equal(await db.scoutingData.count(), 100, 'reports after it still arrive');
+    assert.deepEqual(await port.loadProfile('broken scout'), good.document.payload,
+      'the last good copy stays on this device');
+    assert.deepEqual(loadSkippedScoutProfiles(datasetId), ['broken scout']);
+    assert.deepEqual(loadSkippedScoutProfiles('another space'), []);
+
+    await syncScoutingEntries(adapter);
+    assert.deepEqual(loadSkippedScoutProfiles(datasetId), ['broken scout'],
+      'the notice stays until the profile is fixed');
+    history.push(profileChange(103, { tombstone: true }));
+    await syncScoutingEntries(adapter);
+    assert.deepEqual(loadSkippedScoutProfiles(datasetId), [], 'deleting the profile clears it');
+    await db.scoutingData.clear();
+  });
+
+  await test('a scout with unsent changes replaces their own broken profile', async () => {
+    const good = profileChange(1, { valid: true });
+    const history = [good];
+    const { adapter, datasetId, port } = scenario(history);
+    await syncScoutingEntries(adapter);
+    const edited = structuredClone(good.document.payload);
+    edited.scout.stakes = 42;
+    await port.saveLocalProfile(edited);
+    history.push(profileChange(2));
+    adapter.pushDocuments = async ({ documents: [candidate], deviceId }) => {
+      const decision = reconcileCanonicalDocumentCandidate(history.at(-1).document, candidate, deviceId);
+      assert.equal(decision.status, 'commit');
+      const row = change(3, 'scout-profile', candidate.documentId, decision.documentCandidate.payload);
+      history.push(row);
+      return { committed: [row.document], cursor: 3 };
+    };
+    await syncScoutingEntries(adapter);
+    assert.equal(loadSyncCursor(datasetId), 3);
+    assert.equal((await port.loadProfile('broken scout')).scout.stakes, 42);
+    assert.deepEqual(canonicalDocumentQueue.list({ datasetId }), []);
+    assert.deepEqual(loadSkippedScoutProfiles(datasetId), []);
+  });
 
   const failedStorage = scenario([profileChange(1, { valid: true }), profileChange(2, { tombstone: true })]);
   const storageError = new Error('Injected profile persistence failure');
@@ -556,12 +607,12 @@ try {
   const growingChanges = [profileChange(1), ...filler, profileChange(102, { tombstone: true })];
   const growing = scenario(growingChanges);
   growing.adapter.beforePull = (_input, requests) => {
-    if (requests.length === 3) growingChanges.push(profileChange(103, { id: 'new poison' }));
+    if (requests.length === 3) growingChanges.push(brokenReport(103, 'new poison'));
   };
-  await assert.rejects(syncScoutingEntries(growing.adapter), /prediction 0 must be an object/);
+  await assert.rejects(syncScoutingEntries(growing.adapter), brokenReportError);
   assert.equal(loadSyncCursor(growing.datasetId), 102,
     'second pass commits only its validated prefix; a new suffix is separately validated and blocked');
-  assert.equal(await growing.port.loadProfile('new poison'), undefined);
+  assert.equal(await db.scoutingData.get('new poison'), undefined);
 
   providerApp = initializeApp({ projectId: 'poisoned-history-native-values', apiKey: 'unused' }, 'poisoned-history');
   const firestore = getFirestore(providerApp);
@@ -585,9 +636,10 @@ try {
 
     const unresolvedNative = scenario([malformed]);
     unresolvedNative.adapter.preserveNativeValues = true;
-    await assert.rejects(syncScoutingEntries(unresolvedNative.adapter), /Canonical document payload is invalid/,
-      `${name}: unresolved native values still fail closed`);
-    assert.equal(loadSyncCursor(unresolvedNative.datasetId), 0);
+    await syncScoutingEntries(unresolvedNative.adapter);
+    assert.equal(await unresolvedNative.port.loadProfile('broken scout'), undefined,
+      `${name}: an unresolved native value is never installed`);
+    assert.deepEqual(loadSkippedScoutProfiles(unresolvedNative.datasetId), ['broken scout']);
 
     const changedNative = scenario([malformed, cleanup]);
     changedNative.adapter.preserveNativeValues = true;

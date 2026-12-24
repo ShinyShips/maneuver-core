@@ -29,6 +29,8 @@ import {
   loadPendingScoutNameCollisions,
   resolveScoutNameCollision,
 } from '@/core/sync/scoutNameCollision';
+import { MAX_SCOUT_NAME_LENGTH } from '@/core/sync/canonicalDocumentIdentity';
+import { loadSkippedScoutProfiles } from '@/core/sync/skippedScoutProfiles';
 
 export interface JoinedDatasetSessionWorkspaceProps {
   connection: RemoteSyncConnection;
@@ -48,19 +50,23 @@ export function JoinedDatasetSessionWorkspace({
   const [pendingCollisions, setPendingCollisions] = useState(() =>
     loadPendingScoutNameCollisions(connection.datasetId)
   );
+  const [skippedProfiles, setSkippedProfiles] = useState(() =>
+    loadSkippedScoutProfiles(connection.datasetId)
+  );
   const [replacementName, setReplacementName] = useState('');
   const [collisionError, setCollisionError] = useState<string | null>(null);
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
 
   useEffect(() => {
-    const refreshCollisions = () => {
+    const refreshProfiles = () => {
       setPendingCollisions(loadPendingScoutNameCollisions(connection.datasetId));
+      setSkippedProfiles(loadSkippedScoutProfiles(connection.datasetId));
     };
 
-    refreshCollisions();
-    window.addEventListener('remoteSyncQueueChanged', refreshCollisions);
-    return () => window.removeEventListener('remoteSyncQueueChanged', refreshCollisions);
+    refreshProfiles();
+    window.addEventListener('remoteSyncQueueChanged', refreshProfiles);
+    return () => window.removeEventListener('remoteSyncQueueChanged', refreshProfiles);
   }, [connection.datasetId]);
 
   useEffect(() => {
@@ -266,6 +272,7 @@ export function JoinedDatasetSessionWorkspace({
                   <Input
                     aria-label="New scout name"
                     placeholder="Enter a different name"
+                    maxLength={MAX_SCOUT_NAME_LENGTH}
                     value={replacementName}
                     onChange={event => setReplacementName(event.target.value)}
                   />
@@ -279,6 +286,23 @@ export function JoinedDatasetSessionWorkspace({
                   </Button>
                 </div>
                 {collisionError && <p>{collisionError}</p>}
+              </AlertDescription>
+            </Alert>
+          )}
+
+          {skippedProfiles.length > 0 && (
+            <Alert>
+              <AlertTitle>
+                {skippedProfiles.length === 1
+                  ? 'A scout profile couldn’t be synced'
+                  : `${skippedProfiles.length} scout profiles couldn’t be synced`}
+              </AlertTitle>
+              <AlertDescription className="wrap-anywhere">
+                <p>
+                  The team’s copy is broken for <strong>{skippedProfiles.join(', ')}</strong>.
+                  Scouting reports still sync. Ask your scouting lead to delete the broken profile
+                  in Manage Sync.
+                </p>
               </AlertDescription>
             </Alert>
           )}

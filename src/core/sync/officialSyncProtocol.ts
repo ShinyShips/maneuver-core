@@ -1,5 +1,8 @@
 import { createCanonicalDocumentKey } from './canonicalDocumentIdentity';
-import { assertCanonicalDocumentPayload } from './canonicalDocumentValidation';
+import {
+  assertCanonicalDocumentPayload,
+  isCanonicalDocumentPayloadValid,
+} from './canonicalDocumentValidation';
 import {
   CanonicalDocumentManualConflictError,
   reconcileCanonicalDocumentCandidate,
@@ -825,10 +828,12 @@ export class OfficialSyncProtocol {
         // This decision shares the commit transaction. A preflight pull cannot
         // protect against another device claiming the name before this write.
         // The same device may replay a commit whose response was lost.
-        assertCanonicalDocumentPayload(existingDocument);
+        // A broken profile still holds the name, so ask before replacing it.
         throw new ScoutProfileClaimConflictError(
           existingDocument.documentId,
-          (existingDocument.payload as ScoutProfileSyncPayload).scout.name
+          isCanonicalDocumentPayloadValid(existingDocument)
+            ? (existingDocument.payload as ScoutProfileSyncPayload).scout.name
+            : existingDocument.documentId
         );
       }
       const reconciliation = reconcileCanonicalDocumentCandidate(

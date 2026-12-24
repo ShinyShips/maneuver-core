@@ -77,6 +77,9 @@ export function createCanonicalDocumentKey(documentType: string, documentId: str
   return `${documentType}:${documentId}`;
 }
 
+/** Limit for typed names. Sync accepts up to 256 characters, so older names keep working. */
+export const MAX_SCOUT_NAME_LENGTH = 64;
+
 export function normalizeScoutProfileName(name: string): string {
   const normalizedName = name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 

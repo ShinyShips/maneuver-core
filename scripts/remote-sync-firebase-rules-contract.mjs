@@ -499,6 +499,18 @@ try {
     second: { client: ordinaryScout.client, deviceId: ordinaryIdentity.deviceId },
     datasetId: dataset.datasetId,
     backend: 'Firebase',
+    // Rules cannot loop over predictions, so this direct write is accepted.
+    corruptProfile: async documentId => {
+      const documentReference = doc(
+        cleanupScout.firestore, 'datasets', dataset.datasetId, 'documents', `scout-profile_${documentId}`
+      );
+      const { payload } = (await getDoc(documentReference)).data();
+      await publishRawCanonicalRevision({
+        firestore: cleanupScout.firestore, datasetId: dataset.datasetId,
+        deviceId: cleanupIdentity.deviceId, documentReference, revisionDelta: 1,
+        payloadOverride: { ...payload, predictions: [null] },
+      });
+    },
   });
   const ordinaryCursorReference = doc(
     ordinaryScout.firestore,

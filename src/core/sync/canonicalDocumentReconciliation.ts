@@ -1,5 +1,6 @@
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
 import type { CanonicalSyncDocument, PushDocumentsInput } from './types';
+import { isCanonicalDocumentPayloadValid } from './canonicalDocumentValidation';
 import { stableJsonStringify } from './portableDatasetRecoveryProtocol';
 import { shouldApplyRemoteScoutingEntry } from './scoutingEntryDocuments';
 import { reconcileScoutProfile, type ScoutProfileSyncPayload } from './scoutProfileDocuments';
@@ -96,6 +97,11 @@ export function mergeCanonicalDocumentCandidate<TPayload = unknown>(
     existingDocument.documentType === 'scout-profile' &&
     documentCandidate.documentType === 'scout-profile'
   ) {
+    // Nothing can be merged from a broken profile. A valid copy repairs it for everyone.
+    if (!isCanonicalDocumentPayloadValid(existingDocument)) {
+      return { status: 'commit', documentCandidate };
+    }
+
     const reconciliation = reconcileScoutProfile(
       existingDocument.payload as ScoutProfileSyncPayload,
       documentCandidate.payload as ScoutProfileSyncPayload
