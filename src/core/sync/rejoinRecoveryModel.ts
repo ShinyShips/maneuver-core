@@ -1,4 +1,4 @@
-import { reconcileCanonicalDocumentCandidate } from './canonicalDocumentReconciliation';
+import { mergeCanonicalDocumentCandidate } from './canonicalDocumentReconciliation';
 import type {
   CanonicalSyncDocument,
   RejoinRecoveryBatch,
@@ -22,7 +22,7 @@ export function previewRejoinRecoveryEntry<TPayload = unknown>(
   existing: CanonicalSyncDocument<TPayload> | undefined,
   entry: RejoinRecoveryEntry<TPayload>
 ): RejoinRecoveryPreviewEntry<TPayload> {
-  const reconciliation = reconcileCanonicalDocumentCandidate(existing, entry.document);
+  const reconciliation = mergeCanonicalDocumentCandidate(existing, entry.document);
   if (reconciliation.status === 'manual-conflict') {
     return {
       entry,
@@ -53,7 +53,7 @@ export function resolveRejoinRecoveryApproval(
   resolution: 'smart-merge' | 'use-submitted'
 ): RejoinRecoveryDocumentCandidate | undefined {
   if (resolution === 'use-submitted') return document;
-  const reconciliation = reconcileCanonicalDocumentCandidate(existing, document);
+  const reconciliation = mergeCanonicalDocumentCandidate(existing, document);
   if (reconciliation.status === 'manual-conflict') {
     throw new Error(`Manual resolution required for ${reconciliation.conflictKey}.`);
   }

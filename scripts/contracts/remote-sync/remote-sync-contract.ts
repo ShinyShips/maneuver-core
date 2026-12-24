@@ -33,6 +33,7 @@ import {
 } from '@/core/sync';
 import { inspectScoutNameCollision } from '@/core/sync/canonicalDocumentIdentity';
 import { reconcileCanonicalDocumentCandidate } from '@/core/sync/canonicalDocumentReconciliation';
+import { createScoutingEntrySyncDocumentCandidate } from '@/core/sync/scoutingEntryDocuments';
 import { disconnectRemoteSyncDeviceIfRevoked } from '@/core/sync/remoteSyncRevocation';
 import { RemoteSyncDeviceRevokedError } from '@/core/sync/remoteSyncErrors';
 import {
@@ -1723,6 +1724,54 @@ async function runContract(): Promise<void> {
   assert.match(cleanupHistoryMarkup, /client-a/);
   assert.match(cleanupHistoryMarkup, /Remove invalid shared scouting entry/);
 
+  const retryCandidate = createScoutingEntrySyncDocumentCandidate(scoutingEntry());
+  const afterCleanup = await adapter.pushDocuments({
+    datasetId: dataset.datasetId,
+    deviceId: ordinaryCleanupDevice.deviceId,
+    documents: [
+      retryCandidate,
+      createScoutingEntrySyncDocumentCandidate(scoutingEntry({ id: 'other-batch-match' })),
+    ],
+  });
+  assert.deepEqual(
+    afterCleanup.committed.map(row => row.documentId),
+    ['other-batch-match']
+  );
+  assert.deepEqual(afterCleanup.blockedByCleanup, cleanupResult.cleanedDocuments);
+  assert.equal(afterCleanup.cursor, cleanupResult.cursor + 1);
+  const rescout = {
+    ...retryCandidate,
+    rescoutAfterRevision: cleanupResult.cleanedDocuments[0]!.revision,
+  };
+  const submitRescout = () =>
+    adapter.pushDocuments({
+      datasetId: dataset.datasetId,
+      deviceId: ordinaryCleanupDevice.deviceId,
+      documents: [rescout],
+    });
+  const rescoutResult = await submitRescout();
+  assert.equal(rescoutResult.committed[0]?.revision, rescout.rescoutAfterRevision + 1);
+  assert.equal((await submitRescout()).cursor, rescoutResult.cursor);
+  // The response was lost, so a later edit still names the original deletion.
+  const editedRescout = { ...rescout, payload: { ...rescout.payload, ignoreForStats: true } };
+  const submitEditedRescout = (deviceId: string) =>
+    adapter.pushDocuments({ datasetId: dataset.datasetId, deviceId, documents: [editedRescout] });
+  assert.equal(
+    (await submitEditedRescout(joinedDeviceId)).blockedByCleanup?.length,
+    1,
+    'another device cannot replace an accepted rescout using the same deletion'
+  );
+  assert.equal(
+    (await submitEditedRescout(ordinaryCleanupDevice.deviceId)).committed[0]?.revision,
+    rescout.rescoutAfterRevision + 2
+  );
+  await adapter.cleanupCanonicalDocuments({
+    datasetId: dataset.datasetId,
+    deviceId: joinedDeviceId,
+    targets: [cleanupTarget],
+  });
+  assert.equal((await submitRescout()).blockedByCleanup?.length, 1);
+
   const revocationTarget = await adapter.joinDataset({
     datasetId: artifact.datasetId,
     credentialId: artifact.credentialId,
@@ -2417,6 +2466,10 @@ async function runContract(): Promise<void> {
   );
   await requireActiveScoutProfilePort().saveLocalProfile(existingScoutProfile);
   await syncScoutingEntries(profileDeletionAdapter);
+  const beforeProfileCleanup = await profileDeletionAdapter.createPortableDatasetSnapshotServerLocal({
+    ...recoveryActor,
+    snapshotLabel: 'Before profile cleanup',
+  });
   await attachClient(
     'profile-deletion-reader',
     profileDeletionFixture.artifact,
@@ -2467,8 +2520,21 @@ async function runContract(): Promise<void> {
     id: 'restore-rollback-match',
     eventKey: '2026miket',
   });
+  // Only an explicit restore can bring back the deleted Scout profile.
+  const profileRetry = await profileDeletionAdapter.pushDocuments({
+    datasetId: recoveryActor.datasetId,
+    deviceId: loadRemoteSyncConnection()!.deviceId,
+    documents: [createScoutProfileSyncDocumentCandidate(existingScoutProfile)],
+  });
+  assert.equal(profileRetry.blockedByCleanup?.[0]?.tombstone, true);
+  await profileDeletionAdapter.restorePortableDatasetSnapshotServerLocal({
+    ...recoveryActor,
+    snapshot: beforeProfileCleanup,
+    warningAccepted: true,
+    typedDatasetName: profileDeletionFixture.dataset.displayName,
+  });
+  await syncScoutingEntries(profileDeletionAdapter);
   await saveScoutingEntry(restoreBaselineEntry);
-  await requireActiveScoutProfilePort().saveLocalProfile(existingScoutProfile);
   await syncScoutingEntries(profileDeletionAdapter);
   const rollbackSnapshot = await profileDeletionAdapter.createPortableDatasetSnapshotServerLocal({
     ...recoveryActor,

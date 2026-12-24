@@ -345,12 +345,17 @@ export interface PushDocumentsInput<TPayload = unknown> {
     Omit<
       CanonicalSyncDocument<TPayload>,
       'datasetId' | 'revision' | 'updatedAt' | 'updatedByDeviceId'
-    >
+    > & {
+      /** Only a newly scouted match can reference the deletion applied before submission. */
+      rescoutAfterRevision?: number;
+    }
   >;
 }
 
 export interface PushDocumentsResult<TPayload = unknown> {
   committed: CanonicalSyncDocument<TPayload>[];
+  /** Unchanged authoritative records. Preserve conflicting local work before acknowledging it. */
+  blockedByCleanup?: CanonicalSyncDocument<TPayload>[];
   cursor: number;
   /** Transaction cursor immediately before a single newly published change. Absent on replay. */
   appendedAfterCursor?: number;

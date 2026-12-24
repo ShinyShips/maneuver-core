@@ -10,6 +10,7 @@
  */
 
 import Dexie, { type Table } from 'dexie';
+import type { MatchRescout, RescoutEvidence } from '@/core/sync/remoteSyncDocumentStatus';
 import type {
   ScoutingEntryBase,
   ScoutingDataExport,
@@ -137,9 +138,9 @@ const scoutingEntryChangeIngress = createScoutingEntryChangeIngress({
     },
   },
   outbox: {
-    async enqueueUpsert(entry) {
+    async enqueueUpsert(entry, rescout) {
       const { enqueueScoutingEntryUpsert } = await import('@/core/sync/canonicalDocumentQueue');
-      enqueueScoutingEntryUpsert(entry);
+      enqueueScoutingEntryUpsert(entry, rescout);
     },
     async discard(documentId) {
       const { discardQueuedScoutingEntry } = await import('@/core/sync/canonicalDocumentQueue');
@@ -213,10 +214,11 @@ export const archiveScoutingEntryReplica = (
  * Save a single scouting entry
  */
 export const saveScoutingEntry = async <TGameData = Record<string, unknown>>(
-  entry: ScoutingEntryBase<TGameData>
+  entry: ScoutingEntryBase<TGameData>,
+  rescout?: MatchRescout
 ): Promise<void> => {
   await commitLocalScoutingEntryChanges([
-    { operation: 'upsert', entry: entry as ScoutingEntryRecord },
+    { operation: 'upsert', entry: entry as ScoutingEntryRecord, rescout },
   ]);
 };
 
@@ -233,13 +235,14 @@ export const saveScoutingEntries = async <TGameData = Record<string, unknown>>(
 
 export const replaceScoutingEntry = async <TGameData = Record<string, unknown>>(
   previousDocumentId: string,
-  entry: ScoutingEntryBase<TGameData>
+  entry: ScoutingEntryBase<TGameData>,
+  rescout?: RescoutEvidence
 ): Promise<void> => {
   const changes: ScoutingEntryChange[] = [];
   if (previousDocumentId !== entry.id) {
     changes.push({ operation: 'delete', documentId: previousDocumentId });
   }
-  changes.push({ operation: 'upsert', entry: entry as ScoutingEntryRecord });
+  changes.push({ operation: 'upsert', entry: entry as ScoutingEntryRecord, rescout });
   await commitLocalScoutingEntryChanges(changes);
 };
 
@@ -356,7 +359,12 @@ export const updateScoutingEntryWithCorrection = async <TGameData = Record<strin
     correctionNotes: correctionNotes,
   };
 
-  await replaceScoutingEntry(id, updatedEntry as ScoutingEntryRecord);
+  // Moving the correction to another match is a different report, not an edit of this one.
+  await replaceScoutingEntry(
+    id,
+    updatedEntry as ScoutingEntryRecord,
+    updatedEntry.id === id ? 'keep-pending' : undefined
+  );
 };
 
 /**
@@ -381,6 +389,7 @@ export const updateScoutingEntryIgnoreForStats = async (
     {
       operation: 'upsert',
       entry: { ...existing, ignoreForStats },
+      rescout: 'keep-pending',
     },
   ]);
 };

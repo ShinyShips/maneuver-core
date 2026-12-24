@@ -1,8 +1,18 @@
 import { stableJsonStringify } from './portableDatasetRecoveryProtocol';
-import { canonicalDocumentQueue } from './canonicalDocumentQueue';
+import {
+  canonicalDocumentQueue,
+  sameQueuedWrite,
+  type CanonicalDocumentQueueItem,
+} from './canonicalDocumentQueue';
 import { getScoutProfileSyncPort } from './scoutProfileSyncPort';
+import {
+  isAppliedCopy,
+  markRemoteSyncDocumentsSynced,
+  rememberAppliedDocument,
+} from './remoteSyncDocumentStatus';
 import type { RemoteSyncConnection } from './remoteSyncConnection';
-import type { CanonicalSyncChange, JoinedDatasetClient, CanonicalDocumentType } from './types';
+import type { CanonicalSyncDocument, JoinedDatasetClient, CanonicalDocumentType } from './types';
+import type { ScoutProfileSyncPayload } from './scoutProfileDocuments';
 
 interface PreservedEdit {
   token: string;
@@ -32,41 +42,76 @@ export function loadPreservedEdits(datasetId: string, deviceId: string): Preserv
 
 // Persist the local intent before the authoritative replacement can overwrite it.
 // If storage fails, leave the queue and cursor untouched for the next sync.
-export async function preserveBrowserRestoreEdit(
+export async function applyPreservingPendingEdit(
   connection: RemoteSyncConnection,
-  change: CanonicalSyncChange
+  document: CanonicalSyncDocument,
+  cursor: number,
+  apply: (expectedProfile: ScoutProfileSyncPayload | undefined) => Promise<void>,
+  submitted?: CanonicalDocumentQueueItem
 ) {
   const { datasetId, deviceId } = connection;
-  const { documentType, documentId, cursor, document } = change;
-  const pending = canonicalDocumentQueue
-    .list({ datasetId, deviceId })
-    .filter(item => item.documentType === documentType && item.documentId === documentId);
-  for (const item of pending) {
-    const token = JSON.stringify([item.id, item.writeToken, item.queuedAt, cursor]);
-    const local =
-      item.documentType === 'match-scouting-entry'
-        ? item.document.payload
-        : await getScoutProfileSyncPort().loadProfile(item.scoutName);
-    const edits = loadPreservedEdits(datasetId, deviceId);
-    if (edits.some(edit => edit.token === token)) continue;
-    if (local === undefined)
-      throw new Error('Cannot save the pending profile before restoring. Retry sync.');
+  const { documentType, documentId } = document;
+  const queued = () =>
+    canonicalDocumentQueue
+      .list({ datasetId, deviceId })
+      .find(item => item.documentType === documentType && item.documentId === documentId);
+  const item = submitted ?? queued();
+  // Replaying an already applied deletion (e.g. after a cursor reset)
+  // must not consume the rescout that was made in response to it.
+  if (
+    !submitted &&
+    item?.documentType === 'match-scouting-entry' &&
+    document.tombstone &&
+    item.rescoutAfterRevision === document.revision
+  )
+    return false;
+  const profile =
+    documentType === 'scout-profile'
+      ? await getScoutProfileSyncPort().loadProfile(documentId)
+      : undefined;
+  const assertUnchanged = () => {
+    if (!sameQueuedWrite(item, queued()))
+      throw new Error('Local work changed before replacement. Retry sync.');
+  };
+  if (item) {
+    const token = JSON.stringify([item.id, item.writeToken, item.queuedAt]);
+    const local = item.documentType === 'match-scouting-entry' ? item.document.payload : profile;
     const restored = document.tombstone ? null : document.payload;
-    if (stableJsonStringify(local) === stableJsonStringify(restored)) continue;
-    edits.push({
-      token,
-      documentType,
-      documentId,
-      cursor,
-      local,
-      restored,
-      submissionId: crypto.randomUUID(),
-      scopeKey: item.documentType === 'match-scouting-entry' ? item.document.scopeKey : undefined,
-    });
-    window.localStorage.setItem(storageKey(datasetId, deviceId), JSON.stringify(edits));
-    window.dispatchEvent(new Event(preservedEditsChanged));
+    const unchanged =
+      stableJsonStringify(local) === stableJsonStringify(restored) ||
+      (await isAppliedCopy(connection, document, local));
+    // Read, deduplicate and save synchronously after the asynchronous comparison.
+    assertUnchanged();
+    const edits = loadPreservedEdits(datasetId, deviceId);
+    const previousToken = JSON.stringify([item.id, item.writeToken, item.queuedAt, cursor]);
+    const preserved = edits.some(edit => edit.token === token || edit.token === previousToken);
+    if (!preserved && !unchanged) {
+      if (local === undefined)
+        throw new Error('Cannot save the pending profile before restoring. Retry sync.');
+      edits.push({
+        token,
+        documentType,
+        documentId,
+        cursor,
+        local,
+        restored,
+        submissionId: item.writeToken ?? crypto.randomUUID(),
+        scopeKey: item.documentType === 'match-scouting-entry' ? item.document.scopeKey : undefined,
+      });
+      window.localStorage.setItem(storageKey(datasetId, deviceId), JSON.stringify(edits));
+      window.dispatchEvent(new Event(preservedEditsChanged));
+    }
   }
-  return pending;
+  assertUnchanged();
+  await apply(profile);
+  await rememberAppliedDocument(connection, document);
+  if (item) canonicalDocumentQueue.acknowledgeUnchanged([item]);
+  if (!queued()) {
+    markRemoteSyncDocumentsSynced(datasetId, [
+      documentType === 'scout-profile' ? `scout-profile:${documentId}` : documentId,
+    ]);
+  }
+  return true;
 }
 
 export async function submitPreservedEdits(

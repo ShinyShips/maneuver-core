@@ -50,7 +50,8 @@ export class FirestoreCanonicalDocumentCommitStore implements CanonicalDocumentC
       head.scoutDeviceId === request.deviceId &&
       getAuth(this.firestore.app).currentUser?.isAnonymous &&
       request.targets.length === 1 &&
-      request.targets[0]?.documentType === 'match-scouting-entry'
+      request.targets[0]?.documentType === 'match-scouting-entry' &&
+      !request.targets[0].requiresExistingRevision
     ) {
       // An anonymous client can only publish revision one to a missing target.
       // Rules also require a new change above the current cursor, the same

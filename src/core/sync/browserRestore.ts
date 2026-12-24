@@ -63,6 +63,50 @@ export function checkDestination(
     );
 }
 
+function recordContent(row: CanonicalSyncDocument) {
+  return stableJsonStringify([row.scopeKey, row.tombstone, row.payload]);
+}
+
+// A report admitted during staging is provisional. Only the owner's file
+// can explicitly restore a record despite a subsequent deletion.
+function reconcileHistory(
+  saved: CanonicalSyncDocument | undefined,
+  history: CanonicalSyncDocument[]
+) {
+  let selected = saved;
+  const conflicts = new Map<string, CanonicalSyncDocument>();
+  let previous: CanonicalSyncDocument | undefined;
+  for (const row of history) {
+    const content = recordContent(row);
+    const creation = row.revision === 1 || previous?.tombstone;
+    previous = row;
+    if (selected && recordContent(selected) === content) continue;
+    if (!saved && row.tombstone) {
+      selected = undefined;
+      continue;
+    }
+    const payload = row.payload as {
+      isCorrected?: boolean;
+      correctionCount?: number;
+      lastCorrectedAt?: number;
+    } | null;
+    if (
+      !saved &&
+      creation &&
+      !row.tombstone &&
+      row.documentType !== 'scout-profile' &&
+      !payload?.isCorrected &&
+      !payload?.correctionCount &&
+      !payload?.lastCorrectedAt
+    ) {
+      selected = row;
+      continue;
+    }
+    if (!conflicts.has(content)) conflicts.set(content, row);
+  }
+  return { selected, conflicts: [...conflicts.values()] };
+}
+
 // Compare against the original safety boundary on every retry. Stage conflicting edits
 // with the replacement before switching versions. Never advance the boundary on contention.
 async function reconcile(
@@ -74,44 +118,28 @@ async function reconcile(
   if (live.version !== boundary.version || live.cursor < boundary.cursor)
     throw new Error('Another restore changed this space. Start again with a new safety backup.');
   const conflicts: CanonicalSyncDocument[] = [];
-  const original = new Map(boundary.documents.map(row => [key(row), row]));
   const desired = new Map(file.snapshot.documents.map(row => [key(row), row]));
   const changes =
     live.cursor === boundary.cursor ? [] : await store.readChanges(live, boundary.cursor);
-  const seen = new Map(original);
+  const seen = new Map(boundary.documents.map(row => [key(row), row]));
+  const histories = new Map<string, CanonicalSyncDocument[]>();
   for (const row of changes) {
     const id = key(row);
-
     seen.set(id, row);
-    const saved = desired.get(id);
-    if (
-      saved &&
-      saved.tombstone === row.tombstone &&
-      saved.scopeKey === row.scopeKey &&
-      stableJsonStringify(saved.payload) === stableJsonStringify(row.payload)
-    )
-      continue;
-    const corrected = row.payload as { isCorrected?: boolean; correctionCount?: number } | null;
-    if (
-      // A revision-one change after the original cutoff is a creation, even
-      // when a new safety capture after restart already includes it.
-      !saved &&
-      row.revision === 1 &&
-      !row.tombstone &&
-      row.documentType !== 'scout-profile' &&
-      !corrected?.isCorrected &&
-      !corrected?.correctionCount
-    ) {
-      desired.set(id, row);
-      continue;
-    }
-    conflicts.push(row);
+    const history = histories.get(id) ?? [];
+    history.push(row);
+    histories.set(id, history);
   }
   if (
     seen.size !== live.documents.length ||
     live.documents.some(row => seen.get(key(row))?.revision !== row.revision)
   )
     throw new Error('The live dataset changed unexpectedly. Check the space before retrying.');
+  for (const [id, history] of histories) {
+    const result = reconcileHistory(desired.get(id), history);
+    if (result.selected) desired.set(id, result.selected);
+    conflicts.push(...result.conflicts);
+  }
   const rows = createPortableDatasetRestorePlan({
     datasetId: live.datasetId,
     currentDocuments: live.documents,
@@ -134,11 +162,7 @@ function singleDeletedMatch(boundary: BackupCapture, file: BrowserBackup) {
   for (const live of boundary.documents) {
     const row = saved.get(key(live));
     if (!row || row.scopeKey !== live.scopeKey) return;
-    if (
-      row.tombstone === live.tombstone &&
-      stableJsonStringify(row.payload) === stableJsonStringify(live.payload)
-    )
-      continue;
+    if (recordContent(row) === recordContent(live)) continue;
     if (repair || row.documentType !== 'match-scouting-entry' || row.tombstone || !live.tombstone)
       return;
     repair = { ...row, revision: live.revision + 1 };

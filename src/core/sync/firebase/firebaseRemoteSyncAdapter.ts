@@ -535,6 +535,7 @@ class FirebaseRemoteSyncAdapter
     }
 
     const committed: PushDocumentsResult<TPayload>['committed'] = [];
+    const blockedByCleanup: PushDocumentsResult<TPayload>['committed'] = [];
     let cursor = 0;
     const size = input.documents.every(d => d.documentType === 'match-scouting-entry')
       ? MATCH_UPLOAD_BATCH_SIZE
@@ -565,10 +566,11 @@ class FirebaseRemoteSyncAdapter
         });
       if (input.documents.length === 1) return result;
       committed.push(...result.committed);
+      if (result.blockedByCleanup) blockedByCleanup.push(...result.blockedByCleanup);
       cursor = result.cursor;
     }
 
-    return { committed, cursor };
+    return { committed, cursor, ...(blockedByCleanup.length ? { blockedByCleanup } : {}) };
   }
 
   async submitRejoinRecoveryBatch<TPayload = unknown>(

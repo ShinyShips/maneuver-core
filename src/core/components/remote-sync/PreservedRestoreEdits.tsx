@@ -24,7 +24,7 @@ export function PreservedRestoreEdits({
     <section className="space-y-2 rounded-xl border bg-card p-4 text-sm">
       <h3 className="font-semibold">Offline edits saved on this device</h3>
       <p>
-        A team restore replaced these records. Compare the copies with your team lead before
+        A team cleanup or restore affected these records. Compare the copies with your team lead before
         reapplying any changes. Keep this browser’s data until review is complete.
       </p>
       {edits.map(edit => (
@@ -36,7 +36,7 @@ export function PreservedRestoreEdits({
           <div className="mt-2 grid gap-2 md:grid-cols-2">
             {[
               ['Your offline edit', edit.local],
-              ['Restored record', edit.restored],
+              ['Team record', edit.restored],
             ].map(([label, record]) => (
               <div className="min-w-0" key={String(label)}>
                 <strong>{String(label)}</strong>

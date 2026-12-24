@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { deleteApp, getApp, getApps } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { createServer } from 'vite';
@@ -388,7 +389,12 @@ try {
   const unfinished = await restarted.unfinished(datasetId);
   const interruptedAttempt = unfinished.find(item => item.digest && item.state === 'staging');
   assert.ok(interruptedAttempt);
-  await push('late');
+  await push('late', 'removed-before-resume');
+  await owner.ownerAccess.client.cleanupCanonicalDocuments({
+    datasetId,
+    deviceId: 'team-owner',
+    targets: [{ documentType: 'match-scouting-entry', documentId: 'removed-before-resume' }],
+  });
   const resume = await prepareRestore(
     restarted,
     captured.dataset,
@@ -399,6 +405,9 @@ try {
   await resume.commit('saved');
   const resumedView = await restarted.read(datasetId);
   assert.ok(resumedView.documents.some(d => d.documentId === 'late' && !d.tombstone));
+  assert.ok(
+    resumedView.documents.some(d => d.documentId === 'removed-before-resume' && d.tombstone)
+  );
   assert.ok(
     (await reviews.list(datasetId)).some(r => r.proposed.payload.comments === 'During staging')
   );
@@ -565,6 +574,109 @@ try {
   assert.equal(replay.committed[0].payload.comments, 'Keep this');
   assert.equal((await pull(start + 2)).changes.length, 1);
   console.log('Concurrent append and stale match replay passed.');
+
+  const clean = documentId =>
+    owner.ownerAccess.client.cleanupCanonicalDocuments({
+      datasetId,
+      deviceId: 'team-owner',
+      targets: [{ documentType: 'match-scouting-entry', documentId }],
+    });
+  const current = async id =>
+    (await restarted.read(datasetId)).documents.find(row => row.documentId === id);
+
+  await test('an upload retry after cleanup leaves the deletion and cursor intact', async () => {
+    const id = 'retry-after-cleanup';
+    const original = await push(id);
+    await pull(original.cursor);
+    const removed = await clean(id);
+    assert.equal((await current(id)).tombstone, true);
+    await push(id);
+    assert.equal((await current(id)).tombstone, true);
+    assert.equal((await restarted.read(datasetId)).cursor, removed.cursor);
+  });
+
+  await test('a mixed batch keeps cleanup and publishes only the unrelated match', async () => {
+    const id = 'batch-after-cleanup';
+    await push(id);
+    await pull(0);
+    const removed = await clean(id);
+    const result = await push(id, 'other-batch-match');
+    assert.deepEqual(
+      result.committed.map(row => row.documentId),
+      ['other-batch-match']
+    );
+    assert.deepEqual(
+      result.blockedByCleanup.map(row => row.documentId),
+      [id]
+    );
+    assert.equal(result.cursor, removed.cursor + 1);
+    assert.equal((await current(id)).tombstone, true);
+
+    const rescout = {
+      ...peerEntry,
+      documentId: id,
+      payload: matchScoutingPayload(id, { comments: 'Fresh match' }),
+      rescoutAfterRevision: removed.cleanedDocuments[0].revision,
+    };
+    const send = () => scout.pushDocuments({ datasetId, deviceId, documents: [rescout] });
+    await pull(removed.cursor - 1);
+    const accepted = await send();
+    assert.equal((await current(id)).payload.comments, 'Fresh match');
+    assert.equal((await send()).cursor, accepted.cursor, 'a lost response cannot publish twice');
+    const edited = await scout.pushDocuments({
+      datasetId,
+      deviceId,
+      documents: [{ ...rescout, payload: { ...rescout.payload, ignoreForStats: true } }],
+    });
+    assert.equal(edited.cursor, accepted.cursor + 1, 'the same scout can edit after a lost response');
+    assert.equal((await current(id)).payload.ignoreForStats, true);
+    await pull(accepted.cursor);
+    const again = await clean(id);
+    assert.equal(
+      (await send()).cursor,
+      again.cursor,
+      'the earlier rescout cannot undo another cleanup'
+    );
+    assert.equal((await current(id)).tombstone, true);
+  });
+
+  await test('activation respects cleanup of a report created during restore', async () => {
+    const backup = makeBackup(await restarted.capture(datasetId));
+    const pending = await prepareRestore(
+      restarted,
+      captured.dataset,
+      backup,
+      captured.dataset.displayName
+    );
+    const id = 'removed-during-restore';
+    await push(id, 'kept-during-restore');
+    await clean(id);
+    assert.equal((await current(id)).tombstone, true);
+    await pending.commit('saved');
+    assert.equal((await current(id)).tombstone, true);
+    assert.equal((await current('kept-during-restore')).tombstone, false);
+    assert.ok(!(await reviews.list(datasetId)).some(row => row.proposed.documentId === id));
+  });
+
+  await test('a Scout profile retry cannot recreate a cleaned profile or its rewards', async () => {
+    await pull(0);
+    const profile = await current('test scout');
+    const target = { documentId: profile.documentId, documentType: profile.documentType };
+    const removed = await owner.ownerAccess.client.cleanupCanonicalDocuments({
+      datasetId,
+      deviceId: 'team-owner',
+      targets: [target],
+    });
+    const result = await scout.pushDocuments({
+      datasetId,
+      deviceId,
+      documents: [{ ...target, tombstone: false, payload: profile.payload }],
+    });
+    assert.equal(result.cursor, removed.cursor);
+    assert.deepEqual(result.committed, []);
+    assert.equal(result.blockedByCleanup[0].tombstone, true);
+    assert.equal((await current('test scout')).tombstone, true);
+  });
 } finally {
   await Promise.all(getApps().map(deleteApp));
   await vite.close();

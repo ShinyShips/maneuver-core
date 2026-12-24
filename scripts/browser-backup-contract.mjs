@@ -239,6 +239,63 @@ try {
   await uncertain.commit('emergency');
   await assert.rejects(() => uncertain.commit('emergency'));
   assert.equal(attempts, 7);
+
+  // The new safety download on resume already contains X. On contention
+  // the original boundary must still include both its creation and deletion.
+  const { backupDigest } = await vite.ssrLoadModule('/src/core/sync/browserRestore.ts');
+  const created = row('temporary');
+  const deleted = { ...created, revision: 2, tombstone: true, payload: null };
+  const correction = {
+    ...documents[0],
+    revision: 2,
+    payload: { ...documents[0].payload, comments: 'Keep for review' },
+  };
+  const history = [created, correction, { ...correction, revision: 3 }];
+  const resumedCapture = {
+    ...live,
+    cursor: 7,
+    documents: [history[2], ...live.documents.slice(1), created],
+  };
+  let latest = resumedCapture;
+  const boundaries = [];
+  const resumed = await prepareRestore(
+    {
+      ...store,
+      capture: async () => resumedCapture,
+      read: async () => latest,
+      readChanges: async (source, after) => {
+        boundaries.push(after);
+        return history.slice(after - live.cursor, source.cursor - live.cursor);
+      },
+      activate: async attempt => {
+        if (latest === resumedCapture) {
+          history.push(deleted);
+          latest = { ...latest, cursor: 8, documents: [...latest.documents.slice(0, -1), deleted] };
+          return 'changed';
+        }
+        latest = { ...latest, version: attempt.id };
+        throw new Error('Activation response lost');
+      },
+    },
+    dataset,
+    backup,
+    dataset.displayName,
+    {
+      id: 'unfinished',
+      datasetId: 'space',
+      state: 'staging',
+      sourceVersion: null,
+      digest: await backupDigest(backup),
+      safetyCursor: live.cursor,
+    }
+  );
+  await resumed.commit('saved');
+  assert.deepEqual(boundaries, [4, 4]);
+  assert.equal(staged.find(record => record.documentId === created.documentId).tombstone, true);
+  assert.deepEqual(
+    pending.map(record => record.payload.comments),
+    ['Keep for review']
+  );
   // Reject an exhausted safety capture even in emergency mode. A failed
   // stage also must never reach activation or consume another authorization.
   const quota = Object.assign(new Error('Request rejected'), { code: 'resource-exhausted' });

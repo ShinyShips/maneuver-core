@@ -1,10 +1,8 @@
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
-import type { CanonicalSyncDocument } from './types';
+import type { CanonicalSyncDocument, PushDocumentsInput } from './types';
+import { stableJsonStringify } from './portableDatasetRecoveryProtocol';
 import { shouldApplyRemoteScoutingEntry } from './scoutingEntryDocuments';
-import {
-  reconcileScoutProfile,
-  type ScoutProfileSyncPayload,
-} from './scoutProfileDocuments';
+import { reconcileScoutProfile, type ScoutProfileSyncPayload } from './scoutProfileDocuments';
 
 export type CanonicalSyncDocumentCandidate<TPayload = unknown> = Omit<
   CanonicalSyncDocument<TPayload>,
@@ -35,7 +33,38 @@ export class CanonicalDocumentManualConflictError extends Error {
   }
 }
 
-export function reconcileCanonicalDocumentCandidate<TPayload = unknown>(
+// Ordinary uploads have no replacement authority. Privileged rejoin review
+// uses the underlying merge policy separately, after explicit approval.
+export function reconcileCanonicalDocumentCandidate<TPayload>(
+  existing: CanonicalSyncDocument<TPayload> | undefined,
+  { rescoutAfterRevision, ...candidate }: PushDocumentsInput<TPayload>['documents'][number],
+  deviceId?: string
+) {
+  if (existing?.tombstone) {
+    if (
+      candidate.documentType !== 'match-scouting-entry' ||
+      candidate.scopeKey !== existing.scopeKey ||
+      !Number.isSafeInteger(rescoutAfterRevision) ||
+      rescoutAfterRevision !== existing.revision
+    )
+      return { status: 'blocked-by-cleanup', document: existing } as const;
+  } else if (existing && rescoutAfterRevision !== undefined) {
+    // A lost response or a second scout racing to replace the same deletion.
+    if (stableJsonStringify(existing.payload) === stableJsonStringify(candidate.payload))
+      return { status: 'duplicate', document: existing } as const;
+    // This device's rescout was accepted, but it edited the report again before
+    // seeing the response. Restores are written by the owner, never by a scout.
+    const ownRescout =
+      deviceId !== undefined &&
+      existing.updatedByDeviceId === deviceId &&
+      existing.revision > rescoutAfterRevision;
+    if (!ownRescout) return { status: 'blocked-by-cleanup', document: existing } as const;
+  }
+  return mergeCanonicalDocumentCandidate(existing, candidate);
+}
+
+/** Merge only after the caller has established replacement authority. */
+export function mergeCanonicalDocumentCandidate<TPayload = unknown>(
   existingDocument: CanonicalSyncDocument<TPayload> | undefined,
   documentCandidate: CanonicalSyncDocumentCandidate<TPayload>
 ): CanonicalDocumentReconciliation<TPayload> {
@@ -103,7 +132,9 @@ export function reconcileCanonicalDocumentCandidate<TPayload = unknown>(
 
 export function shouldCommitCanonicalDocumentCandidate<TPayload = unknown>(
   existingDocument: CanonicalSyncDocument<TPayload> | undefined,
-  documentCandidate: CanonicalSyncDocumentCandidate<TPayload>
+  documentCandidate: PushDocumentsInput<TPayload>['documents'][number]
 ): boolean {
-  return reconcileCanonicalDocumentCandidate(existingDocument, documentCandidate).status === 'commit';
+  return (
+    reconcileCanonicalDocumentCandidate(existingDocument, documentCandidate).status === 'commit'
+  );
 }

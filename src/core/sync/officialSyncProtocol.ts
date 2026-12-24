@@ -78,6 +78,7 @@ export type DatasetMutationLock = 'restore' | 'membership-reset';
 export interface CanonicalDocumentCommitTarget {
   documentType: CanonicalDocumentType;
   documentId: string;
+  requiresExistingRevision?: boolean;
 }
 
 export interface CanonicalDocumentCommitRequest {
@@ -678,6 +679,7 @@ export class OfficialSyncProtocol {
         targets: input.documents.map(document => ({
           documentType: document.documentType,
           documentId: document.documentId,
+          ...(document.rescoutAfterRevision !== undefined ? { requiresExistingRevision: true } : {}),
         })),
       },
       snapshot => this.createCanonicalDocumentCommitPlan(input, snapshot)
@@ -794,6 +796,7 @@ export class OfficialSyncProtocol {
 
     let nextCursor = snapshot.cursor;
     const committed: CanonicalSyncDocument<TPayload>[] = [];
+    const blockedByCleanup: CanonicalSyncDocument<TPayload>[] = [];
     const documentsToWrite: CanonicalSyncDocument<TPayload>[] = [];
     const changesToAppend: CanonicalSyncChange<TPayload>[] = [];
     const workingDocuments = new Map<string, CanonicalSyncDocument<TPayload>>();
@@ -830,9 +833,18 @@ export class OfficialSyncProtocol {
       }
       const reconciliation = reconcileCanonicalDocumentCandidate(
         existingDocument,
-        documentCandidate
+        documentCandidate,
+        input.deviceId
       );
 
+      if (reconciliation.status === 'blocked-by-cleanup') {
+        blockedByCleanup.push(reconciliation.document);
+        continue;
+      }
+      if (reconciliation.status === 'duplicate') {
+        committed.push(reconciliation.document);
+        continue;
+      }
       if (reconciliation.status === 'manual-conflict') {
         throw new CanonicalDocumentManualConflictError(
           reconciliation.conflictKey,
@@ -884,6 +896,7 @@ export class OfficialSyncProtocol {
       nextCursor,
       result: {
         committed,
+        ...(blockedByCleanup.length ? { blockedByCleanup } : {}),
         cursor: nextCursor,
       },
     };

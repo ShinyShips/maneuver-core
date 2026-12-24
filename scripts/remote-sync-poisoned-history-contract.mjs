@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import path from 'node:path';
 import { createServer } from 'vite';
 import { installBrowserTestEnvironment, MemoryStorage } from './remote-sync-test-browser-env.mjs';
@@ -28,7 +29,12 @@ try {
   const { canonicalDocumentQueue, enqueueScoutingEntryUpsert } = await load('canonicalDocumentQueue');
   const { configureScoutProfileSyncPort } = await load('scoutProfileSyncPort');
   const { createInMemoryScoutProfileSyncPort } = await load('testing/inMemoryScoutProfileSyncPort');
-  const { db } = await vite.ssrLoadModule('/src/core/db/database.ts');
+  const {
+    db,
+    saveScoutingEntry,
+    updateScoutingEntryIgnoreForStats,
+    updateScoutingEntryWithCorrection,
+  } = await vite.ssrLoadModule('/src/core/db/database.ts');
   database = db;
   const { configureStrategySnapshotBuilder } = await vite.ssrLoadModule('/src/core/lib/strategySnapshotCache.ts');
   configureStrategySnapshotBuilder(() => ({}));
@@ -154,6 +160,294 @@ try {
 
   const filler = Array.from({ length: 100 }, (_, index) =>
     change(index + 2, 'match-scouting-entry', `filler-${index}`, matchScoutingPayload(`filler-${index}`)));
+  const reopen = () => {
+    const reopened = new MemoryStorage();
+    reopened.values = new Map(window.localStorage.values);
+    installBrowserTestEnvironment(reopened);
+  };
+  for (const split of [false, true]) {
+    await test(
+      'offline correction before cleanup and repair ' + (split ? 'across pages' : 'on one page'),
+      async t => {
+        t.after(() => db.scoutingData.clear());
+        const id = split ? 'split-repair' : 'one-page-repair';
+        const original = matchScoutingPayload(id);
+        const corrected = {
+          ...original,
+          isCorrected: true,
+          correctionCount: 1,
+          comments: 'Offline',
+        };
+        const history = [change(1, 'match-scouting-entry', id, original)];
+        const { adapter, datasetId } = scenario(history);
+        await syncScoutingEntries(adapter);
+        await saveScoutingEntry(corrected);
+        // Reopen from the persisted queue without retaining a JS reference to the edit.
+        reopen();
+        if (split) history.push(...filler.slice(0, 99));
+        history.push(change(history.length + 1, 'match-scouting-entry', id, null, true));
+        history.push({
+          ...change(history.length + 1, 'match-scouting-entry', id, original),
+          authoritativeReplacement: { kind: 'restore', sourceId: 'browser-repair-test' },
+        });
+        const reviews = new Map();
+        let lost = true;
+        adapter.submitRestoreEdit = async (_, device, proposal) => {
+          reviews.set(proposal.submissionId, proposal.payload);
+          if (lost) {
+            lost = false;
+            throw new Error('Review response lost');
+          }
+        };
+        await assert.rejects(syncScoutingEntries(adapter), /Review response lost/);
+        assert.equal(loadSyncCursor(datasetId), 1);
+        await syncScoutingEntries(adapter);
+        await syncScoutingEntries(adapter);
+        assert.equal(loadSyncCursor(datasetId), history.length);
+        assert.deepEqual(await db.scoutingData.get(id), original);
+        assert.deepEqual([...reviews.values()], [corrected]);
+        assert.deepEqual(canonicalDocumentQueue.list({ datasetId }), []);
+        assert.equal(loadPreservedEdits(datasetId, 'reader')[0].restored.id, id);
+      }
+    );
+  }
+  const { submitMatchData } = await vite.ssrLoadModule('/src/core/lib/submitMatch.ts');
+  for (const kind of ['retry', 'correction', 'rescout', 'requeued', 'legacy']) {
+    await test('cleanup, reload and pull with ' + kind + ' data', async t => {
+      t.after(() => db.scoutingData.clear());
+      const id = '2026miket::qm1::3314::red';
+      const original = matchScoutingPayload(id);
+      const history = [change(1, 'match-scouting-entry', id, original)];
+      const { adapter, datasetId } = scenario(history);
+      const proposals = [];
+      adapter.submitRestoreEdit = async (_, device, edit) => proposals.push(edit);
+      await syncScoutingEntries(adapter);
+      history.push(change(2, 'match-scouting-entry', id, null, true));
+      if (kind === 'rescout' || kind === 'requeued') await syncScoutingEntries(adapter);
+      if (kind === 'rescout') {
+        assert.ok(
+          await submitMatchData({
+            inputs: {
+              eventKey: '2026miket',
+              matchNumber: '1',
+              matchType: 'qm',
+              selectTeam: '3314',
+              alliance: 'red',
+              scoutName: 'Reader',
+              startPosition: [true],
+            },
+            noShow: true,
+          })
+        );
+      } else if (kind === 'retry' || kind === 'requeued') {
+        enqueueScoutingEntryUpsert(original);
+      } else {
+        await saveScoutingEntry({
+          ...original,
+          comments: 'Unseen edit',
+          timestamp: Date.now() + 100000,
+        });
+        if (kind === 'legacy') {
+          const { CANONICAL_DOCUMENT_QUEUE_STORAGE_KEY: key } =
+            await load('canonicalDocumentQueue');
+          const queue = JSON.parse(localStorage.getItem(key));
+          delete queue.items[0].writeToken;
+          localStorage.setItem(key, JSON.stringify(queue));
+        }
+      }
+      reopen();
+      if (kind === 'rescout') {
+        // Replay the same deletion, as when widening event scope after saving.
+        const { resetSyncCursor } = await load('remoteSyncCursor');
+        resetSyncCursor(datasetId);
+      }
+      const uploads = [];
+      adapter.pushDocuments = async input => {
+        const [candidate] = input.documents;
+        uploads.push(candidate);
+        // Even a requeued copy that missed the cleanup page must be handled on commit.
+        if (candidate.rescoutAfterRevision !== 2)
+          return { committed: [], cursor: 2, blockedByCleanup: [history[1].document] };
+        history.push(change(3, 'match-scouting-entry', id, candidate.payload));
+        return { committed: [history[2].document], cursor: 3 };
+      };
+      await syncScoutingEntries(adapter);
+      assert.equal(uploads[0]?.rescoutAfterRevision, kind === 'rescout' ? 2 : undefined);
+      assert.equal(history.length, kind === 'rescout' ? 3 : 2);
+      assert.equal(proposals.length, ['correction', 'legacy'].includes(kind) ? 1 : 0);
+      assert.equal(canonicalDocumentQueue.list({ datasetId }).length, 0);
+      const saved = await db.scoutingData.get(id);
+      if (kind === 'rescout') assert.equal(saved.noShow, true);
+      else assert.equal(saved, undefined);
+    });
+  }
+  const { reconcileCanonicalDocumentCandidate } = await load('canonicalDocumentReconciliation');
+  // Change an unsent rescout, then let the real commit decision handle it.
+  // Only edits made on this device to the rescout itself keep its authority.
+  for (const [kind, accepted] of [
+    ['ignore toggle', true],
+    ['correction', true],
+    ['ignore toggle after a lost response', true],
+    ['import', false],
+    ['ignore toggle before another cleanup', false],
+  ]) {
+    await test('unsent rescout followed by ' + kind, async t => {
+      t.after(() => db.scoutingData.clear());
+      const id = '2026miket::qm1::3314::red';
+      const history = [
+        change(1, 'match-scouting-entry', id, matchScoutingPayload(id)),
+        change(2, 'match-scouting-entry', id, null, true),
+      ];
+      const { adapter, datasetId } = scenario(history);
+      const proposals = [];
+      adapter.submitRestoreEdit = async (_, device, edit) => proposals.push(edit);
+      let loseResponse = kind.endsWith('lost response');
+      adapter.pushDocuments = async input => {
+        const [candidate] = input.documents;
+        const existing = history.at(-1).document;
+        const decision = reconcileCanonicalDocumentCandidate(existing, candidate, input.deviceId);
+        if (decision.status === 'blocked-by-cleanup')
+          return { committed: [], blockedByCleanup: [existing], cursor: history.length };
+        assert.equal(decision.status, 'commit');
+        const row = change(history.length + 1, 'match-scouting-entry', id, candidate.payload);
+        row.document.updatedByDeviceId = input.deviceId;
+        history.push(row);
+        if (loseResponse) {
+          loseResponse = false;
+          throw new Error('Upload response lost');
+        }
+        return { committed: [row.document], cursor: row.cursor };
+      };
+      await syncScoutingEntries(adapter);
+      assert.ok(
+        await submitMatchData({
+          inputs: {
+            eventKey: '2026miket',
+            matchNumber: '1',
+            matchType: 'qm',
+            selectTeam: '3314',
+            alliance: 'red',
+            scoutName: 'Reader',
+            startPosition: [true],
+          },
+          noShow: true,
+        })
+      );
+      if (loseResponse)
+        await assert.rejects(syncScoutingEntries(adapter), /Upload response lost/);
+      const rescout = await db.scoutingData.get(id);
+      if (kind === 'correction')
+        await updateScoutingEntryWithCorrection(id, { ...rescout, comments: 'Fixed' }, 'typo', 'Lead');
+      else if (kind === 'import')
+        await saveScoutingEntry({ ...matchScoutingPayload(id), comments: 'Imported' });
+      else await updateScoutingEntryIgnoreForStats(id, true);
+      const edited = await db.scoutingData.get(id);
+      if (kind.endsWith('another cleanup'))
+        history.push(change(3, 'match-scouting-entry', id, null, true));
+      reopen();
+      await syncScoutingEntries(adapter);
+      await syncScoutingEntries(adapter);
+      const live = history.at(-1).document;
+      assert.equal(live.tombstone, !accepted);
+      if (accepted) assert.deepEqual(live.payload, edited);
+      assert.deepEqual(await db.scoutingData.get(id), accepted ? edited : undefined);
+      assert.deepEqual(proposals.map(row => row.payload), accepted ? [] : [edited]);
+      assert.deepEqual(canonicalDocumentQueue.list({ datasetId }), []);
+    });
+  }
+  await test('failed preservation leaves the queued correction and cursor recoverable', async t => {
+    t.after(() => db.scoutingData.clear());
+    const id = 'storage-retry';
+    const local = matchScoutingPayload(id, { comments: 'Unsynced' });
+    const { adapter, datasetId } = scenario([change(1, 'match-scouting-entry', id, null, true)]);
+    await saveScoutingEntry(local);
+    const before = canonicalDocumentQueue.list({ datasetId });
+    const storage = window.localStorage;
+    const save = storage.setItem.bind(storage);
+    storage.setItem = (key, value) => {
+      if (key.includes('.restoreEdits.')) throw new Error('No storage left');
+      save(key, value);
+    };
+    try {
+      await assert.rejects(syncScoutingEntries(adapter), /No storage left/);
+      assert.equal(loadSyncCursor(datasetId), 0);
+      assert.deepEqual(canonicalDocumentQueue.list({ datasetId }), before);
+      assert.deepEqual(await db.scoutingData.get(id), local);
+    } finally {
+      storage.setItem = save;
+    }
+    await syncScoutingEntries(adapter);
+    assert.deepEqual(
+      loadPreservedEdits(datasetId, 'reader').map(row => row.local),
+      [local]
+    );
+    assert.equal(loadSyncCursor(datasetId), 1);
+    assert.equal(await db.scoutingData.get(id), undefined);
+  });
+
+  await test('cleanup cannot acknowledge a newer edit under the same queue ID', async t => {
+    t.after(() => db.scoutingData.clear());
+    const id = 'racing-edit';
+    const { adapter, datasetId } = scenario([change(1, 'match-scouting-entry', id, null, true)]);
+    const first = matchScoutingPayload(id);
+    const newer = { ...first, comments: 'Still being edited' };
+    await saveScoutingEntry(first);
+    const onPreserve = () => enqueueScoutingEntryUpsert(newer);
+    const { preservedEditsChanged } = await load('browserRestoreEdits');
+    window.addEventListener(preservedEditsChanged, onPreserve);
+    try {
+      await assert.rejects(syncScoutingEntries(adapter), /Local work changed/);
+    } finally {
+      window.removeEventListener(preservedEditsChanged, onPreserve);
+    }
+    assert.equal(loadSyncCursor(datasetId), 0);
+    assert.deepEqual(canonicalDocumentQueue.list({ datasetId })[0].document.payload, newer);
+    await syncScoutingEntries(adapter);
+    assert.deepEqual(
+      loadPreservedEdits(datasetId, 'reader').map(row => row.local),
+      [first, newer]
+    );
+  });
+
+  await test('profile cleanup during upload saves the pending profile once for review', async () => {
+    const live = profileChange(1, { valid: true });
+    const history = [live];
+    const { adapter, datasetId, port } = scenario(history);
+    await syncScoutingEntries(adapter);
+    const edited = structuredClone(live.document.payload);
+    edited.scout.stakes = 42;
+    await port.saveLocalProfile(edited);
+    const proposed = [];
+    adapter.submitRestoreEdit = async (_, device, edit) => proposed.push(edit.payload);
+    adapter.pushDocuments = async () => {
+      const deletion = change(2, 'scout-profile', live.documentId, null, true);
+      history.push(deletion);
+      return { committed: [], blockedByCleanup: [deletion.document], cursor: 2 };
+    };
+    await syncScoutingEntries(adapter);
+    await syncScoutingEntries(adapter);
+    assert.equal(loadSyncCursor(datasetId), 2);
+    assert.equal(await port.loadProfile(live.documentId), undefined);
+    assert.deepEqual(proposed, [edited]);
+    assert.deepEqual(canonicalDocumentQueue.list({ datasetId }), []);
+  });
+  await test('a superseded profile in history cannot claim or merge the pending profile', async () => {
+    const live = profileChange(1, { valid: true });
+    const { adapter, datasetId, port } = scenario([
+      live,
+      change(2, 'scout-profile', live.documentId, null, true),
+    ]);
+    const local = structuredClone(live.document.payload);
+    local.scout.detailedCommentsCount = 3;
+    await port.saveLocalProfile(local);
+    await syncScoutingEntries(adapter);
+    assert.deepEqual(
+      loadPreservedEdits(datasetId, 'reader').map(row => row.local),
+      [local]
+    );
+    assert.equal(await port.loadProfile(live.documentId), undefined);
+    assert.equal(loadSyncCursor(datasetId), 2);
+  });
   const restoreRows = [change(1, 'match-scouting-entry', 'start', matchScoutingPayload('start')), ...filler]
     .map(row => ({ ...row, authoritativeReplacement: { kind: 'restore', sourceId: 'browser-multi' } }));
   const restored = scenario(restoreRows);

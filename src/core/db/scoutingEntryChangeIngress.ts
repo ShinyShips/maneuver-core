@@ -1,9 +1,10 @@
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
+import type { RescoutEvidence } from '@/core/sync/remoteSyncDocumentStatus';
 
 export type ScoutingEntryRecord = ScoutingEntryBase<Record<string, unknown>>;
 
 export type ScoutingEntryChange =
-  | { operation: 'upsert'; entry: ScoutingEntryRecord }
+  | { operation: 'upsert'; entry: ScoutingEntryRecord; rescout?: RescoutEvidence }
   | { operation: 'delete'; documentId: string };
 
 export interface ScoutingEntryChangeStore {
@@ -20,7 +21,7 @@ export interface ScoutingEntryChangeProjection {
 }
 
 export interface ScoutingEntryRemoteSyncOutbox {
-  enqueueUpsert(entry: ScoutingEntryRecord): void | Promise<void>;
+  enqueueUpsert(entry: ScoutingEntryRecord, rescout?: RescoutEvidence): void | Promise<void>;
   discard(documentId: string): void | Promise<void>;
 }
 
@@ -80,8 +81,9 @@ export function createScoutingEntryChangeIngress(
       for (const entry of deletedEntries) {
         await options.outbox.discard(entry.id);
       }
-      for (const entry of upserts) {
-        await options.outbox.enqueueUpsert(entry);
+      for (const change of normalizedChanges) {
+        if (change.operation === 'upsert')
+          await options.outbox.enqueueUpsert(change.entry, change.rescout);
       }
     }
 

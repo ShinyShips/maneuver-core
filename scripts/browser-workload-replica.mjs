@@ -33,12 +33,15 @@ export function applyRemoteScoutingEntryChanges(changes) {
     else applyRemoteScoutingEntryIfNewer(change.entry);
   }
 }
-export function preserveBrowserRestoreEdit() {
+export const sameQueuedWrite = (left, right) => left === right;
+export async function applyPreservingPendingEdit(connection, document, cursor, apply) {
   if (current().queue.length) throw new Error('Workload expects drained queues before restore.');
-  return [];
+  await apply();
+  return true;
 }
 export function submitPreservedEdits() {}
 export function markRemoteSyncDocumentsSynced() {}
+export function rememberAppliedDocument() {}
 export function preservePostRejoinRecoveryData() {}
 export function disconnectRemoteSyncDeviceIfRevoked() {}
 export function getScoutProfileSyncPort() {

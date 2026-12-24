@@ -6,6 +6,7 @@
  */
 
 import { db, saveScoutingEntry } from '@/core/db/database';
+import { captureMatchRescout } from '@/core/sync/remoteSyncDocumentStatus';
 import { isSubstantiveComment } from '@/core/lib/commentValidation';
 import { clearScoutingLocalStorage } from '@/core/lib/utils';
 import { toast } from 'sonner';
@@ -128,6 +129,7 @@ export async function submitMatchData({
     // Build match key
     const { matchKey, numericMatch } = buildMatchKey(inputs.matchType || 'qm', inputs.matchNumber);
     const entryId = `${inputs.eventKey}::${matchKey}::${inputs.selectTeam}::${inputs.alliance}`;
+    const rescout = captureMatchRescout(entryId);
     const existingEntry = await db.scoutingData.get(entryId);
 
     // For no-show, skip data collection and submit minimal entry
@@ -150,7 +152,7 @@ export async function submitMatchData({
         },
       };
 
-      await saveScoutingEntry(entry as never);
+      await saveScoutingEntry(entry as never, rescout);
 
       try {
         await maybeRecordCommentAchievement(existingEntry?.comments);
@@ -200,7 +202,7 @@ export async function submitMatchData({
     };
 
     // Save to database
-    await saveScoutingEntry(scoutingEntry as never);
+    await saveScoutingEntry(scoutingEntry as never, rescout);
 
     try {
       await maybeRecordCommentAchievement(existingEntry?.comments);

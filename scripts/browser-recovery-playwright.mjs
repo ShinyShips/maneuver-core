@@ -23,7 +23,18 @@ Object.assign(process.env, {
 const server = await createServer({
   configFile: false,
   envDir: resolve('node_modules/.vite/recovery-test-env'),
-  plugins: [tailwindcss()],
+  plugins: [
+    tailwindcss(),
+    {
+      name: 'isolated-replica',
+      configureServer(vite) {
+        vite.middlewares.use('/replica', (_request, response) => {
+          response.setHeader('Content-Type', 'text/html');
+          response.end('<!doctype html><title>Replica</title>');
+        });
+      },
+    },
+  ],
   esbuild: { jsx: 'automatic' },
   resolve: { alias: { '@/game': resolve('src/game-template'), '@': resolve('src') } },
   server: {
@@ -41,6 +52,46 @@ const server = await createServer({
 try {
   assert.equal(server.config.env.VITE_FIREBASE_PROJECT_ID, projectId);
   await server.listen();
+  const replicaBrowser = await chromium.launch();
+  try {
+    const replica = await replicaBrowser.newPage({ serviceWorkers: 'block' });
+    await replica.goto('http://' + host + ':14173/replica');
+    const run = method =>
+      replica.evaluate(async name => {
+        let timeout;
+        try {
+          return await Promise.race([
+            import('/scripts/browser-reconciliation-replica.mjs').then(steps => steps[name]()),
+            new Promise((_, reject) => {
+              timeout = setTimeout(() => reject(new Error('Replica timed out in ' + name)), 60000);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timeout);
+        }
+      }, method);
+    assert.equal(await run('queueCorrection'), 1);
+    await replica.reload();
+    await assert.rejects(run('loseReviewResponse'), /Lost browser review response/);
+    await replica.reload();
+    assert.deepEqual(await run('queueRescout'), {
+      local: 'Original',
+      reviews: ['Offline'],
+      queued: 1,
+    });
+    await replica.reload();
+    assert.deepEqual(await run('checkRescout'), {
+      noShow: true,
+      revision: 5,
+      reviews: 1,
+      queued: 0,
+    });
+    console.log(
+      'IndexedDB correction, cleanup, repair, lost response and rescout across reloads passed.'
+    );
+  } finally {
+    await replicaBrowser.close();
+  }
   const { makeBackup, serializeBackup, parseBackup } = await server.ssrLoadModule(
     '/src/core/sync/browserBackup.ts'
   );
@@ -184,7 +235,19 @@ try {
       await replace.click();
       await page.getByText(/Restore completed/).waitFor();
       const final = await download('Download backup');
-      assert.equal(final.data.snapshot.cursor, first.data.snapshot.cursor + 4);
+      assert.equal(safety.data.snapshot.cursor, first.data.snapshot.cursor + 1);
+      assert.equal(
+        final.data.snapshot.cursor,
+        safety.data.snapshot.cursor + 1,
+        'repair publishes only the deleted report'
+      );
+      const before = new Map(first.data.snapshot.documents.map(row => [row.documentId, row]));
+      for (const row of final.data.snapshot.documents) {
+        const removed = safety.data.snapshot.documents.find(
+          d => d.documentId === row.documentId
+        ).tombstone;
+        assert.equal(row.revision, before.get(row.documentId).revision + (removed ? 2 : 0));
+      }
       const reset = page.getByRole('button', { name: /Disconnect all devices from Mustangs/ });
       await expect(reset).toBeDisabled();
       await page.getByLabel('Type the team space name to disconnect everyone').fill(name);
