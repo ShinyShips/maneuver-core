@@ -100,7 +100,9 @@ export async function syncScoutingEntries(
       connection, adapter, initialPullResult.cursor, assertCurrentScope
     );
     assertCurrentScope();
-    const pushedScoutProfileCount = await pushQueuedScoutProfiles(connection, adapter);
+    const pushedScoutProfileCount = await pushQueuedScoutProfiles(
+      connection, adapter, assertCurrentScope
+    );
     assertCurrentScope();
     const pushedCount = entries.count + pushedScoutProfileCount;
     // Only advance past our own validated, applied change. A gap, a concurrent
@@ -215,19 +217,37 @@ async function pushMatchBatch(
 
 async function pushQueuedScoutProfiles(
   connection: RemoteSyncConnection,
-  adapter: JoinedDatasetClient
+  adapter: JoinedDatasetClient,
+  assertCurrentScope: () => void
+): Promise<number> {
+  const list = () =>
+    canonicalDocumentQueue.list({
+      datasetId: connection.datasetId,
+      deviceId: connection.deviceId,
+      documentType: 'scout-profile',
+    }) as ScoutProfileQueueItem[];
+
+  // Profiles share the match limit: one transaction can only check a few documents.
+  const snapshot = list();
+  let count = 0;
+  for (let offset = 0; offset < snapshot.length; offset += MATCH_UPLOAD_BATCH_SIZE) {
+    assertCurrentScope();
+    const batch = snapshot.slice(offset, offset + MATCH_UPLOAD_BATCH_SIZE);
+    if (offset > 0) {
+      const current = new Map(list().map(item => [item.id, item]));
+      if (batch.some(item => !sameQueuedWrite(current.get(item.id), item))) break;
+    }
+    count += await pushScoutProfileBatch(connection, adapter, batch);
+  }
+  return count;
+}
+
+async function pushScoutProfileBatch(
+  connection: RemoteSyncConnection,
+  adapter: JoinedDatasetClient,
+  queueItems: ScoutProfileQueueItem[]
 ): Promise<number> {
   const scoutProfiles = getScoutProfileSyncPort();
-  const queueItems = canonicalDocumentQueue.list({
-    datasetId: connection.datasetId,
-    deviceId: connection.deviceId,
-    documentType: 'scout-profile',
-  }) as ScoutProfileQueueItem[];
-
-  if (queueItems.length === 0) {
-    return 0;
-  }
-
   const queuedProfiles = (
     await Promise.all(
       queueItems.map(async item => ({

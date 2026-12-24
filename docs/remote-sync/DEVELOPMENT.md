@@ -64,6 +64,15 @@ report whose `rescoutAfterRevision` names the current deletion. The device recor
 the scout submits the match, never at upload time. "Ignore for stats" and corrections keep the evidence
 of an unsent rescout. Imports do not. Anything else returns in `blockedByCleanup`.
 
+The published change carries the same revision, and `firestore.rules` rejects any member write that
+replaces a deletion without it. Deploy the Rules before an app build that sends this field, or
+rescouts of deleted matches will be denied. A member can read the deletion revision, so this stops
+late, retried and outdated uploads, not a member who deliberately scouts the match again.
+
+Rules also match `scopeKey` to the report's event and a plain ASCII scout name to its profile ID.
+They cannot loop over lists or apply Unicode normalization. Clients validate every name, prediction
+and achievement, and stop syncing at an invalid record until a lead deletes or repairs it.
+
 `browserRestoreEdits.ts` saves a pending edit for review before a deletion or replacement is applied,
 and acknowledges only the queued version it handled. `browserRestore.ts` compares every change since
 the first safety backup before it stages a version. Publishing a version switches one pointer in a

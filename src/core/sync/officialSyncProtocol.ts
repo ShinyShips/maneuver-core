@@ -884,9 +884,12 @@ export class OfficialSyncProtocol {
       nextCursor += 1;
       workingDocuments.set(documentKey, committedDocument);
       documentsToWrite.push(committedDocument);
-      changesToAppend.push(
-        createCanonicalSyncChange(input.datasetId, nextCursor, committedDocument, updatedAt)
-      );
+      changesToAppend.push({
+        ...createCanonicalSyncChange(input.datasetId, nextCursor, committedDocument, updatedAt),
+        ...(existingDocument?.tombstone
+          ? { rescoutAfterRevision: existingDocument.revision }
+          : {}),
+      });
       committed.push(committedDocument);
     }
 

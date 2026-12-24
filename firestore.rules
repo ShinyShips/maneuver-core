@@ -263,6 +263,11 @@ service cloud.firestore {
       ));
     }
 
+    // Scoped devices pull by scopeKey, so it must name the event inside the report.
+    function scopeMatchesEvent(data) {
+      return data.scopeKey == data.payload.eventKey.trim().lower();
+    }
+
     function validMatchPayload(data) {
       let payload = data.payload;
       return payload.keys().hasAll([
@@ -277,6 +282,7 @@ service cloud.firestore {
         && payload.allianceColor in ['red', 'blue']
         && payload.scoutName is string
         && payload.eventKey is string && payload.eventKey.size() > 0
+        && scopeMatchesEvent(data)
         && payload.gameData is map
         && payload.timestamp is number
         && (!('comments' in payload) || payload.comments is string)
@@ -298,6 +304,7 @@ service cloud.firestore {
         && payload.teamNumber is int && payload.teamNumber > 0
         && data.documentId == data.scopeKey + ':' + string(payload.teamNumber)
         && payload.eventKey is string && payload.eventKey.size() > 0
+        && scopeMatchesEvent(data)
         && payload.scoutName is string
         && payload.timestamp is number
         && payload.gameData is map
@@ -306,6 +313,13 @@ service cloud.firestore {
         && (!('drivetrain' in payload) || payload.drivetrain is string)
         && (!('programmingLanguage' in payload) || payload.programmingLanguage is string)
         && (!('notes' in payload) || payload.notes is string);
+    }
+
+    // Rules cannot apply NFKC or loop over lists. Check plain ASCII names here. Clients check
+    // every name, prediction and achievement before applying a profile.
+    function profileNameMatches(name, documentId) {
+      return !name.matches('^[ -~]*$')
+        || name.replace(' +', ' ').trim().lower() == documentId;
     }
 
     function validScoutProfilePayload(data) {
@@ -318,6 +332,7 @@ service cloud.firestore {
           'currentStreak', 'longestStreak', 'detailedCommentsCount', 'createdAt', 'lastUpdated'
         ])
         && payload.scout.name is string && payload.scout.name.size() > 0
+        && profileNameMatches(payload.scout.name, data.documentId)
         && payload.scout.stakes is number && payload.scout.stakesFromPredictions is number
         && payload.scout.totalPredictions is number && payload.scout.correctPredictions is number
         && payload.scout.currentStreak is number && payload.scout.longestStreak is number
@@ -439,7 +454,8 @@ service cloud.firestore {
     function validChange(data, datasetId, staging) {
       return data.keys().hasOnly([
           'datasetId', 'cursor', 'documentId', 'documentType', 'revision',
-          'changedAt', 'operation', 'cleanupEventId', 'authoritativeReplacement', 'document'
+          'changedAt', 'operation', 'cleanupEventId', 'authoritativeReplacement',
+          'rescoutAfterRevision', 'document'
         ])
         && data.datasetId == datasetId
         && data.cursor is int
@@ -454,6 +470,12 @@ service cloud.firestore {
         && data.operation in ['upsert', 'tombstone']
         && (!('cleanupEventId' in data) || data.cleanupEventId is string)
         && validAuthoritativeReplacement(datasetId, data, staging)
+        // The paired document is exactly one revision newer than the deletion it replaces.
+        && (!('rescoutAfterRevision' in data) || (
+          data.documentType == 'match-scouting-entry' && data.operation == 'upsert'
+          && !('authoritativeReplacement' in data)
+          && data.rescoutAfterRevision == data.revision - 1
+        ))
         // Member writes must exactly match the paired canonical document, whose
         // write rule validates its payload once. Server-local standalone history
         // writes still need the full validation here.
@@ -551,6 +573,15 @@ service cloud.firestore {
         && !exists(changePath(datasetId, data.lastChangeCursor))
         && existsAfter(changePath(datasetId, data.lastChangeCursor))
         && canonicalMatchesChange(data, change);
+    }
+
+    // A late or outdated upload cannot undo a deletion. The change must name the exact
+    // deletion it replaces, or carry a reviewed replacement that its own rule verifies.
+    function mayReplaceDeletion(datasetId, before, after) {
+      let change = getAfter(changePath(datasetId, after.lastChangeCursor)).data;
+      return !before.tombstone || after.tombstone
+        || 'authoritativeReplacement' in change
+        || ('rescoutAfterRevision' in change && before.scopeKey == after.scopeKey);
     }
 
     function changeIsPublishedAtomically(datasetId, changeId, data) {
@@ -1275,7 +1306,9 @@ service cloud.firestore {
           && ((sameVersion(datasetId,id)
             && request.resource.data.revision == (resource == null ? 1 : resource.data.revision + 1)
             && (isServerLocal() || (memberOwnsCanonicalWrite(datasetId, request.resource.data)
-              && canonicalIsPublishedAtomically(datasetId, request.resource.data))))
+              && canonicalIsPublishedAtomically(datasetId, request.resource.data)
+              && (resource == null
+                || mayReplaceDeletion(datasetId, resource.data, request.resource.data)))))
             || (resource == null && staging()
               && getAfter(/databases/$(database)/documents/datasets/$(datasetId)/versions/$(id)/document_changes/$(request.resource.data.lastChangeCursor)).data.document == request.resource.data));
       }
@@ -1314,6 +1347,7 @@ service cloud.firestore {
           || (
             memberOwnsCanonicalWrite(datasetId, request.resource.data)
             && canonicalIsPublishedAtomically(datasetId, request.resource.data)
+            && mayReplaceDeletion(datasetId, resource.data, request.resource.data)
           )
         );
       allow delete: if isServerLocal();

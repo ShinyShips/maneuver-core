@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { deleteApp, getApp, getApps } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
+import { doc, getFirestore, runTransaction } from 'firebase/firestore';
 import { createServer } from 'vite';
 import { matchScoutingPayload } from './remote-sync-document-fixtures.mjs';
 
@@ -619,6 +620,46 @@ try {
       rescoutAfterRevision: removed.cleanedDocuments[0].revision,
     };
     const send = () => scout.pushDocuments({ datasetId, deviceId, documents: [rescout] });
+    // A restored space has its own Rules path. A raw write must not undo the deletion there.
+    const { version, cursor: liveCursor } = await restarted.read(datasetId);
+    assert.ok(version, 'this check needs a restored space');
+    const firestore = getFirestore(getApp('scout'));
+    const base = ['datasets', datasetId, 'versions', version];
+    const rawReplacement = evidence =>
+      runTransaction(firestore, async transaction => {
+        const reference = doc(firestore, ...base, 'documents', 'match-scouting-entry_' + id);
+        const deleted = (await transaction.get(reference)).data();
+        const cursor = liveCursor + 1;
+        const document = {
+          ...deleted,
+          revision: deleted.revision + 1,
+          updatedAt: Date.now(),
+          updatedByDeviceId: deviceId,
+          tombstone: false,
+          payload: rescout.payload,
+          lastChangeCursor: cursor,
+        };
+        transaction.set(reference, document);
+        transaction.set(doc(firestore, ...base, 'document_changes', String(cursor)), {
+          datasetId,
+          cursor,
+          documentId: id,
+          documentType: document.documentType,
+          revision: document.revision,
+          changedAt: document.updatedAt,
+          operation: 'upsert',
+          ...evidence,
+          document,
+        });
+        transaction.set(
+          doc(firestore, 'datasets', datasetId, 'metadata', 'cursor'),
+          { currentCursor: cursor },
+          { merge: true }
+        );
+      });
+    for (const evidence of [{}, { rescoutAfterRevision: rescout.rescoutAfterRevision - 1 }])
+      await assert.rejects(() => rawReplacement(evidence), { code: 'permission-denied' });
+    assert.equal((await current(id)).tombstone, true);
     await pull(removed.cursor - 1);
     const accepted = await send();
     assert.equal((await current(id)).payload.comments, 'Fresh match');

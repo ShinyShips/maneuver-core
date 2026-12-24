@@ -12,9 +12,11 @@ interface AppliedDocument {
   payloadDigest?: string;
 }
 
+const APPLIED_STORAGE_PREFIX = 'maneuver.remoteSync.applied.';
+
 function appliedKey({ datasetId, deviceId }: RemoteSyncConnection, target: Target) {
   return (
-    'maneuver.remoteSync.applied.' +
+    APPLIED_STORAGE_PREFIX +
     JSON.stringify([datasetId, deviceId, target.documentType, target.documentId])
   );
 }
@@ -98,6 +100,60 @@ export function captureMatchRescout(documentId: string): MatchRescout | undefine
 
 export function isRemoteSyncDocumentKnownSynced(datasetId: string, documentId: string): boolean {
   return loadSyncedDocumentIds(datasetId).has(documentId);
+}
+
+export interface LocalCopyHistory {
+  /** Received from, or sent to, a different team space. */
+  sharedElsewhere: boolean;
+  /** This space already has this exact content, or no evidence shows that it changed. */
+  alreadyShared: boolean;
+}
+
+/** Read the saved sync history once, across every space and device identity in this browser. */
+export function createLocalCopyHistory(datasetId: string) {
+  const elsewhere = new Set<string>();
+  const synced = loadSyncedDocumentIds(datasetId);
+  const digests = new Map<string, Set<string>>();
+  const statusId = (documentType: unknown, documentId: unknown) =>
+    documentType === 'scout-profile' ? `scout-profile:${documentId}` : String(documentId);
+  const storage = window.localStorage;
+  const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index) ?? '');
+  for (const key of keys) {
+    if (key.startsWith(STATUS_STORAGE_PREFIX + '.')) {
+      const id = key.slice(STATUS_STORAGE_PREFIX.length + 1);
+      if (id !== datasetId) loadSyncedDocumentIds(id).forEach(value => elsewhere.add(value));
+    } else if (key.startsWith(APPLIED_STORAGE_PREFIX)) {
+      let parts: unknown;
+      try {
+        parts = JSON.parse(key.slice(APPLIED_STORAGE_PREFIX.length));
+      } catch {
+        continue;
+      }
+      if (!Array.isArray(parts)) continue;
+      const [appliedDatasetId, , documentType, documentId] = parts;
+      const id = statusId(documentType, documentId);
+      if (appliedDatasetId !== datasetId) {
+        elsewhere.add(id);
+        continue;
+      }
+      const digest = appliedDocument(key)?.payloadDigest;
+      if (digest) digests.set(id, (digests.get(id) ?? new Set()).add(digest));
+    }
+  }
+
+  return async ({
+    documentType,
+    documentId,
+    payload,
+  }: Target & { payload: unknown }): Promise<LocalCopyHistory> => {
+    const id = statusId(documentType, documentId);
+    const known = digests.get(id);
+    const matches = !!known?.has((await payloadDigest(payload)) ?? '');
+    return {
+      sharedElsewhere: elsewhere.has(id),
+      alreadyShared: matches || (synced.has(id) && !known),
+    };
+  };
 }
 
 export function markRemoteSyncDocumentsSynced(datasetId: string, documentIds: string[]): void {

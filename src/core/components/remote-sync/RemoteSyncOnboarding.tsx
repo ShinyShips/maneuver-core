@@ -288,6 +288,11 @@ export default function RemoteSyncOnboarding() {
                   </Alert>
                 )}
 
+                <p className="text-sm text-muted-foreground">
+                  Joining shares the scout profiles on this device and its unsent reports for these
+                  events. Records from another team space stay on this device.
+                </p>
+
                 <Button
                   type="button"
                   disabled={isAttaching}

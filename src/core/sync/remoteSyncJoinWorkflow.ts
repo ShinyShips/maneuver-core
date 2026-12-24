@@ -15,6 +15,8 @@ import { createScoutRemoteSyncClientForConnection } from './remoteSyncClientFact
 import type { DatasetJoinInvitation } from './supportedRemoteSyncBackend';
 import type { DatasetAdmissionClient } from './types';
 import { preservePostRejoinRecoveryData } from './rejoinRecoveryPreparation';
+import { canonicalDocumentQueue } from './canonicalDocumentQueue';
+import { collectLocalWorkForJoin } from './joinLocalWork';
 
 export interface JoinArtifactReview {
   datasetId: string;
@@ -131,7 +133,19 @@ export async function joinTeamDataset(
     joinedAt: identity.joinedAt,
   };
   await preservePostRejoinRecoveryData(admittedConnection);
-  const scopeChange = await applyEventSyncScopeChangePlan(plan, admittedConnection);
+  // Queue before saving the connection, so closing the app cannot separate the two.
+  const localWork = await collectLocalWorkForJoin(admittedConnection);
+  let scopeChange: EventSyncScopeChangeResult;
+  try {
+    canonicalDocumentQueue.enqueueAll(localWork);
+    scopeChange = await applyEventSyncScopeChangePlan(plan, admittedConnection);
+  } catch (error) {
+    canonicalDocumentQueue.discardDevice(
+      admittedConnection.datasetId,
+      admittedConnection.deviceId
+    );
+    throw error;
+  }
 
   return {
     status: 'joined',

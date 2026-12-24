@@ -61,6 +61,7 @@ import {
   createInMemoryScoutProfileSyncPort,
   type InMemoryScoutProfileSyncPort,
 } from '@/core/sync/testing/inMemoryScoutProfileSyncPort';
+import { MATCH_UPLOAD_BATCH_SIZE } from '@/core/sync/matchUpload';
 
 const browserStores = new Map<string, MemoryStorage>();
 const scoutProfilePorts = new Map<string, InMemoryScoutProfileSyncPort>();
@@ -1309,6 +1310,33 @@ async function runContract(): Promise<void> {
     0,
     'a missing local Scout profile is acknowledged while deliverable profiles still sync'
   );
+
+  // A season of scouts must not share one transaction, which Firestore would reject.
+  for (let index = 0; index < MATCH_UPLOAD_BATCH_SIZE * 2 + 1; index += 1) {
+    const name = 'Season Scout ' + index;
+    await requireActiveScoutProfilePort().saveLocalProfile({
+      scout: { ...incomingScoutProfile.scout, name },
+      predictions: [],
+      achievements: [],
+    });
+  }
+  const profileBatches: number[] = [];
+  await syncScoutingEntries(
+    new Proxy(adapter, {
+      get(target, property) {
+        if (property === 'pushDocuments') {
+          return (input: Parameters<typeof adapter.pushDocuments>[0]) => {
+            profileBatches.push(input.documents.length);
+            return target.pushDocuments(input);
+          };
+        }
+        const value = Reflect.get(target, property);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    })
+  );
+  assert.deepEqual(profileBatches, [MATCH_UPLOAD_BATCH_SIZE, MATCH_UPLOAD_BATCH_SIZE, 1]);
+  assert.equal(canonicalDocumentQueue.list({ documentType: 'scout-profile' }).length, 0);
 
   await requireActiveScoutProfilePort().saveLocalProfile(incomingScoutProfile);
   await syncScoutingEntries(adapter);

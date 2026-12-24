@@ -28,6 +28,8 @@ export interface CanonicalSyncChange<TPayload = unknown> {
     | { kind: 'restore'; sourceId: string }
     | { kind: 'restore-review'; sourceId: string; entryId: string }
     | { kind: 'rejoin-review'; sourceId: string; entryId: string };
+  /** The deletion revision that a newly scouted match replaced. The backend verifies it. */
+  rescoutAfterRevision?: number;
   document: CanonicalSyncDocument<TPayload>;
 }
 

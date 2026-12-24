@@ -9,7 +9,17 @@ import {
   __getRemoteSyncOnboardingEntries,
   __setRemoteSyncOnboardingEntries,
 } from '@/core/db/database';
-import { loadRemoteSyncConnection } from '@/core/sync/remoteSyncConnection';
+import {
+  clearRemoteSyncConnection,
+  loadRemoteSyncConnection,
+} from '@/core/sync/remoteSyncConnection';
+import { canonicalDocumentQueue } from '@/core/sync/canonicalDocumentQueue';
+import {
+  markRemoteSyncDocumentsSynced,
+  rememberAppliedDocument,
+} from '@/core/sync/remoteSyncDocumentStatus';
+import { configureScoutProfileSyncPort } from '@/core/sync/scoutProfileSyncPort';
+import { createInMemoryScoutProfileSyncPort } from '@/core/sync/testing/inMemoryScoutProfileSyncPort';
 import { configureSupportedRemoteSyncBackend } from '@/core/sync/supportedRemoteSyncBackend';
 import { firebaseSupportedRemoteSyncBackend } from '@/core/sync/firebase/firebaseSupportedBackend';
 import { createFirebaseBackendConnection } from '@/core/sync/firebase/firebaseArtifactCodec';
@@ -215,3 +225,158 @@ assert.doesNotMatch(
   /Open invite file|Scan your team’s QR code|Check invite/,
   'joined devices render the joined workspace instead of onboarding controls'
 );
+
+// Joining shares work this device already has, but never another space's records.
+storage.clear();
+const match = (id: string, input: object = {}) => ({
+  id,
+  eventKey: '2026miket',
+  matchKey: 'qm1',
+  matchNumber: 1,
+  teamNumber: 3314,
+  allianceColor: 'red' as const,
+  scoutName: 'Ann Lee',
+  timestamp: 100,
+  gameData: {},
+  ...input,
+});
+const profile = (name: string) => ({
+  scout: {
+    name,
+    stakes: 0,
+    stakesFromPredictions: 0,
+    totalPredictions: 0,
+    correctPredictions: 0,
+    currentStreak: 0,
+    longestStreak: 0,
+    detailedCommentsCount: 0,
+    createdAt: 1,
+    lastUpdated: 1,
+  },
+  predictions: [],
+  achievements: [],
+});
+const profiles = createInMemoryScoutProfileSyncPort();
+const releaseProfiles = configureScoutProfileSyncPort(profiles);
+await profiles.saveLocalProfile(profile('Ann Lee'));
+await profiles.saveLocalProfile(profile('Other Team Scout'));
+const admission = {
+  async joinDataset(input: { datasetId: string; deviceId: string; deviceDisplayName: string }) {
+    return {
+      datasetId: input.datasetId,
+      deviceId: input.deviceId,
+      displayName: input.deviceDisplayName,
+      joinedAt: 200,
+    };
+  },
+};
+const join = (eventKeys: string[] | undefined = ['2026miket'], client = admission) =>
+  joinTeamDataset(
+    { rawArtifact: artifact, deviceDefaults: { deviceDisplayName: 'Tablet', eventKeys } },
+    client
+  );
+const queued = () =>
+  canonicalDocumentQueue
+    .list({ datasetId: 'dataset-3314', deviceId: loadRemoteSyncConnection()?.deviceId })
+    .map(item => item.documentId)
+    .sort();
+
+const otherSpace = { ...cleanupConnection, datasetId: 'other-space', deviceId: 'other-device' };
+markRemoteSyncDocumentsSynced('other-space', ['other-synced', 'scout-profile:other team scout']);
+await rememberAppliedDocument(otherSpace, {
+  datasetId: 'other-space',
+  documentId: 'other-edited',
+  documentType: 'match-scouting-entry',
+  scopeKey: '2026miket',
+  revision: 1,
+  updatedAt: 1,
+  updatedByDeviceId: 'other-device',
+  tombstone: false,
+  payload: match('other-edited'),
+});
+const otherPending = match('other-pending');
+canonicalDocumentQueue.enqueue({
+  datasetId: 'other-space',
+  deviceId: 'other-device',
+  documentId: otherPending.id,
+  documentType: 'match-scouting-entry',
+  operation: 'upsert',
+  document: {
+    documentId: otherPending.id,
+    documentType: 'match-scouting-entry',
+    scopeKey: '2026miket',
+    tombstone: false,
+    payload: otherPending,
+  },
+});
+__setRemoteSyncOnboardingEntries([
+  match('before-join', { comments: undefined }),
+  match('other-synced'),
+  match('other-edited', { comments: 'edited' }),
+  otherPending,
+  ...(localEntries as ReturnType<typeof match>[]),
+]);
+await assert.rejects(() => join(undefined, rejectingAdmission), /revoked/);
+assert.deepEqual(queued(), [], 'a rejected join queues nothing');
+assert.equal((await join()).status, 'joined');
+assert.deepEqual(
+  queued(),
+  ['ann lee', 'before-join'],
+  'joining queues valid local work and leaves records from another space alone'
+);
+assert.equal(canonicalDocumentQueue.list({ datasetId: 'other-space' }).length, 1);
+
+// Rejoining the same space sends only work that changed while disconnected.
+const joined = loadRemoteSyncConnection()!;
+canonicalDocumentQueue.discardDevice(joined.datasetId, joined.deviceId);
+for (const id of ['before-join', 'edited-offline']) {
+  markRemoteSyncDocumentsSynced(joined.datasetId, [id]);
+  await rememberAppliedDocument(joined, {
+    datasetId: joined.datasetId,
+    documentId: id,
+    documentType: 'match-scouting-entry',
+    scopeKey: '2026miket',
+    revision: 1,
+    updatedAt: 1,
+    updatedByDeviceId: joined.deviceId,
+    tombstone: false,
+    payload: match(id),
+  });
+}
+markRemoteSyncDocumentsSynced(joined.datasetId, ['no-fingerprint', 'scout-profile:ann lee']);
+clearRemoteSyncConnection();
+__setRemoteSyncOnboardingEntries([
+  match('before-join'),
+  match('edited-offline', { comments: 'changed' }),
+  match('no-fingerprint'),
+  match('new-offline'),
+]);
+await join();
+assert.notEqual(loadRemoteSyncConnection()!.deviceId, joined.deviceId);
+assert.deepEqual(queued(), ['edited-offline', 'new-offline']);
+
+// Work held for a reviewer after a revocation must not upload as ordinary work.
+storage.clear();
+storage.setItem(
+  'maneuver.remoteSync.rejoinRecoveryContext',
+  JSON.stringify({
+    datasetId: 'another-revoked-space',
+    revokedDeviceId: 'old',
+    detectedAt: 1,
+    queuedDocuments: [
+      {
+        documentId: 'held',
+        documentType: 'match-scouting-entry',
+        scopeKey: '2026miket',
+        tombstone: false,
+        payload: match('held'),
+      },
+    ],
+    queuedScoutNames: [],
+  })
+);
+__setRemoteSyncOnboardingEntries([match('held'), match('free')]);
+await join();
+assert.ok(!queued().includes('held'));
+assert.ok(queued().includes('free'));
+releaseProfiles();

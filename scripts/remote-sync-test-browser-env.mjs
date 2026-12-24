@@ -16,6 +16,14 @@ export class MemoryStorage {
   clear() {
     this.values.clear();
   }
+
+  get length() {
+    return this.values.size;
+  }
+
+  key(index) {
+    return [...this.values.keys()][index] ?? null;
+  }
 }
 
 export function installBrowserTestEnvironment(

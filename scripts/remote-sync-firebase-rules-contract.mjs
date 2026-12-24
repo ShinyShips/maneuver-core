@@ -1383,6 +1383,9 @@ try {
   const poisonedProfile = (await getDoc(profileReference)).data();
   const { assertCanonicalDocumentPayload } = await vite.ssrLoadModule(
     '/src/core/sync/canonicalDocumentValidation.ts');
+  const { normalizeScoutProfileName } = await vite.ssrLoadModule(
+    '/src/core/sync/canonicalDocumentIdentity.ts');
+  const { MATCH_UPLOAD_BATCH_SIZE } = await vite.ssrLoadModule('/src/core/sync/matchUpload.ts');
   assert.throws(() => assertCanonicalDocumentPayload(poisonedProfile), /prediction 0 must be an object/u);
   await cleanupScout.client.cleanupCanonicalDocuments({
     datasetId: dataset.datasetId, deviceId: cleanupIdentity.deviceId,
@@ -1479,6 +1482,106 @@ try {
     assert.doesNotThrow(() => assertCanonicalDocumentPayload(history.changes[1].document));
     console.log(`Provider ${kind} admission and null-payload cleanup passed.`);
   }
+
+  // Raw SDK callers cannot bypass event scope, profile identity or cleanup.
+  const rawRevision = (documentReference, input) => publishRawCanonicalRevision({
+    firestore: cleanupScout.firestore, datasetId: dataset.datasetId,
+    deviceId: cleanupIdentity.deviceId, documentReference, revisionDelta: 1, ...input,
+  });
+  const documentReferenceFor = (documentType, documentId) => doc(
+    cleanupScout.firestore, 'datasets', dataset.datasetId, 'documents', documentType + '_' + documentId
+  );
+  const pushAsCleanupScout = documents => cleanupScout.client.pushDocuments({
+    datasetId: dataset.datasetId, deviceId: cleanupIdentity.deviceId, documents,
+  });
+  const boundaryMatch = {
+    documentId: 'rules-boundary-match', documentType: 'match-scouting-entry',
+    scopeKey: '2026test', tombstone: false,
+    payload: matchScoutingPayload('rules-boundary-match', { eventKey: '2026test' }),
+  };
+  const boundaryPit = {
+    documentId: '2026test:3314', documentType: 'pit-scouting-entry',
+    scopeKey: '2026test', tombstone: false,
+    payload: { id: 'pit-3314', teamNumber: 3314, eventKey: '2026test', scoutName: 'Scout',
+      timestamp: 1, gameData: {} },
+  };
+  await pushAsCleanupScout([boundaryMatch, boundaryPit]);
+  for (const { documentType, documentId, payload } of [boundaryMatch, boundaryPit]) {
+    const reference = documentReferenceFor(documentType, documentId);
+    await assertPermissionDenied(() => rawRevision(reference, {
+      payloadOverride: { ...payload, eventKey: '2026other' },
+    }));
+    await rawRevision(reference, { payloadOverride: { ...payload, eventKey: ' 2026TEST ' } });
+  }
+
+  const profileFor = name => ({ ...validProfilePayload, scout: { ...validProfilePayload.scout, name } });
+  const boundaryProfiles = ['Ann  Lee', 'Zoë Ångström', 'Ｆｕｌｌ Width'];
+  await pushAsCleanupScout(boundaryProfiles.map(name => ({
+    documentId: normalizeScoutProfileName(name), documentType: 'scout-profile', tombstone: false,
+    payload: profileFor(name),
+  })));
+  await assertPermissionDenied(() => rawRevision(documentReferenceFor('scout-profile', 'ann lee'), {
+    payloadOverride: profileFor('Bob'),
+  }));
+  await rawRevision(documentReferenceFor('scout-profile', 'ann lee'), {
+    payloadOverride: profileFor(' ANN  Lee '),
+  });
+
+  const boundaryTargets = [
+    { documentType: 'match-scouting-entry', documentId: boundaryMatch.documentId },
+    { documentType: 'scout-profile', documentId: 'ann lee' },
+  ];
+  const { cleanedDocuments } = await cleanupScout.client.cleanupCanonicalDocuments({
+    datasetId: dataset.datasetId, deviceId: cleanupIdentity.deviceId, targets: boundaryTargets,
+    reason: 'verify that raw uploads cannot undo a deletion',
+  });
+  const deletedMatch = documentReferenceFor('match-scouting-entry', boundaryMatch.documentId);
+  const deletedRevision = cleanedDocuments[0].revision;
+  for (const rescoutAfterRevision of [undefined, deletedRevision - 1, deletedRevision + 1])
+    await assertPermissionDenied(() => rawRevision(deletedMatch, {
+      payloadOverride: boundaryMatch.payload, rescoutAfterRevision,
+    }));
+  await assertPermissionDenied(() => rawRevision(deletedMatch, {
+    payloadOverride: { ...boundaryMatch.payload, eventKey: '2026other' },
+    scopeKeyOverride: '2026other', rescoutAfterRevision: deletedRevision,
+  }));
+  await assertPermissionDenied(() => rawRevision(documentReferenceFor('scout-profile', 'ann lee'), {
+    payloadOverride: profileFor('Ann Lee'), rescoutAfterRevision: cleanedDocuments[1].revision,
+  }));
+  assert.equal((await getDoc(deletedMatch)).data().tombstone, true);
+  const rescouted = await pushAsCleanupScout([
+    { ...boundaryMatch, rescoutAfterRevision: deletedRevision },
+  ]);
+  assert.equal(rescouted.committed[0].revision, deletedRevision + 1);
+  const rescoutHistory = await cleanupScout.client.pullChanges({
+    datasetId: dataset.datasetId, deviceId: cleanupIdentity.deviceId,
+    afterCursor: rescouted.cursor - 1,
+  });
+  assert.equal(rescoutHistory.changes[0].rescoutAfterRevision, deletedRevision,
+    'the shared history names the deletion that was replaced');
+  await assertPermissionDenied(() => rawRevision(documentReferenceFor('match-scouting-entry', nonJsonDocumentId), {
+    payloadOverride: nonJsonPayload,
+  }));
+
+  // The largest rescout batch must still fit the Rules evaluation limits.
+  const maximumBatch = Array.from({ length: MATCH_UPLOAD_BATCH_SIZE }, (_, index) => ({
+    ...boundaryMatch, documentId: 'rescout-batch-' + index,
+    payload: { ...boundaryMatch.payload, id: 'rescout-batch-' + index },
+  }));
+  await pushAsCleanupScout(maximumBatch);
+  const cleanedBatch = await cleanupScout.client.cleanupCanonicalDocuments({
+    datasetId: dataset.datasetId, deviceId: cleanupIdentity.deviceId,
+    targets: maximumBatch.map(({ documentType, documentId }) => ({ documentType, documentId })),
+    reason: 'verify the largest rescout batch',
+  });
+  const rescoutedBatch = await pushAsCleanupScout(maximumBatch.map((document, index) => ({
+    ...document, rescoutAfterRevision: cleanedBatch.cleanedDocuments[index].revision,
+  })));
+  assert.equal(rescoutedBatch.committed.length, MATCH_UPLOAD_BATCH_SIZE);
+  await pushAsCleanupScout(Array.from({ length: MATCH_UPLOAD_BATCH_SIZE }, (_, index) => ({
+    documentId: 'batch scout ' + index, documentType: 'scout-profile', tombstone: false,
+    payload: profileFor('Batch Scout ' + index),
+  })));
 
   await assertPermissionDenied(() => getDoc(doc(ordinaryScout.firestore, ...invitePath)));
   await assertPermissionDenied(() =>
@@ -1853,6 +1956,8 @@ async function publishRawCanonicalRevision({
   comment,
   authoritativeReplacement,
   payloadOverride,
+  scopeKeyOverride,
+  rescoutAfterRevision,
   reviewEntryReference,
 }) {
   const cursorReference = doc(firestore, 'datasets', datasetId, 'metadata', 'cursor');
@@ -1871,6 +1976,7 @@ async function publishRawCanonicalRevision({
       updatedByDeviceId: deviceId,
       tombstone: false,
       payload: payloadOverride ?? { ...currentDocument.payload, comments: comment },
+      ...(scopeKeyOverride === undefined ? {} : { scopeKey: scopeKeyOverride }),
       lastChangeCursor: nextCursor,
     };
     transaction.set(documentReference, nextDocument);
@@ -1885,6 +1991,7 @@ async function publishRawCanonicalRevision({
         changedAt,
         operation: 'upsert',
         ...(authoritativeReplacement ? { authoritativeReplacement } : {}),
+        ...(rescoutAfterRevision === undefined ? {} : { rescoutAfterRevision }),
         document: nextDocument,
       }
     );

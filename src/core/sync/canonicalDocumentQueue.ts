@@ -97,6 +97,8 @@ export interface CreateCanonicalDocumentQueueOptions {
 
 export interface CanonicalDocumentQueue {
   enqueue(intent: CanonicalDocumentQueueIntent): CanonicalDocumentQueueItem;
+  /** Save every intent in one write, or none if the browser's storage is full. */
+  enqueueAll(intents: readonly CanonicalDocumentQueueIntent[]): CanonicalDocumentQueueItem[];
   list(filter?: CanonicalDocumentQueueFilter): CanonicalDocumentQueueItem[];
   markAttempted(itemIds: readonly string[]): void;
   acknowledge(itemIds: readonly string[]): void;
@@ -159,21 +161,28 @@ export function createCanonicalDocumentQueue(
     return state;
   };
 
+  const enqueueAll: CanonicalDocumentQueue['enqueueAll'] = intents => {
+    if (!intents.length) return [];
+    const state = load();
+    const items = intents.map(
+      intent =>
+        ({
+          ...intent,
+          id: createQueueItemId(intent),
+          writeToken: crypto.randomUUID(),
+          queuedAt: now(),
+          attempts: 0,
+        }) as CanonicalDocumentQueueItem
+    );
+    state.items = mergeItems([...state.items, ...items]);
+    state.health = { ...state.health, state: 'offline', pendingWrites: state.items.length };
+    save(state, true);
+    return items;
+  };
+
   return {
-    enqueue(intent) {
-      const state = load();
-      const item: CanonicalDocumentQueueItem = {
-        ...intent,
-        id: createQueueItemId(intent),
-        writeToken: crypto.randomUUID(),
-        queuedAt: now(),
-        attempts: 0,
-      } as CanonicalDocumentQueueItem;
-      state.items = mergeItems([...state.items, item]);
-      state.health = { ...state.health, state: 'offline', pendingWrites: state.items.length };
-      save(state, true);
-      return item;
-    },
+    enqueue: intent => enqueueAll([intent])[0]!,
+    enqueueAll,
     list(filter = {}) {
       return load().items.filter(
         item =>

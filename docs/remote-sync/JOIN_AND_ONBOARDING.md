@@ -47,6 +47,8 @@ After joining:
 
 - scouting stays local-first;
 - in-scope local changes enter the durable Remote sync queue;
+- scout profiles and unsent reports already on the device are queued too. Records from another team
+  space, records waiting for a rejoin review and incomplete records stay on the device;
 - while the app is open, the shared Remote sync runtime performs initial catch-up and responds to
   queued writes, reconnects, connection changes, and return to the foreground;
 - **Sync now** requests an immediate attempt;
