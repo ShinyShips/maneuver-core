@@ -10,7 +10,8 @@ concurrency:
 
 jobs:
   pr-lane:
-    runs-on: ubuntu-latest
+    # Playwright must support this image. Check before moving to a newer one.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     steps:
