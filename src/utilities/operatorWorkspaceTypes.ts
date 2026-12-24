@@ -77,28 +77,6 @@ export interface OperatorRejoinPreview {
   entries: OperatorRejoinPreviewEntry[];
 }
 
-export interface LocalRecoveryAgentStatus {
-  state: 'checking' | 'connected' | 'disconnected';
-  endpoint?: string;
-  message?: string;
-}
-
-export interface OperatorSnapshotSummary {
-  snapshotId: string;
-  label: string;
-  createdAt: number;
-  documentCount: number;
-}
-
-export interface ImportedOperatorSnapshot {
-  snapshotId: string;
-  fileName: string;
-  datasetId: string;
-  datasetName: string;
-  createdAt: number;
-  documentCount: number;
-}
-
 export interface OperatorDatasetWorkspaceState {
   ownedDatasets: OwnedTeamDatasetSummary[];
   selectedOwnedDatasetId: string;
@@ -122,18 +100,6 @@ export interface OperatorDatasetWorkspaceState {
   rejoinBatches: OperatorRejoinBatchSummary[];
   selectedRejoinBatchId: string;
   rejoinPreview: OperatorRejoinPreview | null;
-  recoveryAgent: LocalRecoveryAgentStatus;
-  recoveryAgentEndpoint: string;
-  recoveryAgentToken: string;
-  recoveryAgentNonce: string;
-  snapshotLabel: string;
-  snapshots: OperatorSnapshotSummary[];
-  importedSnapshot: ImportedOperatorSnapshot | null;
-  restoreConfirmation: string;
-  restoreReason: string;
-  emergencyRestoreRequired: boolean;
-  emergencyRestoreAcknowledged: boolean;
-  emergencyRestoreFailureMessage?: string;
   busyAction?: string;
   status?: string;
   error?: string;
@@ -147,7 +113,7 @@ export interface OperatorRecoveryDecision {
 
 export interface OperatorDatasetWorkspaceActions {
   onSelectedOwnedDatasetIdChange(datasetId: string): void;
-  onReopenDataset(): void;
+  onRetryOpenDataset(): void;
   onRefreshHealth(): void;
   onCopyJoinArtifact(kind: 'current' | 'replacement'): void;
   onDownloadJoinArtifact(kind: 'current' | 'replacement'): void;
@@ -174,38 +140,4 @@ export interface OperatorDatasetWorkspaceActions {
   onSelectedRejoinBatchIdChange(batchId: string): void;
   onReviewRejoinEntries(decisions: OperatorRecoveryDecision[]): void;
   onReconsiderHeldRejoinEntry(entryId: string): void;
-  onRecoveryAgentEndpointChange(endpoint: string): void;
-  onRecoveryAgentTokenChange(token: string): void;
-  onRecoveryAgentNonceChange(nonce: string): void;
-  onConnectRecoveryAgent(): void;
-  onRefreshRecoveryAgentStatus(): void;
-  onRefreshSnapshots(): void;
-  onSnapshotLabelChange(label: string): void;
-  onCreateSnapshot(): void;
-  onDownloadSnapshot(snapshotId: string): void;
-  onImportSnapshot(file: File): void;
-  onRestoreConfirmationChange(value: string): void;
-  onRestoreReasonChange(value: string): void;
-  onEmergencyRestoreAcknowledgedChange(acknowledged: boolean): void;
-  onRestoreImportedSnapshot(): void;
 }
-
-export type OperatorSnapshotRecoveryState = Pick<
-  OperatorDatasetWorkspaceState,
-  | 'recoveryAgent'
-  | 'recoveryAgentEndpoint'
-  | 'recoveryAgentToken'
-  | 'recoveryAgentNonce'
-  | 'snapshotLabel'
-  | 'snapshots'
-  | 'importedSnapshot'
-  | 'restoreConfirmation'
-  | 'restoreReason'
-  | 'emergencyRestoreRequired'
-  | 'emergencyRestoreAcknowledged'
-  | 'emergencyRestoreFailureMessage'
->;
-export type OperatorDatasetState = Omit<
-  OperatorDatasetWorkspaceState,
-  keyof OperatorSnapshotRecoveryState
->;

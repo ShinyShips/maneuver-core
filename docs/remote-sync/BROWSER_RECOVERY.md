@@ -1,8 +1,7 @@
 # Browser backup and restore
 
 Space owners can back up, restore and copy a team space from **Manage Sync**. This works in
-the browser and needs no extra software. The [Recovery agent](OPERATIONS.md#start-the-loopback-recovery-agent)
-is optional.
+the browser and needs no extra software.
 
 | Task | Who can do it | Where |
 | --- | --- | --- |
@@ -103,7 +102,7 @@ the new invite, because old invites, devices and permissions do not transfer.
 If the import stops partway, choose **Check unfinished imports** to resume it with the original
 file or discard it.
 
-## Quotas and file formats
+## Quotas
 
 A full restore or import writes about two Firestore documents per record. A 10,000-record copy
 used 20,005 writes in testing, more than the
@@ -111,6 +110,3 @@ used 20,005 writes in testing, more than the
 where one deleted match is the only difference takes four writes. If the quota runs out, keep
 scouting offline and retry later. See the
 [measurements](DEVELOPMENT.md#scale-measurements-december-2026).
-
-Browser backups and Recovery agent snapshots are different formats. Restore each file with the
-tool that created it.

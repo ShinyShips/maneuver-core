@@ -10,7 +10,6 @@ import type {
 } from '@/core/sync';
 import {
   createFirebaseBackendConnection,
-  createFirebaseRecoveryDeploymentFingerprint,
   createFirebaseUtilitiesBackend,
   getFirebaseRemoteSyncConfigFromEnv,
   type RemoteSyncFirebaseProjectConfig,
@@ -38,7 +37,6 @@ export interface RemoteSyncUtilitiesBinding {
   transportLabel: string;
   authEmulatorEnabled: boolean;
   supportedBackendConnection: SupportedBackendConnection;
-  getRecoveryDeploymentFingerprint(): Promise<string>;
   operator: DatasetOperatorClient;
   versions?: ReturnType<typeof createFirebaseUtilitiesBackend>['versions'];
   ownerAccess?: ReturnType<typeof createFirebaseUtilitiesBackend>['ownerAccess'];
@@ -92,7 +90,6 @@ export function createRemoteSyncUtilitiesBinding(
       : 'Hosted',
     authEmulatorEnabled: config.authEmulator !== undefined,
     supportedBackendConnection,
-    getRecoveryDeploymentFingerprint: () => createFirebaseRecoveryDeploymentFingerprint(config),
     operator: utilitiesBackend.operator,
     versions: utilitiesBackend.versions,
     ownerAccess: utilitiesBackend.ownerAccess,

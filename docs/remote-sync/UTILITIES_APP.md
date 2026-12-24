@@ -3,16 +3,14 @@
 Open **Data Actions → Remote Sync → Manage Sync** (`/remote-sync/manage`). Switch back
 to **My Device** to scout. The two views use separate sign-ins in the same app.
 
-Manage Sync composes three distinct authorities:
+Manage Sync works with two levels of access:
 
-- a signed-in, non-anonymous Firebase operator creates and reopens owned datasets and manages join
+- a signed-in, non-anonymous Firebase operator creates and opens owned datasets and manages join
   access;
 - the owner manages data, backs up and restores the space, disconnects devices, and can grant a joined
-  device permission to delete shared records, disconnect devices, download backups and review recovery data;
-- an optional team-run loopback Recovery agent archives Portable snapshots and restores from them.
+  device permission to delete shared records, disconnect devices, download backups and review recovery data.
 
-Maneuver hosts none of these services. The team owns the Firebase project and, if it uses one, the
-Recovery agent workstation.
+Maneuver does not host your data. The team owns the Firebase project.
 
 ## Sign in as an operator
 
@@ -21,11 +19,11 @@ Recovery agent workstation.
 2. For a hosted project, sign in with the team-managed Google account that owns the dataset.
 3. For local development, sign in with an Auth-emulator email/password account or create a
    disposable emulator account.
-4. Confirm Manage Sync shows a non-anonymous operator session before creating or reopening a dataset.
+4. Confirm Manage Sync shows a non-anonymous operator session before creating or opening a dataset.
 
 Manage Sync Auth and scout Auth use separately named Firebase apps. Signing into Manage Sync never
 signs the scouting app in as the operator. Sign out when operator work is complete; in-memory
-artifacts and Recovery-agent secrets are cleared. Device permissions remain in effect.
+invites and permission codes are cleared. Device permissions remain in effect.
 
 ## Create a team space
 
@@ -38,16 +36,16 @@ artifacts and Recovery-agent secrets are cleared. Device permissions remain in e
 Dataset creation binds ownership to the current Firebase operator UID. It does not create a
 Maneuver-hosted account or join a scouting device.
 
-## Reopen an owned dataset and inspect health
+## Open an owned dataset and inspect health
 
-After signing in, choose **Already have a team space? Find your invite**. Select the team
-space and tap **Open team space**. Changing the selection closes the previous space.
+If you own one team space, it opens when you sign in. If you own several, pick one under **Your team
+spaces** to open it. Picking another closes the first. If a space can't be opened, choose **Try again**.
 
 Use **Refresh status** to check shared records and joined devices before making changes.
 
-Sign in with the owner's account on any device. Choose **Open team space** and **Show
-invite QR code**. Manage Sync checks the saved invite against its active credential before
-showing it. Refreshing or signing out does not replace it.
+Sign in with the owner's account on any device and choose **Show invite details**. Manage Sync
+checks the saved invite against its active credential before showing it. Refreshing or signing out
+does not replace it.
 
 Spaces created before owner invite storage may have only a hash. A downloaded invite
 still works while active. Choose **Make a new invite** once to save a replacement to the
@@ -73,7 +71,7 @@ To issue access:
 If the dataset has no active credential, as after a fresh migration, the action creates its first
 one. If it has one, the action revokes that credential and creates a replacement. More than one
 active credential is treated as an inconsistent state that must be investigated. Issuance works
-after reopening because Manage Sync queries credential metadata; it does not need or reveal an old
+after signing in again because Manage Sync queries credential metadata; it does not need or reveal an old
 secret. Rotation leaves existing memberships connected. Direct Firestore edits are not supported.
 
 ## Device permissions
@@ -86,25 +84,6 @@ to grant a trusted device access or remove its permission without disconnecting 
 
 Open the team space and use **Backup & Restore**. To copy a backup into a new space, choose **Create
 from backup** before opening one. Follow the [browser backup and restore guide](BROWSER_RECOVERY.md).
-
-## Connect the Recovery agent (optional)
-
-The **Back up or restore team data** section needs the Recovery agent. Skip it unless your team archives
-Portable snapshots on a workstation.
-
-Start the process using the [operations runbook](OPERATIONS.md). It prints:
-
-- an endpoint in the exact form `http://127.0.0.1:<port>`;
-- a bearer token;
-- a nonce.
-
-Paste all three into the Recovery-agent panel and connect. The agent's allowed origin must exactly
-match the Manage Sync page origin, including scheme and port but excluding the path. Token and nonce
-fields are masked, remain memory-only, and are not echoed in status or error messages. Stop the
-agent when the session is over.
-
-Portable snapshots and restoring from them stay disabled until the loopback connection is healthy.
-There is no remote Maneuver endpoint to substitute.
 
 ## Canonical cleanup
 
@@ -149,39 +128,3 @@ Choosing the submitted value is an explicit replacement: joined devices apply th
 version even over newer local corrections or queued versions. Ordinary smart merge does not gain
 this replacement behavior. Larger device submissions are divided automatically into review groups
 of up to five entries, and failed submissions retain retry progress without duplicating groups.
-
-## Create and download Portable snapshots
-
-With the Recovery agent connected, enter a useful label and create a snapshot. Manage Sync can
-list and download completed snapshots from the agent's durable local archive, including snapshots
-created before the current process started. Snapshot payloads remain in the configured local
-directory; Firestore stores only their attributed Backup events, and Rules deny browser access to
-snapshot storage. Pending local archive receipts are reconciled after an agent restart before they
-become listable.
-
-## Import and restore a snapshot
-
-These steps are for Portable snapshots made by the Recovery agent. Before restore:
-
-1. import and inspect the file's dataset ID, display name, and document count;
-2. for an existing target, reopen it and confirm its dataset ID matches the snapshot;
-3. for a fresh target, leave no dataset active and start the Recovery agent with
-   `MANEUVER_RECOVERY_RESTORE_OWNER_UID` set to the intended target operator;
-4. read the Destructive restore warning;
-5. type the exact active-dataset or snapshot dataset name.
-
-Each restore request repeats the dataset-ID and exact-name checks. The Recovery agent first attempts
-a Pre-restore safety snapshot when an existing target would be replaced. If that fails, the request
-stops and Manage Sync reveals a separate Emergency override acknowledgement. Only a later
-acknowledged retry may proceed. The opaque override token stays inside the recovery port and cannot
-bypass identity checks. It expires after five minutes, is consumed before restore publication, and
-is bound to the exact snapshot, current state, recovery principal, typed name, and reason. A fresh
-target has no prior dataset to snapshot.
-
-An existing dataset preserves its current Firebase owner UID. After a fresh restore, Manage Sync
-refreshes the owned list and reopens the dataset only when the signed-in operator matches the
-configured target UID; otherwise that target owner must sign in. See
-[Restore into a fresh Firebase deployment](OPERATIONS.md#restore-into-a-fresh-firebase-deployment).
-
-Do not pre-authorize an Emergency override. Investigate the snapshot-store failure unless recovery
-is genuinely urgent.

@@ -1,7 +1,7 @@
-import type { OperatorDatasetState, OperatorJoinArtifact } from './operatorWorkspaceTypes';
+import type { OperatorDatasetWorkspaceState, OperatorJoinArtifact } from './operatorWorkspaceTypes';
 
 export type OperatorDatasetProjection = Pick<
-  OperatorDatasetState,
+  OperatorDatasetWorkspaceState,
   | 'activeDataset'
   | 'joinedDevices'
   | 'health'
@@ -29,7 +29,7 @@ type OperatorDatasetTransition =
       replacementJoinArtifact: OperatorJoinArtifact;
     };
 
-export function createInitialOperatorDatasetWorkspaceState(): OperatorDatasetState {
+export function createInitialOperatorDatasetWorkspaceState(): OperatorDatasetWorkspaceState {
   return {
     ownedDatasets: [],
     selectedOwnedDatasetId: '',
@@ -55,9 +55,9 @@ export function createInitialOperatorDatasetWorkspaceState(): OperatorDatasetSta
 
 /** Apply successful lifecycle changes together with the drafts and authority they invalidate. */
 export function transitionOperatorDatasetWorkspace(
-  current: OperatorDatasetState,
+  current: OperatorDatasetWorkspaceState,
   transition: OperatorDatasetTransition
-): OperatorDatasetState {
+): OperatorDatasetWorkspaceState {
   switch (transition.type) {
     case 'dataset-opened':
       return {

@@ -1,5 +1,6 @@
 import { deleteApp, getApp, getApps, initializeApp } from 'firebase/app';
 import { matchScoutingPayload } from './remote-sync-document-fixtures.mjs';
+import { createInMemorySnapshotStore } from './in-memory-snapshot-store.mjs';
 import {
   initializeApp as initializeAdminApp,
   deleteApp as deleteAdminApp,
@@ -78,9 +79,6 @@ if (useEmulator) {
       createFirebaseScoutRemoteSyncClient,
       createFirebaseServerLocalRecoveryClient,
     } = await vite.ssrLoadModule('/src/core/sync/firebase/firebaseRemoteSyncAdapter.ts');
-    const { createFileServerLocalSnapshotStore } = await vite.ssrLoadModule(
-      '/src/core/sync/firebase/fileServerLocalSnapshotStore.ts'
-    );
     const config = {
       firebase: {
         projectId,
@@ -108,9 +106,9 @@ if (useEmulator) {
       )
     ).user;
     operatorUserUid = operatorUser.uid;
-    const snapshotStorePath = path.join(tmpdir(), 'maneuver-remote-sync-smoke', projectId);
+    const snapshotStore = createInMemorySnapshotStore();
     const serverAdapter = createFirebaseServerLocalRecoveryClient(config, {
-      snapshotStore: createFileServerLocalSnapshotStore(snapshotStorePath),
+      snapshotStore,
       restoreOwnerUid: operatorUser.uid,
     });
     adminApp = initializeAdminApp({ projectId }, `remote-sync-smoke-admin-${Date.now()}`);
@@ -166,7 +164,7 @@ if (useEmulator) {
     if ('createPortableDatasetSnapshotServerLocal' in browserAdapter) {
       throw new Error('The Firebase scout client exposed Server-local recovery authority.');
     }
-    updateSmokeStage('durable snapshot creation and discovery');
+    updateSmokeStage('snapshot creation and discovery');
     const portableSnapshot = await serverAdapter.createPortableDatasetSnapshotServerLocal({
       datasetId: dataset.datasetId,
       actorDeviceId: 'server-local-smoke',
@@ -187,7 +185,7 @@ if (useEmulator) {
       throw new Error('Portable Firebase snapshot was not durably retrievable.');
     }
     const restartedServerAdapter = createFirebaseServerLocalRecoveryClient(config, {
-      snapshotStore: createFileServerLocalSnapshotStore(snapshotStorePath),
+      snapshotStore,
     });
     const snapshotAfterRestart = await restartedServerAdapter.getPortableDatasetSnapshotServerLocal(
       dataset.datasetId,

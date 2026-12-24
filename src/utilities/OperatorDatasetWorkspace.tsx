@@ -17,7 +17,6 @@ import { OperatorSelect } from './OperatorSelect';
 import { OperatorDatasetAccessPanel } from './OperatorDatasetAccessPanel';
 import { OperatorDatasetMaintenancePanel } from './OperatorDatasetMaintenancePanel';
 import { OperatorRejoinRecoveryPanel } from './OperatorRejoinRecoveryPanel';
-import { OperatorSnapshotRecoveryPanel } from './OperatorSnapshotRecoveryPanel';
 import type {
   OperatorDatasetWorkspaceActions,
   OperatorDatasetWorkspaceState,
@@ -25,8 +24,6 @@ import type {
 
 export type {
   ActiveTeamDatasetSummary,
-  ImportedOperatorSnapshot,
-  LocalRecoveryAgentStatus,
   OperatorDatasetHealth,
   OperatorCleanupAuthorityState,
   OperatorCleanupProvisioningArtifact,
@@ -38,7 +35,6 @@ export type {
   OperatorRejoinBatchSummary,
   OperatorRejoinPreview,
   OperatorRejoinPreviewEntry,
-  OperatorSnapshotSummary,
   OwnedTeamDatasetSummary,
 } from './operatorWorkspaceTypes';
 
@@ -64,7 +60,6 @@ export function OperatorDatasetWorkspace({
       : workspace;
   const busy = Boolean(state.busyAction);
   const openPermissions = useRef<() => void>(null);
-  const openBackup = useRef<() => void>(null);
 
   return (
     <section
@@ -105,7 +100,7 @@ export function OperatorDatasetWorkspace({
                 Your team spaces
               </CardTitle>
               <CardDescription>
-                Choose a space you manage. If the list is empty, create one above.
+                Choose a space to open it. If the list is empty, create one above.
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
@@ -123,14 +118,17 @@ export function OperatorDatasetWorkspace({
                   }))}
                 />
               </div>
-              <Button
-                type="button"
-                disabled={busy || !state.selectedOwnedDatasetId}
-                onClick={actions.onReopenDataset}
-              >
-                <Database />
-                {state.busyAction === 'reopen-dataset' ? 'Opening team space…' : 'Open team space'}
-              </Button>
+              {state.busyAction === 'open-dataset' && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  Opening team space…
+                </p>
+              )}
+              {!busy && state.selectedOwnedDatasetId && !state.activeDataset && (
+                <Button type="button" onClick={actions.onRetryOpenDataset}>
+                  <RefreshCw />
+                  Try again
+                </Button>
+              )}
               {state.activeDataset && (
                 <Alert role="status">
                   <AlertTitle>Now managing {state.activeDataset.displayName}</AlertTitle>
@@ -215,12 +213,10 @@ export function OperatorDatasetWorkspace({
               state={state}
               actions={actions}
               onOpenPermissions={() => openPermissions.current?.()}
-              onOpenBackup={() => openBackup.current?.()}
             />
             <OperatorRejoinRecoveryPanel state={state} actions={actions} />
           </>
         )}
-        <OperatorSnapshotRecoveryPanel state={state} actions={actions} openRef={openBackup} />
       </div>
     </section>
   );

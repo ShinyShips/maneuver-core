@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createInMemorySnapshotStore } from './in-memory-snapshot-store.mjs';
 import { matchScoutingPayload } from './remote-sync-document-fixtures.mjs';
 import { createHash } from 'node:crypto';
 import {
@@ -1708,37 +1709,7 @@ try {
   await adminAuth.setCustomUserClaims(serverUser.uid, { maneuverServerLocal: true });
   await signInWithEmailAndPassword(serverAuth, serverEmail, serverPassword);
   await serverAuth.currentUser.getIdToken(true);
-  const inMemorySnapshots = new Map();
-  const pendingSnapshotPublications = new Map();
-  const memorySnapshotStore = {
-    async stage(publication) {
-      const { snapshot, event } = publication;
-      pendingSnapshotPublications.set(`${snapshot.dataset.datasetId}:${snapshot.snapshotId}`, publication);
-      return { datasetId: snapshot.dataset.datasetId, snapshotId: snapshot.snapshotId, eventId: event.eventId };
-    },
-    async complete(receipt) {
-      const key = `${receipt.datasetId}:${receipt.snapshotId}`;
-      if (inMemorySnapshots.has(key)) return;
-      const publication = pendingSnapshotPublications.get(key);
-      assert.equal(publication.event.eventId, receipt.eventId);
-      inMemorySnapshots.set(key, publication.snapshot);
-      pendingSnapshotPublications.delete(key);
-    },
-    async listPending(datasetId) {
-      return [...pendingSnapshotPublications.values()].filter(value => value.snapshot.dataset.datasetId === datasetId);
-    },
-    async list(datasetId) {
-      return [...inMemorySnapshots.values()].filter(snapshot => snapshot.dataset.datasetId === datasetId).map(snapshot => ({
-        snapshotId: snapshot.snapshotId, snapshotLabel: snapshot.snapshotLabel,
-        createdAt: snapshot.createdAt, createdBy: snapshot.createdBy,
-        datasetId, datasetDisplayName: snapshot.dataset.displayName,
-        cursor: snapshot.cursor, documentCount: snapshot.documents.length,
-      }));
-    },
-    async get(datasetId, snapshotId) {
-      return inMemorySnapshots.get(`${datasetId}:${snapshotId}`);
-    },
-  };
+  const memorySnapshotStore = createInMemorySnapshotStore();
   const serverClient = createFirebaseServerLocalRecoveryClient(
     {
       firebase,
@@ -1776,14 +1747,14 @@ try {
   );
   assert.deepEqual(await reopenedArchiveClient.getPortableDatasetSnapshotServerLocal(dataset.datasetId, completedArchive.snapshotId), completedArchive);
   await assert.rejects(reopenedArchiveClient.getPortableDatasetSnapshotServerLocal(dataset.datasetId, pendingSnapshot.snapshotId), /identity collision/);
-  assert.equal(pendingSnapshotPublications.size, 1, 'a failed pending receipt remains retryable');
+  assert.equal(memorySnapshotStore.pending.size, 1, 'a failed pending receipt remains retryable');
   await pendingEventReference.set(pendingEvent);
   await Promise.all([
     reopenedArchiveClient.listPortableDatasetSnapshotsServerLocal(dataset.datasetId),
     reopenedArchiveClient.listPortableDatasetSnapshotsServerLocal(dataset.datasetId),
   ]);
   assert.deepEqual(await reopenedArchiveClient.getPortableDatasetSnapshotServerLocal(dataset.datasetId, pendingSnapshot.snapshotId), pendingSnapshot);
-  assert.equal(pendingSnapshotPublications.size, 0);
+  assert.equal(memorySnapshotStore.pending.size, 0);
   assert.deepEqual((await pendingEventReference.get()).data(), pendingEvent,
     'concurrent reconciliation retains exactly one matching immutable Backup event');
   const serverCanonicalReference = doc(

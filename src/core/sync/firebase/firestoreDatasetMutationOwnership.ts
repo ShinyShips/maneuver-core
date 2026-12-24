@@ -140,7 +140,7 @@ export class FirestoreDatasetMutationOwnership {
 }
 
 function leaseExpiresAt(lock: FirestoreDatasetMutationLockRecord): number {
-  // Old records predate leases. A bounded grace from acquisition lets an
-  // upgraded Recovery agent recover them without opening ordinary sync access.
+  // Old records predate leases. A bounded grace from acquisition lets a
+  // server-local client recover them without opening ordinary sync access.
   return lock.leaseExpiresAt ?? lock.acquiredAt + MUTATION_LEASE_MS;
 }

@@ -14,13 +14,9 @@ import {
 import { OperatorDatasetWorkspace } from './OperatorDatasetWorkspace';
 import { UtilitiesAccessBootstrapPanel } from './UtilitiesAccessBootstrapPanel';
 import { createBrowserUtilitiesOperatorService } from './browserUtilitiesOperatorService';
-import { createBrowserUtilitiesRecoveryAgentPort } from './browserUtilitiesRecoveryAgentPort';
 import { useOperatorDatasetWorkspaceController } from './useOperatorDatasetWorkspaceController';
 import { useUtilitiesAccessBootstrapController } from './useUtilitiesAccessBootstrapController';
-import type {
-  UtilitiesOperatorService,
-  UtilitiesRecoveryAgentPort,
-} from './utilitiesOperatorService';
+import type { UtilitiesOperatorService } from './utilitiesOperatorService';
 
 const OPERATOR_DEVICE_KEY = 'maneuver.utilities.operatorDeviceId';
 
@@ -64,18 +60,9 @@ function ConfiguredUtilitiesApp({
     () => createBrowserUtilitiesOperatorService(binding, operatorDeviceId),
     [binding, operatorDeviceId]
   );
-  const recoveryPort = useMemo(
-    () =>
-      createBrowserUtilitiesRecoveryAgentPort(binding, {
-        actorDeviceId: operatorDeviceId,
-        actorDisplayName: 'Maneuver Utilities operator',
-      }),
-    [binding, operatorDeviceId]
-  );
   const access = useUtilitiesAccessBootstrapController({
     auth: binding,
     service,
-    recoveryPort,
     operatorDeviceId,
   });
 
@@ -137,7 +124,6 @@ function ConfiguredUtilitiesApp({
               : undefined
           }
           service={service}
-          recoveryPort={recoveryPort}
           onGlobalResetAcknowledged={access.actions.onGlobalResetAcknowledged}
           onInviteReplaced={access.actions.onInviteReplaced}
         />
@@ -150,18 +136,16 @@ function OperatorWorkspaceRuntime({
   versions,
   localScout,
   service,
-  recoveryPort,
   onGlobalResetAcknowledged,
   onInviteReplaced,
 }: {
   versions?: RemoteSyncUtilitiesBinding['versions'];
   localScout?: { datasetId: string; deviceId: string };
   service: UtilitiesOperatorService;
-  recoveryPort: UtilitiesRecoveryAgentPort;
   onGlobalResetAcknowledged: UtilitiesOperatorService['acknowledgeGlobalReset'];
   onInviteReplaced(datasetId: string): void;
 }) {
-  const controller = useOperatorDatasetWorkspaceController(service, recoveryPort, {
+  const controller = useOperatorDatasetWorkspaceController(service, {
     onGlobalResetAcknowledged,
     onInviteReplaced,
   });

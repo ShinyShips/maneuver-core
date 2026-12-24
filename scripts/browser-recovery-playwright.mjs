@@ -193,7 +193,6 @@ try {
       await create.click();
       await page.getByLabel('Invite text for scouts', { exact: true }).waitFor();
       console.log(label, 'import complete');
-      await button('Open team space').click();
       await button('Backup & Restore').click();
       const first = await download('Download backup');
       console.log(label, 'backup saved');

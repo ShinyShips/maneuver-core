@@ -9,7 +9,6 @@ import type {
   CreatedOperatorDataset,
   OperatorBrowserEffects,
   UtilitiesOperatorService,
-  UtilitiesRecoveryAgentPort,
 } from './utilitiesOperatorService';
 
 export type UtilitiesOperatorAuthPort = Pick<
@@ -67,7 +66,6 @@ export interface UtilitiesAccessBootstrapController {
 export interface UtilitiesAccessBootstrapControllerOptions {
   auth: UtilitiesOperatorAuthPort;
   service: UtilitiesOperatorService;
-  recoveryPort: UtilitiesRecoveryAgentPort;
   operatorDeviceId: string;
   browserEffects?: OperatorBrowserEffects;
 }
@@ -75,7 +73,6 @@ export interface UtilitiesAccessBootstrapControllerOptions {
 export function useUtilitiesAccessBootstrapController({
   auth,
   service,
-  recoveryPort,
   operatorDeviceId,
   browserEffects = defaultOperatorBrowserEffects,
 }: UtilitiesAccessBootstrapControllerOptions): UtilitiesAccessBootstrapController {
@@ -141,7 +138,6 @@ export function useUtilitiesAccessBootstrapController({
           error: undefined,
           workspaceKey: current.workspaceKey + 1,
         }));
-        recoveryPort.clearSensitiveState();
         pendingSensitiveClear = service.clearSensitiveState().catch(() => {
           if (active && revision === observationRevision) {
             setState(current => ({
@@ -170,7 +166,7 @@ export function useUtilitiesAccessBootstrapController({
       active = false;
       unsubscribe();
     };
-  }, [auth, recoveryPort, service]);
+  }, [auth, service]);
 
   const runAuthAction = useCallback(
     async (
@@ -223,7 +219,6 @@ export function useUtilitiesAccessBootstrapController({
       status: undefined,
       workspaceKey: current.workspaceKey + 1,
     }));
-    recoveryPort.clearSensitiveState();
     try {
       await service.clearSensitiveState();
       if (!mountedRef.current || revision !== authActionRevisionRef.current) return;
@@ -247,7 +242,7 @@ export function useUtilitiesAccessBootstrapController({
         setState(current => ({ ...current, password: '', authBusy: false }));
       }
     }
-  }, [auth, recoveryPort, service]);
+  }, [auth, service]);
 
   const createDataset = useCallback(
     async (backup?: BrowserBackup, resumeImportId?: string): Promise<void> => {

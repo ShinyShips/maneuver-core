@@ -6,7 +6,6 @@ export {
 } from './firebaseRemoteSyncAdapter';
 export type { FirebaseServerLocalCapability } from './firebaseRemoteSyncAdapter';
 export { createFirebaseUtilitiesBackend } from './firebaseUtilitiesBackend';
-export { createFirebaseRecoveryDeploymentFingerprint } from './firebaseRecoveryDeploymentFingerprint';
 export type { FirebaseOperatorSession, FirebaseUtilitiesBackend } from './firebaseUtilitiesBackend';
 export type { ServerLocalSnapshotStore } from './serverLocalSnapshotStore';
 

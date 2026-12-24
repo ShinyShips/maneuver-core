@@ -131,8 +131,8 @@ export function OperatorDatasetAccessPanel({
           <CardContent className="space-y-4">
             {state.cleanupAuthority.state !== 'ready' ? (
               <p role="alert">
-                Check that the latest Maneuver rules are published in Firestore, then reopen this
-                team space.
+                Check that the latest Maneuver rules are published in Firestore, then refresh
+                this page.
               </p>
             ) : (
               <>
@@ -160,8 +160,8 @@ export function OperatorDatasetAccessPanel({
           <CardContent className="space-y-4">
             {state.joinedDevices.length === 0 ? (
               <p className="text-sm">
-                No joined devices are listed. Join this space from My Device, then reopen the team
-                space in Manage Sync.
+                No joined devices are listed. Join this space from My Device, then choose
+                Refresh status here.
               </p>
             ) : (
               <p className="text-sm">

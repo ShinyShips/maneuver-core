@@ -15,12 +15,10 @@ export function OperatorDatasetMaintenancePanel({
   state,
   actions,
   onOpenPermissions,
-  onOpenBackup,
 }: {
   state: OperatorDatasetWorkspaceState;
   actions: OperatorDatasetWorkspaceActions;
   onOpenPermissions(): void;
-  onOpenBackup(): void;
 }) {
   const datasetName = state.activeDataset?.displayName ?? 'selected dataset';
   const busy = Boolean(state.busyAction);
@@ -29,7 +27,7 @@ export function OperatorDatasetMaintenancePanel({
     state.cleanupAuthority.state === 'ready' &&
     state.cleanupAuthority.datasetId === state.activeDataset.datasetId
   );
-  const canReset = Boolean(actions.onSetDeviceAccess) || state.recoveryAgent.state === 'connected';
+  const canReset = Boolean(actions.onSetDeviceAccess);
   const globalResetReady =
     Boolean(state.activeDataset) && canReset && state.globalResetConfirmation === datasetName;
 
@@ -43,8 +41,8 @@ export function OperatorDatasetMaintenancePanel({
         {!cleanupAuthorityReady ? (
           actions.onSetDeviceAccess ? (
             <p role="alert">
-              Check that the latest Maneuver rules are published in Firestore, then reopen this team
-              space.
+              Check that the latest Maneuver rules are published in Firestore, then refresh this
+              page.
             </p>
           ) : (
             <section className="space-y-3 rounded-lg border p-4">
@@ -76,13 +74,8 @@ export function OperatorDatasetMaintenancePanel({
           <p>
             {canReset
               ? `Enter the team space name exactly as shown here — ${datasetName}`
-              : 'Connect the backup tool on this computer to enable this action.'}
+              : 'This connection can’t disconnect everyone at once.'}
           </p>
-          {!canReset && (
-            <Button type="button" variant="outline" onClick={onOpenBackup}>
-              Open backup tool settings
-            </Button>
-          )}
           <div className="grid gap-2">
             <Label htmlFor="operator-global-reset-confirmation">
               Type the team space name to disconnect everyone

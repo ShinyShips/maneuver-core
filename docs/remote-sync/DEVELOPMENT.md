@@ -11,7 +11,8 @@ all-powerful adapter:
 - `CleanupDeviceClient` — provisioned cleanup, revocation, and recovery review;
 - `ScoutRemoteSyncClient` — the scouting-side composition of the preceding client capabilities;
 - `DatasetOperatorClient` — owned dataset creation, join-credential lifecycle, and operator health;
-- `ServerLocalRecoveryClient` — trusted cleanup/reset/recovery plus Portable snapshot and restore;
+- `ServerLocalRecoveryClient` — trusted cleanup/reset/recovery plus Portable snapshot and restore. Only
+  the contracts and emulator smoke test use it;
 - `BrowserRestoreStore` in [`browserRestore.ts`](../../src/core/sync/browserRestore.ts) — owner backup
   and staged restore from the browser.
 
@@ -55,7 +56,7 @@ that omission does not select the authorization policy. Mutation-lock checks app
 
 The Manage Sync dataset controller coordinates asynchronous work; `operatorDatasetWorkspaceState.ts`
 owns the successful lifecycle transitions and the drafts or authority each transition clears.
-The browser Recovery-agent port lives separately in `browserUtilitiesRecoveryAgentPort.ts`.
+A sole owned space opens automatically; with several, selecting one opens it.
 
 ### Deletions, rescouts and restores
 
@@ -95,7 +96,7 @@ separately named apps for:
 
 - the non-anonymous Manage Sync operator;
 - anonymous scouts and Cleanup-capable devices;
-- the server-local Recovery agent.
+- `ServerLocalRecoveryClient`, which only the contracts and emulator smoke test use.
 
 Joining signs the scout in anonymously, creates a short-lived hashed-secret proof, and establishes
 membership bound to that Firebase UID. Ordinary push and pull use the persisted Auth session and
@@ -141,17 +142,6 @@ npm run dev:vite
 Open the scouting app at `/`, Remote sync at `/remote-sync`, Manage Sync at `/remote-sync/manage`, and the
 Emulator Suite UI at `http://127.0.0.1:4000`.
 
-For server-local work, set `MANEUVER_FIREBASE_AUTH_EMULATOR`,
-`MANEUVER_FIRESTORE_EMULATOR`, and `MANEUVER_RECOVERY_ALLOWED_ORIGIN`, then run:
-
-```bash
-npm run remote-sync:recovery-agent
-```
-
-Emulator recovery creates a temporary claimed Auth-emulator user and needs no production ADC.
-Hosted recovery uses ADC to mint and exchange a custom token inside the Node process. See the
-[operations runbook](OPERATIONS.md#start-the-loopback-recovery-agent).
-
 ## Verification lanes
 
 The PR lane runs unit tests, Chromium browser tests, core transfer regression and the
@@ -187,7 +177,6 @@ npm run test:core-regression
 npm run test:remote-sync
 npm run test:remote-sync:portable-recovery
 npm run test:remote-sync:concurrency
-npm run test:remote-sync:recovery-agent
 npm run test:remote-sync:utilities
 npm run test:remote-sync:profile-indexeddb
 npm run typecheck
@@ -332,7 +321,7 @@ Set `JAVA_HOME` to Java 21 or place the portable JRE under `.local-tools/temurin
 The in-memory lane covers cursor catch-up, replacement semantics, durable queue replay,
 reconciliation, scope, membership/authority, exports, cleanup, revocation, restore, and Post-rejoin
 recovery. Focused contracts also enforce capability depth, opaque supported-backend storage,
-interaction behavior, runtime ownership, and the loopback-agent protocol. The Scout-profile
+interaction behavior and runtime ownership. The Scout-profile
 IndexedDB contract runs the real Dexie adapter against fake-indexeddb, including dependent-row
 deletion, normalized identity, local-change suppression, and transaction rollback.
 
@@ -354,11 +343,11 @@ malformed document, including a restored profile, blocks the run without advanci
 discarding queued work. Replay reads the validated prefix in pages instead of retaining all
 payloads in memory; storage failures still stop the run.
 
-The emulator lanes prove actual Auth/Rules enforcement, hashed credential admission, adapter restart
-persistence, large snapshots, failed-lock repair, Destructive restore, Global reset, and migration.
+The emulator lanes prove actual Auth/Rules enforcement, hashed credential admission, large
+snapshots, failed-lock repair, Destructive restore, Global reset, and migration.
 The mutation-lock contract terminates separate owner processes after lock acquisition and after
-the first restore chunk, then verifies takeover and stale-writer fencing. Archive contracts cover
-content corruption, conflicting concurrent staging, and independent pending-event reconciliation.
+the first restore chunk, then verifies takeover and stale-writer fencing. The Rules contract
+also covers pending snapshot events that are reconciled after a restart.
 When adding coverage, assert observable outcomes through public capabilities rather than private
 collection layout or implementation call counts.
 
@@ -372,9 +361,7 @@ Before an internet-accessible deployment:
 4. enable TTL for `expiresAt` on `join_proofs` and `cleanup_proofs`;
 5. verify Manage Sync operator/scout session isolation;
 6. verify fresh join, rotation, revocation, browser backup and restore, and **Disconnect everyone** in a
-   non-production dataset;
-7. if the team uses the Recovery agent, configure a trusted workstation and protected snapshot
-   directory, then verify a snapshot and restore.
+   non-production dataset.
 
 Do not weaken snapshot, credential, Cleanup, audit-history, or server-local protections to make a
 browser flow pass.

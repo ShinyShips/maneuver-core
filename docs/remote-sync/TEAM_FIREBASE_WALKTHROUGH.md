@@ -70,8 +70,8 @@ sync before trying again.
 1. Open **Manage Sync**. If **My Device** opens first, use its **Manage Sync** shortcut.
 2. Sign in with the Google account that created the space. If this browser asks for
    Firebase settings, [connect the same project](#4-connect-maneuver) first.
-3. Choose **Already have a team space? Find your invite**. Under **Your team spaces**,
-   select your space and choose **Open team space → Show invite details**.
+3. Your team space opens by itself. If you own several, select one under **Your team
+   spaces**. Choose **Show invite details**.
 4. Show the QR code to scouts or send the invite file or text privately.
    You can reuse the same invite for multiple scouts.
 
@@ -310,8 +310,8 @@ The published rules include `owner_invites` and `join_proofs`.
 4. Ask each scout to [join on their own device](#join-as-a-scout). If you also scout,
    use **Back to Remote Sync → My Device** and open the same invite. Signing in as
    a lead doesn’t join your device as a scout.
-5. In **Manage Sync**, open the team space. Under **Team space status**, choose
-   **Refresh status** and check **Joined devices** against the number you expect.
+5. In **Manage Sync**, under **Team space status**, choose **Refresh status**
+   and check **Joined devices** against the number you expect.
 
 For the next event, [change the events on each device](#change-events). You can keep
 the same space and invite. If you used a separate space for practice, share the
@@ -320,7 +320,7 @@ competition invite and have scouts sync any outstanding work before switching.
 ## Manage team data
 
 Sign in to **Manage Sync** with the Google account that created the team space and
-open the space. You can use **Delete records or disconnect devices** right away.
+open it. You can use **Delete records or disconnect devices** right away.
 To remove a duplicate or incorrect report, choose **Browse records**. Filter by record
 type or search by team number, event, match or scout. Check the event and time to
 distinguish similar reports. Select the records you want to remove and review **Selected for
@@ -367,7 +367,7 @@ Sync leaves device permissions in place.
 ### Why are delete and disconnect controls locked?
 
 If you own the space, check your Google account and [publish the latest Firestore
-rules](#3-install-maneuvers-access-rules), then reopen the space. If you’re using
+rules](#3-install-maneuvers-access-rules), then refresh the page. If you’re using
 a scout device, tap **Sync now** and ask the owner to check your device ID and
 whether your access has expired.
 

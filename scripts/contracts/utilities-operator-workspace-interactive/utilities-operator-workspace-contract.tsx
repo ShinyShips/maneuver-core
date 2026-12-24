@@ -110,27 +110,6 @@ const initialState: OperatorDatasetWorkspaceState = {
       },
     ],
   },
-  recoveryAgent: {
-    state: 'disconnected',
-    message: 'Enter the loopback endpoint and one-time token from the team-run agent.',
-  },
-  recoveryAgentEndpoint: '',
-  recoveryAgentToken: '',
-  recoveryAgentNonce: '',
-  snapshotLabel: '',
-  snapshots: [
-    {
-      snapshotId: 'snapshot-1',
-      label: 'Before qualification 12 cleanup',
-      createdAt: 1_700_000_000_300,
-      documentCount: 40,
-    },
-  ],
-  importedSnapshot: null,
-  restoreConfirmation: '',
-  restoreReason: '',
-  emergencyRestoreRequired: false,
-  emergencyRestoreAcknowledged: false,
 };
 
 function Harness({ owner = false, scoutSpace }: { owner?: boolean; scoutSpace?: string }) {
@@ -147,8 +126,8 @@ function Harness({ owner = false, scoutSpace }: { owner?: boolean; scoutSpace?: 
       record('select-dataset', datasetId);
       setState(current => ({ ...current, selectedOwnedDatasetId: datasetId }));
     },
-    onReopenDataset() {
-      record('reopen-dataset', state.selectedOwnedDatasetId);
+    onRetryOpenDataset() {
+      record('retry-open-dataset', state.selectedOwnedDatasetId);
     },
     onRefreshHealth() {
       record('refresh-health');
@@ -279,76 +258,6 @@ function Harness({ owner = false, scoutSpace }: { owner?: boolean; scoutSpace?: 
     onReconsiderHeldRejoinEntry(entryId) {
       record('reconsider-rejoin-entry', entryId);
     },
-    onRecoveryAgentEndpointChange(recoveryAgentEndpoint) {
-      setState(current => ({ ...current, recoveryAgentEndpoint }));
-    },
-    onRecoveryAgentTokenChange(recoveryAgentToken) {
-      setState(current => ({ ...current, recoveryAgentToken }));
-    },
-    onRecoveryAgentNonceChange(recoveryAgentNonce) {
-      setState(current => ({ ...current, recoveryAgentNonce }));
-    },
-    onConnectRecoveryAgent() {
-      record('connect-recovery-agent', state.recoveryAgentEndpoint);
-      setState(current => ({
-        ...current,
-        recoveryAgent: {
-          state: 'connected',
-          endpoint: current.recoveryAgentEndpoint,
-          message: 'Team-run recovery agent is ready.',
-        },
-      }));
-    },
-    onRefreshRecoveryAgentStatus() {
-      record('refresh-recovery-agent');
-    },
-    onSnapshotLabelChange(snapshotLabel) {
-      setState(current => ({ ...current, snapshotLabel }));
-    },
-    onCreateSnapshot() {
-      record('create-snapshot', state.snapshotLabel);
-    },
-    onDownloadSnapshot(snapshotId) {
-      record('download-snapshot', snapshotId);
-    },
-    onImportSnapshot(file) {
-      record('import-snapshot', file.name);
-      setState(current => ({
-        ...current,
-        importedSnapshot: {
-          snapshotId: 'imported-snapshot',
-          fileName: file.name,
-          datasetId: 'dataset-3314',
-          datasetName: 'Mechanical Mustangs 2026',
-          createdAt: 1_700_000_000_400,
-          documentCount: 39,
-        },
-      }));
-    },
-    onRestoreConfirmationChange(restoreConfirmation) {
-      setState(current => ({ ...current, restoreConfirmation }));
-    },
-    onRestoreReasonChange(restoreReason) {
-      setState(current => ({ ...current, restoreReason }));
-    },
-    onEmergencyRestoreAcknowledgedChange(emergencyRestoreAcknowledged) {
-      setState(current => ({ ...current, emergencyRestoreAcknowledged }));
-    },
-    onRestoreImportedSnapshot() {
-      record('restore-snapshot', {
-        confirmation: state.restoreConfirmation,
-        reason: state.restoreReason,
-        emergencyAcknowledged: state.emergencyRestoreAcknowledged,
-      });
-      if (!state.emergencyRestoreRequired) {
-        setState(current => ({
-          ...current,
-          emergencyRestoreRequired: true,
-          emergencyRestoreAcknowledged: false,
-          emergencyRestoreFailureMessage: 'Automatic safety snapshot could not be created.',
-        }));
-      }
-    },
   };
 
   return (
@@ -477,7 +386,7 @@ assert.equal(
   '#scout-invite'
 );
 await chooseOption('Team space', /Practice dataset/);
-await user.click(screen.getByRole('button', { name: 'Open team space' }));
+assert.equal(screen.queryByRole('button', { name: 'Open team space' }), null);
 await user.click(screen.getByRole('button', { name: 'Refresh status' }));
 assert.ok(screen.getByText('42'), 'the operator can inspect current dataset health');
 
@@ -563,14 +472,9 @@ const globalResetConfirmation = screen.getByLabelText(
 assert.equal(
   globalResetButton.disabled,
   true,
-  'global reset remains unavailable before the local Recovery agent is connected'
+  'disconnecting everyone needs a connection with owner access'
 );
 assert.equal(globalResetConfirmation.disabled, true);
-await user.click(screen.getByRole('button', { name: 'Open backup tool settings' }));
-const backupPanel = screen.getByRole('button', { name: 'Back up or restore team data' });
-assert.equal(backupPanel.getAttribute('aria-expanded'), 'true');
-assert.equal(document.activeElement, backupPanel);
-
 await chooseOption('Work to review', /Backup tablet/);
 await user.click(
   screen.getByRole('button', {
@@ -586,100 +490,9 @@ await user.click(
   })
 );
 
-const recoveryAgentToken = screen.getByLabelText('Access key (bearer token)') as HTMLInputElement;
-assert.equal(recoveryAgentToken.type, 'password', 'the recovery-agent token is masked');
-const recoveryAgentNonce = screen.getByLabelText('Connection code (nonce)') as HTMLInputElement;
-assert.equal(recoveryAgentNonce.type, 'password', 'the recovery-agent nonce is masked');
-const connectRecoveryAgentButton = screen.getByRole('button', {
-  name: 'Connect to backup tool',
-}) as HTMLButtonElement;
-assert.equal(connectRecoveryAgentButton.disabled, true);
-await user.type(screen.getByLabelText('Server address (endpoint)'), 'http://127.0.0.1:43114');
-await user.type(recoveryAgentToken, 'one-time-secret');
-await user.type(recoveryAgentNonce, 'one-time-nonce');
-assert.equal(connectRecoveryAgentButton.disabled, false);
-await user.click(connectRecoveryAgentButton);
-assert.equal(
-  screen.queryByText('one-time-secret'),
-  null,
-  'the recovery-agent token is never echoed into operator status'
-);
-assert.equal(
-  screen.queryByText('one-time-nonce'),
-  null,
-  'the recovery-agent nonce is never echoed into operator status'
-);
-assert.equal(globalResetConfirmation.disabled, false);
-await user.type(globalResetConfirmation, 'Mechanical Mustangs');
-assert.equal(
-  globalResetButton.disabled,
-  true,
-  'partial dataset names cannot authorize global reset'
-);
-await user.clear(globalResetConfirmation);
-await user.type(globalResetConfirmation, 'Mechanical Mustangs 2026');
-assert.equal(globalResetButton.disabled, false);
-await user.click(globalResetButton);
-await user.click(screen.getByRole('button', { name: 'Check connection' }));
-const createSnapshotButton = screen.getByRole('button', {
-  name: 'Create backup named unnamed',
-}) as HTMLButtonElement;
-assert.equal(createSnapshotButton.disabled, true, 'snapshots require an operator-visible label');
-await user.type(screen.getByLabelText('Backup name'), 'Before qualification 12 cleanup');
-await user.click(
-  screen.getByRole('button', {
-    name: 'Create backup named Before qualification 12 cleanup',
-  })
-);
-await user.click(
-  screen.getByRole('button', { name: 'Download backup Before qualification 12 cleanup' })
-);
-
-const snapshotFile = new File(['{}'], 'portable-recovery.json', { type: 'application/json' });
-await user.upload(screen.getByLabelText('Backup file'), snapshotFile);
-await screen.findByRole('heading', { name: 'Restore backup?' });
-const restoreButton = screen.getByRole('button', {
-  name: 'Restore backup into Mechanical Mustangs 2026',
-}) as HTMLButtonElement;
-const restoreConfirmation = screen.getByLabelText('Type the team space name to restore');
-const restoreReason = screen.getByLabelText('Restore reason');
-await user.type(restoreConfirmation, 'Wrong dataset');
-assert.equal(restoreButton.disabled, true, 'a mismatched name cannot authorize restore');
-await user.clear(restoreConfirmation);
-await user.type(restoreConfirmation, 'Mechanical Mustangs 2026');
-assert.equal(
-  restoreButton.disabled,
-  true,
-  'typed confirmation alone cannot omit restore attribution'
-);
-await user.type(restoreReason, 'Rollback corrupted scouting imports');
-assert.equal(restoreButton.disabled, false);
-await user.click(restoreButton);
-
-await screen.findByText('We couldn’t back up the current records');
-const blockedEmergencyRetry = screen.getByRole('button', {
-  name: 'Restore backup into Mechanical Mustangs 2026',
-}) as HTMLButtonElement;
-assert.equal(
-  blockedEmergencyRetry.disabled,
-  true,
-  'the agent-reported emergency path requires a second acknowledgement'
-);
-await user.click(screen.getByLabelText(/there’s no new backup/i));
-const emergencyRestoreButton = screen.getByRole('button', {
-  name: 'Restore backup into Mechanical Mustangs 2026 without a new backup',
-}) as HTMLButtonElement;
-assert.equal(
-  emergencyRestoreButton.disabled,
-  false,
-  'the agent-requested emergency retry is usable'
-);
-await user.click(emergencyRestoreButton);
-
-await waitFor(() => assert.equal(events.length, 25));
+await waitFor(() => assert.equal(events.length, 16));
 assert.deepEqual(events, [
   { type: 'select-dataset', payload: 'dataset-9999' },
-  { type: 'reopen-dataset', payload: 'dataset-9999' },
   { type: 'refresh-health', payload: undefined },
   { type: 'copy-artifact', payload: 'current' },
   { type: 'download-artifact', payload: 'replacement' },
@@ -707,34 +520,11 @@ assert.deepEqual(events, [
     payload: [{ entryId: 'entry-conflict', action: 'hold' }],
   },
   { type: 'reconsider-rejoin-entry', payload: 'entry-held' },
-  { type: 'connect-recovery-agent', payload: 'http://127.0.0.1:43114' },
-  { type: 'global-reset', payload: undefined },
-  { type: 'refresh-recovery-agent', payload: undefined },
-  { type: 'create-snapshot', payload: 'Before qualification 12 cleanup' },
-  { type: 'download-snapshot', payload: 'snapshot-1' },
-  { type: 'import-snapshot', payload: 'portable-recovery.json' },
-  {
-    type: 'restore-snapshot',
-    payload: {
-      confirmation: 'Mechanical Mustangs 2026',
-      reason: 'Rollback corrupted scouting imports',
-      emergencyAcknowledged: false,
-    },
-  },
-  {
-    type: 'restore-snapshot',
-    payload: {
-      confirmation: 'Mechanical Mustangs 2026',
-      reason: 'Rollback corrupted scouting imports',
-      emergencyAcknowledged: true,
-    },
-  },
 ]);
 
 workspaceView.unmount();
 const ownerView = render(<Harness owner scoutSpace="different-space" />);
 await user.click(screen.getByRole('button', { name: 'Delete records or disconnect devices' }));
-assert.equal(screen.queryByRole('button', { name: 'Open backup tool settings' }), null);
 const ownerConfirmation = screen.getByLabelText(
   'Type the team space name to disconnect everyone'
 ) as HTMLInputElement;
@@ -746,6 +536,8 @@ await user.type(ownerConfirmation, 'Mechanical Mustangs');
 assert.equal(ownerReset.disabled, true);
 await user.type(ownerConfirmation, ' 2026');
 assert.equal(ownerReset.disabled, false);
+await user.click(ownerReset);
+assert.equal(events.pop()?.type, 'global-reset');
 await user.clear(ownerConfirmation);
 await user.click(screen.getByRole('button', { name: 'Browse records' }));
 const recordSearch = await screen.findByLabelText('Search team records');
@@ -795,6 +587,37 @@ assert.ok(screen.getByText('Can manage data (0)'));
 assert.equal(screen.getAllByRole('button', { name: 'Allow managing data' }).length, 1);
 ownerView.unmount();
 events.length = 0;
+
+// Before a space is open, only a failed attempt offers a button.
+const closedState = { ...initialState, activeDataset: null };
+const closedActions = {
+  onRetryOpenDataset: () => record('retry-open-dataset'),
+} as OperatorDatasetWorkspaceActions;
+const closedView = render(
+  <OperatorDatasetWorkspace
+    state={{ ...closedState, busyAction: 'open-dataset' }}
+    actions={closedActions}
+  />
+);
+assert.ok(screen.getByText('Opening team space…'));
+assert.equal(screen.queryByRole('button', { name: 'Try again' }), null);
+closedView.rerender(
+  <OperatorDatasetWorkspace
+    state={{ ...closedState, selectedOwnedDatasetId: '' }}
+    actions={closedActions}
+  />
+);
+assert.ok(screen.getByText('Choose a team space'));
+assert.equal(screen.queryByRole('button', { name: 'Try again' }), null);
+closedView.rerender(
+  <OperatorDatasetWorkspace
+    state={{ ...closedState, error: 'Connection lost' }}
+    actions={closedActions}
+  />
+);
+await user.click(screen.getByRole('button', { name: 'Try again' }));
+assert.equal(events.pop()?.type, 'retry-open-dataset');
+closedView.unmount();
 const batchPreview = {
   ...initialState.rejoinPreview!,
   entries: [

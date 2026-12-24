@@ -1,7 +1,5 @@
 import type {
   ActiveTeamDatasetSummary,
-  ImportedOperatorSnapshot,
-  LocalRecoveryAgentStatus,
   OperatorDatasetHealth,
   OperatorCleanupAuthorityState,
   OperatorCleanupProvisioningArtifact,
@@ -10,7 +8,6 @@ import type {
   OperatorRecoveryDecision,
   OperatorRejoinBatchSummary,
   OperatorRejoinPreview,
-  OperatorSnapshotSummary,
   OwnedTeamDatasetSummary,
 } from './operatorWorkspaceTypes';
 import type { LoadCleanupRecords, CanonicalDocumentType } from '@/core/sync/types';
@@ -87,48 +84,6 @@ export interface UtilitiesOperatorService {
     batchId: string;
     entryId: string;
   }): Promise<void>;
-}
-
-export interface RecoveryAgentDownload {
-  fileName: string;
-  json: string;
-}
-
-export type RecoveryAgentRestoreResult =
-  | { status: 'restored' }
-  | { status: 'emergency-override-required'; message: string };
-
-export interface UtilitiesRecoveryAgentPort {
-  /** The returned status and thrown errors must not contain the bearer token or nonce. */
-  connect(input: {
-    endpoint: string;
-    bearerToken: string;
-    nonce: string;
-  }): Promise<LocalRecoveryAgentStatus>;
-  getStatus(input: { endpoint: string }): Promise<LocalRecoveryAgentStatus>;
-  clearSensitiveState(): void;
-  globalResetAndRotate(input: {
-    datasetId: string;
-    datasetName: string;
-  }): Promise<OperatorJoinArtifact>;
-  listSnapshots(input: { datasetId: string }): Promise<OperatorSnapshotSummary[]>;
-  createSnapshot(input: { datasetId: string; label: string }): Promise<OperatorSnapshotSummary>;
-  downloadSnapshot(input: {
-    datasetId: string;
-    snapshotId: string;
-  }): Promise<RecoveryAgentDownload>;
-  inspectSnapshot(input: { file: File }): Promise<ImportedOperatorSnapshot>;
-  restoreSnapshot(input: {
-    datasetId: string;
-    snapshot: ImportedOperatorSnapshot;
-    typedDatasetName: string;
-    reason: string;
-    /**
-     * True only on a retry after this port returned emergency-override-required. The port keeps
-     * the opaque override token in memory; it never crosses this Utilities seam.
-     */
-    emergencyOverrideAcknowledged: boolean;
-  }): Promise<RecoveryAgentRestoreResult>;
 }
 
 export interface OperatorBrowserEffects {

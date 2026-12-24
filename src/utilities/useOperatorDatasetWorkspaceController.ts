@@ -12,14 +12,12 @@ import type {
 import type {
   OperatorBrowserEffects,
   UtilitiesOperatorService,
-  UtilitiesRecoveryAgentPort,
 } from './utilitiesOperatorService';
 import {
   deleteInBatches,
   parseCanonicalCleanupTargets,
 } from '@/core/sync/parseCanonicalCleanupTargets';
 export { parseCanonicalCleanupTargets } from '@/core/sync/parseCanonicalCleanupTargets';
-import { useOperatorSnapshotRecoveryController } from './useOperatorSnapshotRecoveryController';
 import { defaultOperatorBrowserEffects } from './operatorBrowserEffects';
 
 export interface OperatorDatasetWorkspaceController {
@@ -35,49 +33,16 @@ export interface OperatorDatasetWorkspaceControllerOptions {
 
 export function useOperatorDatasetWorkspaceController(
   service: UtilitiesOperatorService,
-  recoveryPort: UtilitiesRecoveryAgentPort,
   {
     onGlobalResetAcknowledged,
     onInviteReplaced,
     browserEffects = defaultOperatorBrowserEffects,
   }: OperatorDatasetWorkspaceControllerOptions
 ): OperatorDatasetWorkspaceController {
-  const [workspace, setState] = useState(createInitialOperatorDatasetWorkspaceState);
-
-  useEffect(() => {
-    let active = true;
-    setState(current => ({
-      ...current,
-      busyAction: 'list-owned-datasets',
-      error: undefined,
-    }));
-    void service
-      .listOwnedDatasets()
-      .then(ownedDatasets => {
-        if (!active) return;
-        setState(current => ({
-          ...current,
-          ownedDatasets,
-          selectedOwnedDatasetId:
-            current.selectedOwnedDatasetId || ownedDatasets[0]?.datasetId || '',
-          busyAction: undefined,
-        }));
-      })
-      .catch(error => {
-        if (!active) return;
-        setState(current => ({
-          ...current,
-          busyAction: undefined,
-          error: errorMessage(error, 'Your team spaces could not be loaded.'),
-        }));
-      });
-    return () => {
-      active = false;
-    };
-  }, [service]);
+  const [state, setState] = useState(createInitialOperatorDatasetWorkspaceState);
 
   const runAction = useCallback(
-    async (busyAction: string, operation: () => Promise<string>): Promise<void> => {
+    async (busyAction: string, operation: () => Promise<string | void>): Promise<void> => {
       setState(current => ({
         ...current,
         busyAction,
@@ -85,7 +50,7 @@ export function useOperatorDatasetWorkspaceController(
         status: undefined,
       }));
       try {
-        const status = await operation();
+        const status = (await operation()) || undefined;
         setState(current => ({ ...current, busyAction: undefined, status }));
       } catch (error) {
         setState(current => ({
@@ -134,54 +99,59 @@ export function useOperatorDatasetWorkspaceController(
     [service]
   );
 
-  const onRestored = useCallback(
-    async (datasetId: string): Promise<boolean> => {
-      const ownedDatasets = await service.listOwnedDatasets();
-      const isOwned = ownedDatasets.some(dataset => dataset.datasetId === datasetId);
-      const projection = isOwned
-        ? await readDatasetProjection(datasetId, workspace.selectedRejoinBatchId)
-        : null;
+  const openDataset = useCallback(
+    (datasetId: string) => {
+      // Close the previous space first so nothing can act on it while the next one loads.
       setState(current => ({
-        ...current,
-        ...(projection ?? {}),
-        ownedDatasets,
-        selectedOwnedDatasetId: isOwned ? datasetId : current.selectedOwnedDatasetId,
+        ...createInitialOperatorDatasetWorkspaceState(),
+        ownedDatasets: current.ownedDatasets,
+        selectedOwnedDatasetId: datasetId,
       }));
-      return isOwned;
+      return runAction('open-dataset', async () => {
+        const [projection, currentJoinArtifact] = await Promise.all([
+          readDatasetProjection(datasetId),
+          service.serializeCurrentJoinArtifact({ datasetId }),
+        ]);
+        setState(current =>
+          transitionOperatorDatasetWorkspace(current, {
+            type: 'dataset-opened',
+            projection,
+            currentJoinArtifact,
+          })
+        );
+      });
     },
-    [readDatasetProjection, service, workspace.selectedRejoinBatchId]
-  );
-  const recovery = useOperatorSnapshotRecoveryController({
-    activeDataset: workspace.activeDataset,
-    recoveryPort,
-    browserEffects,
-    runAction,
-    onRestored,
-  });
-  const state = useMemo<OperatorDatasetWorkspaceState>(
-    () => ({ ...workspace, ...recovery.state }),
-    [workspace, recovery.state]
+    [readDatasetProjection, runAction, service]
   );
 
-  const reopenDataset = useCallback(async () => {
-    await runAction('reopen-dataset', async () => {
-      const datasetId = state.selectedOwnedDatasetId;
-      if (!datasetId) throw new Error('Choose a team space first.');
-      const [projection, currentJoinArtifact] = await Promise.all([
-        readDatasetProjection(datasetId),
-        service.serializeCurrentJoinArtifact({ datasetId }),
-      ]);
-      await recovery.selectDataset(datasetId);
-      setState(current =>
-        transitionOperatorDatasetWorkspace(current, {
-          type: 'dataset-opened',
-          projection,
-          currentJoinArtifact,
-        })
-      );
-      return `Reopened ${projection.activeDataset.displayName}.`;
-    });
-  }, [readDatasetProjection, recovery, runAction, service, state]);
+  useEffect(() => {
+    let active = true;
+    setState(current => ({
+      ...current,
+      busyAction: 'list-owned-datasets',
+      error: undefined,
+    }));
+    void service
+      .listOwnedDatasets()
+      .then(ownedDatasets => {
+        if (!active) return;
+        setState(current => ({ ...current, ownedDatasets, busyAction: undefined }));
+        // With several spaces the owner chooses, so they never manage the wrong one by accident.
+        const [onlyDataset, ...others] = ownedDatasets;
+        if (onlyDataset && others.length === 0) void openDataset(onlyDataset.datasetId);
+      })
+      .catch(error => {
+        if (!active) return;
+        setState(current => ({
+          ...current,
+          busyAction: undefined,
+          error: errorMessage(error, 'Your team spaces could not be loaded.'),
+        }));
+      });
+    return () => {
+      active = false;
+    };
+  }, [openDataset, service]);
 
   const refreshHealth = useCallback(async () => {
     await runAction('refresh-health', async () => {
@@ -424,14 +394,14 @@ export function useOperatorDatasetWorkspaceController(
   const globalResetAndRotate = useCallback(async () => {
     await runAction('global-reset-and-rotate', async () => {
       const dataset = requireActiveDataset(state);
-      if (service.disconnectEveryone && state.globalResetConfirmation !== dataset.displayName)
+      if (!service.disconnectEveryone)
+        throw new Error('This connection can’t disconnect everyone at once.');
+      if (state.globalResetConfirmation !== dataset.displayName)
         throw new Error('Enter the exact team space name to disconnect everyone.');
-      const replacementJoinArtifact = service.disconnectEveryone
-        ? await service.disconnectEveryone({
-            datasetId: dataset.datasetId,
-            confirmation: state.globalResetConfirmation,
-          })
-        : await recovery.resetAccess(dataset, state.globalResetConfirmation);
+      const replacementJoinArtifact = await service.disconnectEveryone({
+        datasetId: dataset.datasetId,
+        confirmation: state.globalResetConfirmation,
+      });
       onGlobalResetAcknowledged({ datasetId: dataset.datasetId });
       // The reset is committed even if refreshing the device list fails.
       setState(current => ({
@@ -454,7 +424,7 @@ export function useOperatorDatasetWorkspaceController(
       );
       return 'Everyone is disconnected. Share the new invite so scouts can join again.';
     });
-  }, [onGlobalResetAcknowledged, readDatasetProjection, recovery, runAction, service, state]);
+  }, [onGlobalResetAcknowledged, readDatasetProjection, runAction, service, state]);
 
   const selectRejoinBatch = useCallback(
     async (batchId: string) => {
@@ -506,19 +476,10 @@ export function useOperatorDatasetWorkspaceController(
     [readDatasetProjection, runAction, service, state]
   );
 
-  const { selectDataset, actions: recoveryActions } = recovery;
   const actions = useMemo<OperatorDatasetWorkspaceActions>(
     () => ({
-      onSelectedOwnedDatasetIdChange: selectedOwnedDatasetId => {
-        // Close the previous space before another selection can be acted on.
-        void selectDataset(null);
-        setState(current => ({
-          ...createInitialOperatorDatasetWorkspaceState(),
-          ownedDatasets: current.ownedDatasets,
-          selectedOwnedDatasetId,
-        }));
-      },
-      onReopenDataset: () => void reopenDataset(),
+      onSelectedOwnedDatasetIdChange: datasetId => void openDataset(datasetId),
+      onRetryOpenDataset: () => void openDataset(state.selectedOwnedDatasetId),
       onRefreshHealth: () => void refreshHealth(),
       onCopyJoinArtifact: kind => void copyArtifact(kind),
       onDownloadJoinArtifact: kind => void downloadArtifact(kind),
@@ -557,12 +518,9 @@ export function useOperatorDatasetWorkspaceController(
       onSelectedRejoinBatchIdChange: batchId => void selectRejoinBatch(batchId),
       onReviewRejoinEntries: decisions => void reviewRejoinEntries(decisions),
       onReconsiderHeldRejoinEntry: entryId => void reconsiderHeldRejoinEntry(entryId),
-      ...recoveryActions,
     }),
     [
       cleanupCanonicalDocuments,
-      recoveryActions,
-      selectDataset,
       copyArtifact,
       copyCleanupProvisioningArtifact,
       createCleanupProvisioningArtifact,
@@ -572,7 +530,7 @@ export function useOperatorDatasetWorkspaceController(
       globalResetAndRotate,
       reconsiderHeldRejoinEntry,
       refreshHealth,
-      reopenDataset,
+      openDataset,
       provisionCleanupAuthority,
       reviewRejoinEntries,
       service,
@@ -580,6 +538,7 @@ export function useOperatorDatasetWorkspaceController(
       revokeDevice,
       rotateJoinCredential,
       selectRejoinBatch,
+      state.selectedOwnedDatasetId,
     ]
   );
 

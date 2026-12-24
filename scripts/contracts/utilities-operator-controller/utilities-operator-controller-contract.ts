@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { createElement, StrictMode } from 'react';
-import { File as NodeFile } from 'node:buffer';
-import { createBrowserUtilitiesRecoveryAgentPort } from '@/utilities/browserUtilitiesOperatorService';
-import type { RemoteSyncUtilitiesBinding } from '@/remoteSyncComposition';
 import {
   useUtilitiesAccessBootstrapController,
   type UtilitiesOperatorAuthPort,
@@ -12,7 +9,6 @@ import { useOperatorDatasetWorkspaceController } from '@/utilities/useOperatorDa
 import type {
   OperatorBrowserEffects,
   UtilitiesOperatorService,
-  UtilitiesRecoveryAgentPort,
 } from '@/utilities/utilitiesOperatorService';
 
 interface Call {
@@ -120,6 +116,11 @@ const service: UtilitiesOperatorService = {
     record('serialize-current-artifact', input);
     return null;
   },
+  async disconnectEveryone(input) {
+    record('global-reset', input);
+    joinedDevices = [];
+    return artifact('join-global-reset');
+  },
   async rotateJoinCredential(input) {
     record('rotate', input);
     return artifact('join-replacement');
@@ -201,78 +202,19 @@ const service: UtilitiesOperatorService = {
   },
 };
 
-let snapshots = [
-  { snapshotId: 'snapshot-1', label: 'Before cleanup', createdAt: 4_000, documentCount: 42 },
-];
-let emergencyOverridePending = false;
-const recoveryPort: UtilitiesRecoveryAgentPort = {
-  async connect(input) {
-    record('recovery-connect', input);
-    return {
-      state: 'connected',
-      endpoint: input.endpoint,
-      message: 'Accepted ' + input.bearerToken + ' with ' + input.nonce,
-    };
+const singleSpaceService: UtilitiesOperatorService = {
+  ...service,
+  async listOwnedDatasets() {
+    return structuredClone(datasets.slice(0, 1));
   },
-  async getStatus(input) {
-    record('recovery-status', input);
-    return { state: 'connected', endpoint: input.endpoint, message: 'Team agent ready.' };
+  async serializeCurrentJoinArtifact() {
+    return artifact('join-saved');
   },
-  clearSensitiveState() {
-    record('recovery-clear-sensitive');
-  },
-  async globalResetAndRotate(input) {
-    record('global-reset', input);
-    joinedDevices = [];
-    return artifact('join-global-reset');
-  },
-  async listSnapshots(input) {
-    record('list-snapshots', input);
-    return structuredClone(snapshots);
-  },
-  async createSnapshot(input) {
-    record('create-snapshot', input);
-    const snapshot = {
-      snapshotId: 'snapshot-new',
-      label: input.label,
-      createdAt: 5_000,
-      documentCount: 42,
-    };
-    snapshots = [...snapshots, snapshot];
-    return structuredClone(snapshot);
-  },
-  async downloadSnapshot(input) {
-    record('download-snapshot', input);
-    return { fileName: input.snapshotId + '.json', json: JSON.stringify(input) };
-  },
-  async inspectSnapshot(input) {
-    record('inspect-snapshot', { fileName: input.file.name });
-    const mismatch = input.file.name.includes('mismatch');
-    return {
-      snapshotId: mismatch ? 'snapshot-mismatch' : 'snapshot-imported',
-      fileName: input.file.name,
-      datasetId: mismatch ? 'dataset-other' : 'dataset-3314',
-      datasetName: mismatch ? 'Other dataset' : 'Mechanical Mustangs 2026',
-      createdAt: 6_000,
-      documentCount: 40,
-    };
-  },
-  async restoreSnapshot(input) {
-    record('restore-snapshot', input);
-    if (!input.emergencyOverrideAcknowledged) {
-      emergencyOverridePending = true;
-      return {
-        status: 'emergency-override-required',
-        message: 'Automatic pre-restore safety snapshot failed.',
-      };
-    }
-    assert.equal(
-      emergencyOverridePending,
-      true,
-      'the Recovery port retains an opaque emergency token from the first attempt'
-    );
-    emergencyOverridePending = false;
-    return { status: 'restored' };
+};
+const emptyService: UtilitiesOperatorService = {
+  ...service,
+  async listOwnedDatasets() {
+    return [];
   },
 };
 
@@ -322,7 +264,6 @@ const accessHook = renderHook(
     useUtilitiesAccessBootstrapController({
       auth,
       service,
-      recoveryPort,
       operatorDeviceId: 'utilities-device',
       browserEffects,
     }),
@@ -407,7 +348,7 @@ const acknowledgeGlobalReset = (input: { datasetId: string }) => {
   service.acknowledgeGlobalReset(input);
 };
 const { result } = renderHook(() =>
-  useOperatorDatasetWorkspaceController(service, recoveryPort, {
+  useOperatorDatasetWorkspaceController(service, {
     browserEffects,
     onGlobalResetAcknowledged: acknowledgeGlobalReset,
   })
@@ -417,9 +358,14 @@ await waitFor(() => {
   assert.equal(result.current.state.busyAction, undefined);
   assert.equal(result.current.state.ownedDatasets.length, 2);
 });
-assert.equal(result.current.state.selectedOwnedDatasetId, 'dataset-3314');
+assert.equal(
+  result.current.state.selectedOwnedDatasetId,
+  '',
+  'with several spaces nothing opens until the owner chooses one'
+);
+assert.equal(countCalls('open'), 0);
 
-act(() => result.current.actions.onReopenDataset());
+act(() => result.current.actions.onSelectedOwnedDatasetIdChange('dataset-3314'));
 await waitFor(() => assert.equal(result.current.state.activeDataset?.datasetId, 'dataset-3314'));
 await waitFor(() => assert.equal(result.current.state.busyAction, undefined));
 assert.deepEqual(lastInput('open'), { datasetId: 'dataset-3314' });
@@ -434,6 +380,18 @@ assert.equal(result.current.state.selectedRejoinBatchId, 'rejoin-a');
 act(() => result.current.actions.onRotationAcknowledgedChange(true));
 act(() => result.current.actions.onSelectedOwnedDatasetIdChange('dataset-9999'));
 assert.equal(result.current.state.activeDataset, null);
+await waitFor(() => assert.match(result.current.state.error ?? '', /Unknown owned dataset/));
+assert.equal(result.current.state.busyAction, undefined);
+assert.equal(
+  result.current.state.selectedOwnedDatasetId,
+  'dataset-9999',
+  'a failed open keeps the choice so it can be retried'
+);
+const opensBeforeRetry = countCalls('open');
+act(() => result.current.actions.onRetryOpenDataset());
+await waitFor(() => assert.equal(countCalls('open'), opensBeforeRetry + 1));
+assert.deepEqual(lastInput('open'), { datasetId: 'dataset-9999' });
+await waitFor(() => assert.equal(result.current.state.busyAction, undefined));
 assert.equal(result.current.state.rotationAcknowledged, false);
 assert.equal(result.current.state.selectedRejoinBatchId, '');
 const previousRotations = countCalls('rotate');
@@ -441,8 +399,8 @@ act(() => result.current.actions.onRotateJoinCredential());
 await waitFor(() => assert.match(result.current.state.error ?? '', /Open a team space/));
 assert.equal(countCalls('rotate'), previousRotations);
 act(() => result.current.actions.onSelectedOwnedDatasetIdChange('dataset-3314'));
-act(() => result.current.actions.onReopenDataset());
 await waitFor(() => assert.equal(result.current.state.activeDataset?.datasetId, 'dataset-3314'));
+assert.equal(result.current.state.error, undefined);
 
 act(() => result.current.actions.onRefreshHealth());
 await waitFor(() => assert.match(result.current.state.status ?? '', /Updated the status/));
@@ -539,11 +497,6 @@ assert.deepEqual(
   ['scout-red']
 );
 
-const resetsBeforeRecoveryConnection = countCalls('global-reset');
-act(() => result.current.actions.onGlobalResetAndRotate());
-await waitFor(() => assert.match(result.current.state.error ?? '', /Connect the backup tool/i));
-assert.equal(countCalls('global-reset'), resetsBeforeRecoveryConnection);
-
 act(() => result.current.actions.onSelectedRejoinBatchIdChange('rejoin-b'));
 await waitFor(() => assert.equal(result.current.state.rejoinPreview?.batchId, 'rejoin-b'));
 assert.deepEqual(lastInput('preview-rejoin'), { datasetId: 'dataset-3314', batchId: 'rejoin-b' });
@@ -569,20 +522,6 @@ assert.deepEqual(lastInput('reconsider-rejoin'), {
   entryId: 'held-entry',
 });
 
-act(() => {
-  result.current.actions.onRecoveryAgentEndpointChange('http://127.0.0.1:43114');
-  result.current.actions.onRecoveryAgentTokenChange('agent-one-time-secret');
-  result.current.actions.onRecoveryAgentNonceChange('agent-one-time-nonce');
-});
-act(() => result.current.actions.onConnectRecoveryAgent());
-await waitFor(() => assert.equal(result.current.state.recoveryAgent.state, 'connected'));
-await waitFor(() => assert.equal(result.current.state.busyAction, undefined));
-assert.deepEqual(lastInput('recovery-connect'), {
-  endpoint: 'http://127.0.0.1:43114',
-  bearerToken: 'agent-one-time-secret',
-  nonce: 'agent-one-time-nonce',
-});
-
 const resetsBeforeNameGate = countCalls('global-reset');
 act(() => result.current.actions.onGlobalResetConfirmationChange('Mechanical Mustangs'));
 act(() => result.current.actions.onGlobalResetAndRotate());
@@ -596,7 +535,7 @@ await waitFor(() =>
 );
 assert.deepEqual(lastInput('global-reset'), {
   datasetId: 'dataset-3314',
-  datasetName: 'Mechanical Mustangs 2026',
+  confirmation: 'Mechanical Mustangs 2026',
 });
 const resetInvite = { datasetId: 'dataset-3314' };
 assert.deepEqual(lastInput('acknowledge-global-reset'), resetInvite);
@@ -607,127 +546,11 @@ assert.equal(
   'an authoritative global reset clears invalid local capability state without remote deprovision'
 );
 assert.deepEqual(result.current.state.joinedDevices, []);
-assert.equal(result.current.state.recoveryAgentToken, '', 'the one-time agent token is cleared');
-assert.equal(result.current.state.recoveryAgentNonce, '', 'the one-time agent nonce is cleared');
-assert.doesNotMatch(JSON.stringify(result.current.state), /agent-one-time-secret/);
-assert.doesNotMatch(JSON.stringify(result.current.state), /agent-one-time-nonce/);
-assert.equal(result.current.state.recoveryAgent.message, 'Accepted [redacted] with [redacted]');
 assert.equal(
   window.localStorage.length,
   0,
   'controller state and serialized secrets are never persisted'
 );
-assert.doesNotMatch(
-  JSON.stringify(calls.filter(call => call.method.startsWith('browser-'))),
-  /agent-one-time-secret/
-);
-assert.doesNotMatch(
-  JSON.stringify(calls.filter(call => call.method.startsWith('browser-'))),
-  /agent-one-time-nonce/
-);
-
-act(() => result.current.actions.onRefreshRecoveryAgentStatus());
-await waitFor(() => assert.equal(countCalls('recovery-status'), 1));
-assert.deepEqual(lastInput('recovery-status'), { endpoint: 'http://127.0.0.1:43114' });
-
-act(() => result.current.actions.onSnapshotLabelChange('Before elimination cleanup'));
-act(() => result.current.actions.onCreateSnapshot());
-await waitFor(() => assert.equal(countCalls('create-snapshot'), 1));
-await waitFor(() => assert.equal(result.current.state.busyAction, undefined));
-assert.deepEqual(lastInput('create-snapshot'), {
-  datasetId: 'dataset-3314',
-  label: 'Before elimination cleanup',
-});
-assert.equal(result.current.state.snapshotLabel, '');
-assert.ok(result.current.state.snapshots.some(snapshot => snapshot.snapshotId === 'snapshot-new'));
-
-act(() => result.current.actions.onDownloadSnapshot('snapshot-new'));
-await waitFor(() => assert.equal(countCalls('download-snapshot'), 1));
-await waitFor(() => assert.equal(result.current.state.busyAction, undefined));
-assert.deepEqual(lastInput('download-snapshot'), {
-  datasetId: 'dataset-3314',
-  snapshotId: 'snapshot-new',
-});
-assert.deepEqual(lastInput('browser-download'), {
-  fileName: 'snapshot-new.json',
-  text: JSON.stringify({ datasetId: 'dataset-3314', snapshotId: 'snapshot-new' }),
-  mediaType: 'application/json',
-});
-
-const matchingFile = new File(['{}'], 'matching-snapshot.json', { type: 'application/json' });
-act(() => result.current.actions.onImportSnapshot(matchingFile));
-await waitFor(() =>
-  assert.equal(result.current.state.importedSnapshot?.snapshotId, 'snapshot-imported')
-);
-act(() => result.current.actions.onRestoreConfirmationChange('Mechanical Mustangs 2026'));
-const restoresBeforeReasonGate = countCalls('restore-snapshot');
-act(() => result.current.actions.onRestoreImportedSnapshot());
-await waitFor(() => assert.match(result.current.state.error ?? '', /restore reason/i));
-assert.equal(
-  countCalls('restore-snapshot'),
-  restoresBeforeReasonGate,
-  'restore requires operator attribution'
-);
-act(() => result.current.actions.onRestoreReasonChange('  Roll back corrupted scouting imports  '));
-act(() => result.current.actions.onRestoreImportedSnapshot());
-await waitFor(() => assert.equal(countCalls('restore-snapshot'), 1));
-await waitFor(() => assert.equal(result.current.state.busyAction, undefined));
-assert.equal(result.current.state.emergencyRestoreRequired, true);
-assert.deepEqual(lastInput('restore-snapshot'), {
-  datasetId: 'dataset-3314',
-  snapshot: {
-    snapshotId: 'snapshot-imported',
-    fileName: 'matching-snapshot.json',
-    datasetId: 'dataset-3314',
-    datasetName: 'Mechanical Mustangs 2026',
-    createdAt: 6_000,
-    documentCount: 40,
-  },
-  typedDatasetName: 'Mechanical Mustangs 2026',
-  reason: 'Roll back corrupted scouting imports',
-  emergencyOverrideAcknowledged: false,
-});
-act(() => result.current.actions.onRestoreImportedSnapshot());
-await waitFor(() => assert.match(result.current.state.error ?? '', /without a new backup/));
-assert.equal(countCalls('restore-snapshot'), 1, 'an emergency retry requires acknowledgement');
-act(() => result.current.actions.onEmergencyRestoreAcknowledgedChange(true));
-act(() => result.current.actions.onRestoreImportedSnapshot());
-await waitFor(() => assert.equal(countCalls('restore-snapshot'), 2));
-await waitFor(() => assert.equal(result.current.state.busyAction, undefined));
-assert.equal(
-  (lastInput('restore-snapshot') as { emergencyOverrideAcknowledged: boolean })
-    .emergencyOverrideAcknowledged,
-  true
-);
-assert.equal(result.current.state.importedSnapshot, null);
-assert.equal(
-  result.current.state.restoreReason,
-  '',
-  'successful restore clears the attributed reason'
-);
-
-const mismatchedFile = new File(['{}'], 'mismatch-snapshot.json', { type: 'application/json' });
-act(() => result.current.actions.onImportSnapshot(mismatchedFile));
-await waitFor(() =>
-  assert.equal(result.current.state.importedSnapshot?.snapshotId, 'snapshot-mismatch')
-);
-act(() => result.current.actions.onRestoreConfirmationChange('Mechanical Mustangs 2026'));
-act(() => result.current.actions.onRestoreImportedSnapshot());
-await waitFor(() => assert.match(result.current.state.error ?? '', /different team space/));
-assert.equal(
-  countCalls('restore-snapshot'),
-  2,
-  'exact-name confirmation cannot restore another dataset'
-);
-act(() => result.current.actions.onEmergencyRestoreAcknowledgedChange(true));
-act(() => result.current.actions.onRestoreImportedSnapshot());
-await waitFor(() => assert.match(result.current.state.error ?? '', /different team space/));
-assert.equal(
-  countCalls('restore-snapshot'),
-  2,
-  'an acknowledgement never bypasses snapshot dataset identity'
-);
-
 cleanupAuthorityState = {
   state: 'ready' as const,
   datasetId: 'dataset-3314',
@@ -747,169 +570,38 @@ assert.equal(
 act(() => result.current.actions.onDisconnectCleanupAuthority());
 await waitFor(() => assert.equal(result.current.state.cleanupAuthority.state, 'unprovisioned'));
 
-// Exercise the production controller/Recovery-port seam, not an idealized
-// restore mock: the real port retains opaque expiring capabilities privately.
+// One owned space opens by itself, exactly once, including under StrictMode.
 {
-  const originalFetch = globalThis.fetch;
-  const originalNow = Date.now;
-  let now = originalNow();
-  Date.now = () => now;
-  const fingerprint = 'controller-recovery-contract-deployment';
-  const imported = {
-    protocolVersion: 1,
-    snapshotId: 'controller-expiry-snapshot',
-    snapshotLabel: 'Before competition',
-    createdAt: 500,
-    createdBy: { actorDeviceId: 'recovery-agent', actorDisplayName: 'Recovery agent' },
-    dataset: {
-      datasetId: datasets[0].datasetId,
-      displayName: datasets[0].displayName,
-      createdAt: 1,
-      createdByDeviceId: 'creator',
-    },
-    cursor: 0,
-    documents: [],
-  };
-  const requests: Array<{ emergencyOverrideToken?: string }> = [];
-  const staleToken = 'expired-controller-override';
-  const freshToken = 'fresh-controller-override';
-  globalThis.fetch = async (input, init = {}) => {
-    const route = new URL(String(input)).pathname;
-    if (route === '/v1/health') {
-      return Response.json({
-        ok: true,
-        data: {
-          protocolVersion: 2,
-          status: 'ready',
-          checkedAt: now,
-          deploymentFingerprint: fingerprint,
-          maxPortableSnapshotBytes: 50 * 1024 * 1024,
-        },
-      });
-    }
-    if (route.endsWith('/snapshots')) return Response.json({ ok: true, data: [] });
-    assert.ok(route.endsWith('/restore'), 'unexpected real-port test route: ' + route);
-    const body = JSON.parse(String(init.body)) as { emergencyOverrideToken?: string };
-    requests.push(body);
-    assert.notEqual(
-      body.emergencyOverrideToken,
-      staleToken,
-      'expired capability must never cross HTTP'
-    );
-    if (body.emergencyOverrideToken === freshToken) {
-      return Response.json({
-        ok: true,
-        data: {
-          status: 'restored',
-          restoredDocuments: [],
-          cursor: 0,
-          event: {
-            datasetId: imported.dataset.datasetId,
-            eventId: 'controller-expiry-restore',
-            eventType: 'restore',
-            actorDeviceId: 'recovery-agent',
-            actorDisplayName: 'Recovery agent',
-            occurredAt: now,
-            snapshotId: imported.snapshotId,
-            snapshotLabel: imported.snapshotLabel,
-          },
-        },
-      });
-    }
-    return Response.json({
-      ok: true,
-      data: {
-        status: 'emergency-override-required',
-        safetySnapshotError:
-          requests.length === 1
-            ? 'First safety snapshot failure.'
-            : 'Fresh safety snapshot failure.',
-        emergencyOverrideToken: requests.length === 1 ? staleToken : freshToken,
-        emergencyOverrideExpiresAt: now + 60_000,
-      },
-    });
-  };
-  const realPort = createBrowserUtilitiesRecoveryAgentPort(
-    { getRecoveryDeploymentFingerprint: async () => fingerprint } as RemoteSyncUtilitiesBinding,
-    { actorDeviceId: 'controller-operator', actorDisplayName: 'Controller operator' }
+  const [ownedDataset] = datasets;
+  const opensBefore = countCalls('open');
+  const single = renderHook(
+    () =>
+      useOperatorDatasetWorkspaceController(singleSpaceService, {
+        onGlobalResetAcknowledged: () => undefined,
+        browserEffects,
+      }),
+    { wrapper: ({ children }) => createElement(StrictMode, null, children) }
   );
-  const live = renderHook(() =>
-    useOperatorDatasetWorkspaceController(service, realPort, {
+  await waitFor(() =>
+    assert.equal(single.result.current.state.activeDataset?.datasetId, ownedDataset.datasetId)
+  );
+  await waitFor(() => assert.equal(single.result.current.state.busyAction, undefined));
+  assert.equal(single.result.current.state.selectedOwnedDatasetId, ownedDataset.datasetId);
+  assert.equal(single.result.current.state.currentJoinArtifact?.credentialId, 'join-saved');
+  assert.equal(countCalls('open'), opensBefore + 1);
+  single.unmount();
+
+  const empty = renderHook(() =>
+    useOperatorDatasetWorkspaceController(emptyService, {
       onGlobalResetAcknowledged: () => undefined,
       browserEffects,
     })
   );
-  try {
-    await waitFor(() => assert.equal(live.result.current.state.busyAction, undefined));
-    act(() => {
-      live.result.current.actions.onRecoveryAgentEndpointChange('http://127.0.0.1:43114');
-      live.result.current.actions.onRecoveryAgentTokenChange('b'.repeat(40));
-      live.result.current.actions.onRecoveryAgentNonceChange('n'.repeat(20));
-    });
-    act(() => live.result.current.actions.onConnectRecoveryAgent());
-    await waitFor(() => assert.equal(live.result.current.state.recoveryAgent.state, 'connected'));
-    const file = new NodeFile([JSON.stringify(imported)], 'expiry-snapshot.json', {
-      type: 'application/json',
-    });
-    act(() => live.result.current.actions.onImportSnapshot(file as File));
-    await waitFor(() =>
-      assert.equal(live.result.current.state.importedSnapshot?.snapshotId, imported.snapshotId)
-    );
-    act(() => {
-      live.result.current.actions.onRestoreConfirmationChange(imported.dataset.displayName);
-      live.result.current.actions.onRestoreReasonChange('Recover the competition dataset.');
-    });
-    act(() => live.result.current.actions.onRestoreImportedSnapshot());
-    await waitFor(() => assert.equal(live.result.current.state.emergencyRestoreRequired, true));
-    assert.equal(live.result.current.state.emergencyRestoreAcknowledged, false);
-    assert.equal(requests.length, 1);
-
-    now += 60_001;
-    act(() => live.result.current.actions.onEmergencyRestoreAcknowledgedChange(true));
-    act(() => live.result.current.actions.onRestoreImportedSnapshot());
-    await waitFor(() =>
-      assert.equal(
-        live.result.current.state.emergencyRestoreFailureMessage,
-        'Fresh safety snapshot failure.'
-      )
-    );
-    assert.equal(live.result.current.state.emergencyRestoreRequired, true);
-    assert.equal(
-      live.result.current.state.emergencyRestoreAcknowledged,
-      false,
-      'the old acknowledgment cannot authorize the fresh challenge'
-    );
-    assert.equal(requests.length, 2);
-    assert.equal(
-      requests[1].emergencyOverrideToken,
-      undefined,
-      'expiry retry obtains a challenge without replaying the old capability'
-    );
-    assert.doesNotMatch(
-      JSON.stringify(live.result.current.state),
-      /expired-controller-override|fresh-controller-override/
-    );
-
-    act(() => live.result.current.actions.onRestoreImportedSnapshot());
-    await waitFor(() => assert.match(live.result.current.state.error ?? '', /Confirm/));
-    assert.equal(
-      requests.length,
-      2,
-      'fresh warning must be acknowledged before any further HTTP request'
-    );
-    act(() => live.result.current.actions.onEmergencyRestoreAcknowledgedChange(true));
-    act(() => live.result.current.actions.onRestoreImportedSnapshot());
-    await waitFor(() => assert.equal(live.result.current.state.importedSnapshot, null));
-    assert.equal(requests.length, 3);
-    assert.equal(requests[2].emergencyOverrideToken, freshToken);
-    assert.equal(live.result.current.state.emergencyRestoreRequired, false);
-    assert.equal(live.result.current.state.emergencyRestoreAcknowledged, false);
-  } finally {
-    live.unmount();
-    realPort.clearSensitiveState();
-    globalThis.fetch = originalFetch;
-    Date.now = originalNow;
-  }
+  await waitFor(() => assert.equal(empty.result.current.state.busyAction, undefined));
+  assert.equal(empty.result.current.state.activeDataset, null);
+  assert.equal(empty.result.current.state.error, undefined);
+  assert.equal(countCalls('open'), opensBefore + 1, 'an owner without a space opens nothing');
+  empty.unmount();
 }
 
 console.log('Utilities operator controller contract passed.');

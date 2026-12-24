@@ -133,7 +133,7 @@ export class FirebaseAuthenticatedAccess {
           throw new Error('Enter the exact team space name to disconnect everyone.');
         if (accessEpoch(current) !== expected)
           throw new Error(
-            'Access has already changed. Reopen this space to see the current invite.'
+            'Access has already changed. Refresh this page to see the current invite.'
           );
         const epoch = Math.max(Date.now(), expected + 1);
         if (previous.exists()) {
@@ -158,7 +158,7 @@ export class FirebaseAuthenticatedAccess {
       // A committed reset may have lost its response. Never rotate twice on retry.
       const saved = await getDocFromServer(invite).catch(() => {
         throw new Error(
-          'Could not confirm access. Reopen this space and check the current invite before retrying.'
+          'Could not confirm access. Refresh this page and check the current invite before retrying.'
         );
       });
       if (saved.get('credentialId') !== credential.credentialId) throw error;

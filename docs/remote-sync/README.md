@@ -20,14 +20,13 @@ For more detail, read the guides in this order:
 
 1. [Firebase setup](FIREBASE_SETUP.md) — create the team project, enable Auth, configure both
    views, deploy Rules and indexes, and enable proof TTL.
-2. [Manage Sync](UTILITIES_APP.md) — sign in as an operator, create or reopen a **Team dataset**,
+2. [Manage Sync](UTILITIES_APP.md) — sign in as an operator, create or open a **Team dataset**,
    issue join access and manage devices.
 3. [Join and onboarding](JOIN_AND_ONBOARDING.md) — attach an ordinary scouting device and choose its
    device-local Event sync scope.
 4. [Browser backup and restore](BROWSER_RECOVERY.md) — save, restore or copy a team space, and see
    what happens to deleted reports and conflicting edits.
-5. [Operations](OPERATIONS.md) — run cleanup, revocation, a full disconnect, recovery review and
-   the optional Recovery agent.
+5. [Operations](OPERATIONS.md) — run cleanup, revocation, a full disconnect and recovery review.
 6. [Development](DEVELOPMENT.md) — understand the Official sync capability seams and run the local
    contract, Rules, and emulator lanes.
 
@@ -49,7 +48,6 @@ use all three paths.
 | Signed-in Manage Sync operator    | Manage owned spaces, invites, device permissions, shared records, backup, restore, full disconnect and recovery reviews |
 | Ordinary joined scouting device | Push and pull its selected events, see broad dataset health, and export readable data          |
 | Cleanup-capable joined device   | Perform attributed replicated cleanup, revoke devices, download backups, and review restore conflicts and Post-rejoin submissions |
-| Server-local Recovery agent     | Optional. Keep a local archive of Portable snapshots and perform Destructive restore from them |
 
 A Dataset join artifact grants admission only. It does not grant operator, Cleanup, or server-local
 authority. Manage Sync uses its own sign-in, separate from the scout session on the same device.

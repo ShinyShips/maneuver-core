@@ -397,7 +397,7 @@ export function createBrowserUtilitiesOperatorService(
       ? async ({ datasetId, confirmation }) => {
           const generation = sensitiveGeneration;
           const access = currentOwner(datasetId);
-          if (!access) throw new Error('Sign in as the owner and reopen this team space.');
+          if (!access) throw new Error('Sign in as the owner, then refresh this page.');
           const dataset = await readDataset(datasetId, generation);
           if (dataset.displayName !== confirmation)
             throw new Error('Enter the exact team space name to disconnect everyone.');
@@ -407,7 +407,7 @@ export function createBrowserUtilitiesOperatorService(
           );
           assertCurrentGeneration(generation);
           if (!currentOwner(datasetId))
-            throw new Error('Reopen this team space to see the current invite.');
+            throw new Error('Refresh this page to see the current invite.');
           return {
             credentialId: credential.credentialId,
             createdAt: credential.createdAt,
@@ -419,7 +419,7 @@ export function createBrowserUtilitiesOperatorService(
     setDeviceAccess: binding.ownerAccess
       ? async ({ datasetId, deviceId, enabled, expiresAt }) => {
           const access = currentOwner(datasetId);
-          if (!access) throw new Error('Sign in as the owner and reopen this team space.');
+          if (!access) throw new Error('Sign in as the owner, then refresh this page.');
           await access.set(datasetId, deviceId, enabled, expiresAt);
         }
       : undefined,
@@ -695,4 +695,3 @@ function toProtocolRecoveryDecision(decision: OperatorRecoveryDecision): RejoinR
   };
 }
 
-export { createBrowserUtilitiesRecoveryAgentPort } from './browserUtilitiesRecoveryAgentPort';

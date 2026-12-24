@@ -37,9 +37,9 @@ were required. Keep the invite private.
 
 1. In B, open [Manage Sync](http://127.0.0.1:4173/remote-sync/manage). Enter the same login and
    choose **Sign in to test account**.
-2. Choose **Already have a team space? Find your invite**, select **Mustangs Practice**,
-   then **Open team space** and **Show invite details**.
-3. Compare the QR codes and invite text in A and B. Refresh B and reopen the space.
+2. **Mustangs Practice** opens by itself. If this account owns other spaces, select it under
+   **Your team spaces**. Choose **Show invite details**.
+3. Compare the QR codes and invite text in A and B. Refresh B and check that the space opens again.
 4. Sign out of Manage Sync in B. Keep A signed in.
 
 **Pass** — Both browsers show the same invite, including after a refresh. Nobody needs
@@ -54,7 +54,7 @@ retrievable QR code. Use a new practice space for this test.
 3. Choose **Join team space** and then **Sync now**.
 4. Repeat in B as **Scout B**. Try **Open invite file** with the downloaded invite if
    you want to test a second join method. Scouts don't need the owner's login.
-5. In A, reopen the space in Manage Sync and choose **Refresh status**.
+5. In A, go back to Manage Sync and choose **Refresh status**.
 
 **Pass** — Both scouts see **Connected to Mustangs Practice**. Manage Sync shows **2 joined
 devices** in this fresh space.

@@ -14,9 +14,9 @@ not an open development harness. They distinguish three principals:
 
 | Principal          | Firebase session                                       | Purpose                                                                                       |
 | ------------------ | ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| Manage Sync operator | Non-anonymous user in a separately named Firebase app  | Create and reopen owned datasets, inspect health, and issue or rotate join credentials        |
+| Manage Sync operator | Non-anonymous user in a separately named Firebase app  | Create and open owned datasets, inspect health, and issue or rotate join credentials        |
 | Scouting device    | Anonymous user in a separately named Firebase app      | Join with a short-lived admission proof, then read and write as its active dataset membership |
-| Recovery agent     | User with the `maneuverServerLocal: true` custom claim | Run trusted recovery through a team-operated loopback process                                 |
+| Server-local client | User with the `maneuverServerLocal: true` custom claim | Used only by the automated tests. No app feature needs it, so do not grant this claim          |
 
 The two views use separate Auth sessions. Signing an operator into Manage Sync
 does not give the scouting app operator authority, and no operator identity is placed in a join
@@ -40,8 +40,8 @@ artifact.
    email list. Review that before making the site public.
 
 Firebase Web configuration identifies a project; it is not an operator or admission secret.
-Dataset admission credentials, cleanup credentials, Recovery-agent bearer tokens, and nonces are
-secrets and must not be committed or published.
+Dataset admission credentials and cleanup credentials are secrets and must not be committed or
+published.
 
 ## 2. Connect your project in Manage Sync
 
@@ -63,7 +63,7 @@ secrets and must not be committed or published.
 6. Create a team space and show scouts its QR code. Their scouting app gets the project
    settings from the invite. They do not have to configure Firebase.
 
-On another browser, paste the same settings and use the same Google account to reopen
+On another browser, paste the same settings and use the same Google account to open
 your space. **Forget this project on this browser** clears the local selection. It does
 not delete Firebase data or change any scout's connection.
 
@@ -202,8 +202,8 @@ timing.
 
 1. Open `/remote-sync/manage` and confirm the expected Firebase project and Hosted transport.
 2. Sign in with a team-managed Google account. In local development, use an Auth-emulator account.
-3. Create a test dataset, sign out, sign back in as the same operator, and reopen it from the owned
-   dataset list.
+3. Create a test dataset, sign out, sign back in as the same operator, and confirm it opens or
+   appears under **Your team spaces**.
 4. Open the scouting app separately, join with the generated artifact, and confirm the scout uses
    an anonymous Firebase session rather than the Manage Sync identity.
 5. Follow the [Manage Sync guide](UTILITIES_APP.md) for invites and device access, and
@@ -222,5 +222,3 @@ timing.
 - **A hosted build includes test settings:** remove every `VITE_FIREBASE_*_EMULATOR_*` variable from
   that build and rebuild it.
 - **A cursor query requests an index:** deploy `firestore.indexes.json` to the same project.
-- **Portable snapshots are unavailable:** start the optional loopback process described in the
-  [operations guide](OPERATIONS.md). [Browser backup and restore](BROWSER_RECOVERY.md) works without it.
