@@ -5,6 +5,7 @@ import { Input } from '@/core/components/ui/input';
 import { Label } from '@/core/components/ui/label';
 import { eventDisplayName } from '@/core/data/eventCatalog';
 import type { CanonicalSyncDocument, LoadCleanupRecords } from '@/core/sync/types';
+import { describeTeamRecord } from '@/core/sync/teamRecordDescription';
 import { ManagementSelect } from './ManagementSelect';
 
 const kinds = {
@@ -14,28 +15,11 @@ const kinds = {
 };
 
 function describe(doc: CanonicalSyncDocument) {
-  const payload = doc.payload as Record<string, unknown> | null;
-  const text = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
-  const event = doc.scopeKey || text(payload?.eventKey);
-  const team = text(payload?.teamNumber);
-  const match = text(payload?.matchNumber);
-  const matchKey = text(payload?.matchKey);
-  const name = text((payload?.scout as { name?: unknown })?.name) || text(payload?.scoutName);
+  const { title, event, scoutName } = describeTeamRecord(doc);
   const type = doc.documentType;
-  const title =
-    type === 'scout-profile'
-      ? 'Scout profile · ' + (name || doc.documentId)
-      : [
-          team && 'Team ' + team,
-          type === 'pit-scouting-entry' ? 'Pit report' : match ? 'Match ' + match : 'Match report',
-          matchKey,
-          text(payload?.allianceColor),
-        ]
-          .filter(Boolean)
-          .join(' · ');
   const detail = [
     event && eventDisplayName(event),
-    type !== 'scout-profile' && name,
+    scoutName,
     new Date(doc.updatedAt).toLocaleString(),
   ]
     .filter(Boolean)

@@ -5,6 +5,14 @@ export class ScoutProfileClaimConflictError extends Error {
   }
 }
 
+/** Sync cannot continue until these shared records are deleted or replaced. */
+export class BrokenTeamRecordsError extends Error {
+  constructor(readonly records: string[], reason: string) {
+    super(reason);
+    this.name = 'BrokenTeamRecordsError';
+  }
+}
+
 export class RemoteSyncDeviceNotJoinedError extends Error {
   readonly datasetId: string;
   readonly deviceId: string;

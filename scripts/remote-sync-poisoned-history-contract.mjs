@@ -576,6 +576,25 @@ try {
     assert.deepEqual(loadSkippedScoutProfiles(datasetId), []);
   });
 
+  await test('a broken report stops sync and names the record to delete', async () => {
+    const { adapter } = scenario([
+      brokenReport(1),
+      // Too damaged to describe, so the ID is the only way to find it.
+      change(2, 'match-scouting-entry', 'unreadable', {}),
+      brokenReport(3, 'since deleted'),
+      change(4, 'match-scouting-entry', 'since deleted', null, true),
+    ]);
+    await assert.rejects(syncScoutingEntries(adapter), error => {
+      assert.equal(error.name, 'BrokenTeamRecordsError');
+      assert.match(error.message, brokenReportError);
+      assert.deepEqual(error.records, [
+        'Team 3314 · Match 1 · qm1 · red · 2026miket · Contract Scout',
+        'Match report · 2026miket · ID unreadable',
+      ]);
+      return true;
+    });
+  });
+
   const failedStorage = scenario([profileChange(1, { valid: true }), profileChange(2, { tombstone: true })]);
   const storageError = new Error('Injected profile persistence failure');
   failedStorage.port.applyRemoteProfileIfUnchanged = async () => { throw storageError; };

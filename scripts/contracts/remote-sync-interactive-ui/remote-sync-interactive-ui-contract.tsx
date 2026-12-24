@@ -13,6 +13,7 @@ import {
 import {
   __getJoinInputs,
   __setAdmissionOutcome,
+  __setPulledChanges,
   __setRejectOnlineReads,
 } from '@/core/sync/remoteSyncClientFactory';
 import { configureScoutProfileSyncPort } from '@/core/sync/scoutProfileSyncPort';
@@ -205,6 +206,39 @@ assert.ok(screen.getByText('sam'), 'the notice names the broken profile');
 act(() => saveSkippedScoutProfiles(storedConnection.datasetId, []));
 await waitFor(() =>
   assert.equal(screen.queryByText('A scout profile couldn’t be synced'), null)
+);
+
+__setPulledChanges([
+  {
+    datasetId: storedConnection.datasetId,
+    cursor: 1,
+    documentId: 'broken',
+    documentType: 'match-scouting-entry',
+    revision: 1,
+    changedAt: 1,
+    operation: 'upsert',
+    document: {
+      datasetId: storedConnection.datasetId,
+      documentId: 'broken',
+      documentType: 'match-scouting-entry',
+      scopeKey: '2026miket',
+      revision: 1,
+      updatedAt: 1,
+      updatedByDeviceId: 'other',
+      tombstone: false,
+      payload: { id: 'broken', eventKey: '2026miket', teamNumber: 3314, matchNumber: 12 },
+    },
+  },
+]);
+await user.click(screen.getByRole('button', { name: 'Sync now' }));
+await screen.findByText('A broken report is stopping sync');
+assert.ok(screen.getByText(/Team 3314 · Match 12/), 'the error names the report to delete');
+assert.ok(screen.getByText(/unsent reports are safe/i));
+assert.equal(screen.queryByText(/Check your connection/), null);
+__setPulledChanges([]);
+await user.click(screen.getByRole('button', { name: 'Sync now' }));
+await waitFor(() =>
+  assert.equal(screen.queryByText('A broken report is stopping sync'), null)
 );
 assert.equal(
   screen.queryByRole('button', { name: 'Delete selected shared documents' }),

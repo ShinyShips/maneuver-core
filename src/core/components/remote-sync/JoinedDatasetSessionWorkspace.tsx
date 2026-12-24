@@ -396,7 +396,36 @@ export function JoinedDatasetSessionWorkspace({
         </Alert>
       )}
 
-      {syncState.phase === 'error' && syncState.error && (
+      {syncState.phase === 'error' && syncState.brokenRecords && (
+        <Alert variant="destructive">
+          <AlertTitle>
+            {syncState.brokenRecords.length === 1
+              ? 'A broken report is stopping sync'
+              : `${syncState.brokenRecords.length} broken reports are stopping sync`}
+          </AlertTitle>
+          <AlertDescription className="wrap-anywhere">
+            <ul className="font-semibold">
+              {syncState.brokenRecords.slice(0, 5).map((record, index) => (
+                <li key={index}>{record}</li>
+              ))}
+              {syncState.brokenRecords.length > 5 && (
+                <li>and {syncState.brokenRecords.length - 5} more</li>
+              )}
+            </ul>
+            <p>
+              Your unsent reports are safe on this device. Ask your scouting lead to delete{' '}
+              {syncState.brokenRecords.length === 1 ? 'this report' : 'these reports'} in Manage
+              Sync, then tap Sync now.
+            </p>
+            <details>
+              <summary className="cursor-pointer">Show error details</summary>
+              {syncState.error}
+            </details>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {syncState.phase === 'error' && syncState.error && !syncState.brokenRecords && (
         <Alert variant="destructive">
           <AlertTitle>Couldn’t sync</AlertTitle>
           <AlertDescription>

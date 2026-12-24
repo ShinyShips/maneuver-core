@@ -4,6 +4,7 @@ import {
   canonicalDocumentQueue,
 } from './canonicalDocumentQueue';
 import type { RemoteSyncRunResult } from './remoteSyncEngine';
+import { BrokenTeamRecordsError } from './remoteSyncErrors';
 
 export type { RemoteSyncRunResult } from './remoteSyncEngine';
 
@@ -31,6 +32,8 @@ export interface RemoteSyncRuntimeState {
   trigger?: RemoteSyncRuntimeTrigger;
   lastResult?: RemoteSyncRunResult;
   error?: string;
+  /** Shared records a lead must delete before sync can continue. */
+  brokenRecords?: string[];
 }
 
 export interface RemoteSyncRuntime {
@@ -159,6 +162,7 @@ export function createRemoteSyncRuntime(
             trigger,
             lastResult: state.lastResult,
             error: error instanceof Error ? error.message : 'Remote sync failed.',
+            ...(error instanceof BrokenTeamRecordsError ? { brokenRecords: error.records } : {}),
           });
         }
         scheduleRetry();

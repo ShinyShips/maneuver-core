@@ -15,7 +15,7 @@ export async function testScoutProfileClaims({
   datasetId: string;
   backend: string;
   /** Overwrites the shared copy with a broken one, as a client that skips the app could. */
-  corruptProfile?: (documentId: string) => Promise<void>;
+  corruptProfile?: (documentId: string, deviceId: string) => Promise<void>;
 }) {
   await test(`${backend}: concurrent first-use claims commit only one scout identity`, async () => {
     const documentId = 'concurrent claim';
@@ -81,7 +81,9 @@ export async function testScoutProfileClaims({
     );
 
     if (!corruptProfile) return;
-    await corruptProfile(documentId);
+    // Either device can win the claim. A device may replace its own broken write, so
+    // the other one must make it for the winner's claim to conflict.
+    await corruptProfile(documentId, loser.deviceId);
     await assert.rejects(
       winner.client.pushDocuments({ ...claim, deviceId: winner.deviceId }),
       error => error instanceof Error && error.name === 'ScoutProfileClaimConflictError',

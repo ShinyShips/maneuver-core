@@ -1,5 +1,6 @@
 import type { RemoteSyncConnection } from '@/core/sync/remoteSyncConnection';
 import type {
+  CanonicalSyncChange,
   JoinDatasetInput,
   JoinedDeviceIdentity,
   ScoutRemoteSyncClient,
@@ -9,6 +10,7 @@ type AdmissionOutcome = 'accept' | 'reject';
 
 let admissionOutcome: AdmissionOutcome = 'accept';
 let rejectOnlineReads = false;
+let pulledChanges: CanonicalSyncChange[] = [];
 let acceptedDevice: JoinedDeviceIdentity | null = null;
 const joinInputs: JoinDatasetInput[] = [];
 
@@ -18,6 +20,10 @@ export function __setAdmissionOutcome(nextOutcome: AdmissionOutcome): void {
 
 export function __setRejectOnlineReads(nextValue: boolean): void {
   rejectOnlineReads = nextValue;
+}
+
+export function __setPulledChanges(changes: CanonicalSyncChange[]): void {
+  pulledChanges = changes;
 }
 
 export function __getJoinInputs(): JoinDatasetInput[] {
@@ -65,7 +71,8 @@ export function createScoutRemoteSyncClientForConnection(
       if (rejectOnlineReads) {
         throw new Error('The Team dataset is temporarily unavailable.');
       }
-      return { changes: [], nextCursor: input.afterCursor, hasMore: false };
+      const changes = pulledChanges.filter(change => change.cursor > input.afterCursor);
+      return { changes, nextCursor: changes.at(-1)?.cursor ?? input.afterCursor, hasMore: false };
     },
     async submitRejoinRecoveryBatch() {
       throw new Error('Rejoin recovery is outside this interactive contract.');

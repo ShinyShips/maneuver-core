@@ -132,8 +132,9 @@ Reports still sync, and each device keeps the last good copy it has. The scout's
 usually replaces the broken copy. Otherwise, delete that profile here. The notice clears after the next
 sync.
 
-If sync reports an invalid Canonical payload, a match report, pit report or restored record is broken.
-Investigate the affected record and use authorized Cleanup if it should be removed. Devices can then
+If a device says **A broken report is stopping sync**, the Sync page names the report by team, match,
+event and scout, or by its ID if those are unreadable. Search for the same details here, check the
+report, and delete it if it can't be replaced with a valid copy. Devices can then
 replay past its malformed historical revision to the valid deletion. Until the current record is
 repaired, sync stops without discarding queued work. A malformed current record, including a scout
 profile, may also prevent a backup or Portable snapshot; retain any usable local export before

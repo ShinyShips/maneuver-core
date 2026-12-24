@@ -21,7 +21,12 @@ import type { ScoutingEntrySyncDocument } from './scoutingEntryDocuments';
 import { loadSyncCursor, loadSyncCursorEpoch, saveSyncCursor } from './remoteSyncCursor';
 import { markRemoteSyncDocumentsSynced, rememberAppliedDocument } from './remoteSyncDocumentStatus';
 import { createScoutRemoteSyncClientForConnection } from './remoteSyncClientFactory';
-import { RemoteSyncDeviceRevokedError, ScoutProfileClaimConflictError } from './remoteSyncErrors';
+import {
+  BrokenTeamRecordsError,
+  RemoteSyncDeviceRevokedError,
+  ScoutProfileClaimConflictError,
+} from './remoteSyncErrors';
+import { summarizeTeamRecord } from './teamRecordDescription';
 import { disconnectRemoteSyncDeviceIfRevoked } from './remoteSyncRevocation';
 import { preservePostRejoinRecoveryData } from './rejoinRecoveryPreparation';
 import { assertCanonicalDocumentPayload } from './canonicalDocumentValidation';
@@ -436,7 +441,7 @@ async function pullRemoteChanges(
   const initialCursor = loadSyncCursor(connection.datasetId);
   let validatedCursor = initialCursor;
   let scannedThrough = initialCursor;
-  const invalidDocuments = new Map<string, unknown>();
+  const invalidDocuments = new Map<string, { record: string; error: unknown }>();
   const repairedHistory = new Map<number, string>();
   const lastReplacement = new Map<string, number>();
   // A replay from the start finds every broken profile again.
@@ -465,12 +470,19 @@ async function pullRemoteChanges(
       // One broken profile must not stop everyone's reports. Keep the last good copy
       // and report it. Broken reports and restored records still stop the sync.
       if (canSkipBrokenProfile(change)) skippedProfiles.add(change.documentId);
-      else invalidDocuments.set(key, error);
+      else invalidDocuments.set(key, { record: summarizeTeamRecord(change.document), error });
       repairedHistory.set(change.cursor, await fingerprintChange(change));
     }
     validatedCursor = change.cursor;
   }
-  if (invalidDocuments.size > 0) throw invalidDocuments.values().next().value;
+  if (invalidDocuments.size > 0) {
+    const broken = [...invalidDocuments.values()];
+    const [first] = broken;
+    throw new BrokenTeamRecordsError(
+      broken.map(({ record }) => record),
+      first?.error instanceof Error ? first.error.message : 'A shared record is broken.'
+    );
+  }
 
   // Only apply the validated prefix. New appends belong to the next pull.
   const changes =
