@@ -1,4 +1,4 @@
-import { stableJsonStringify } from '../portableDatasetRecoveryProtocol';
+import { stableJsonStringify } from '../portableDatasetRestorePlan';
 import { getAuth } from 'firebase/auth';
 import {
   collection,

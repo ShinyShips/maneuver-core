@@ -50,10 +50,9 @@
     "test:remote-sync:competition": "node scripts/run-browser-recovery-emulator.mjs --workload",
     "test:remote-sync:backup-limit": "node scripts/browser-backup-contract.mjs --size-limit",
     "test:remote-sync:browser-recovery": "node scripts/browser-backup-contract.mjs && node scripts/browser-recovery-ui-contract.mjs",
-    "test:remote-sync:focused": "npm run test:remote-sync:browser-recovery && node scripts/framework-boundary-contract.mjs && node scripts/remote-sync-capability-contract.mjs && node scripts/remote-sync-supported-backend-contract.mjs && node scripts/canonical-document-queue-contract.mjs && node scripts/canonical-document-validation-contract.mjs && node scripts/remote-sync-poisoned-history-contract.mjs && node scripts/local-scouting-change-ingress-contract.mjs && npm run test:remote-sync:profile-indexeddb && node scripts/remote-sync-membership-contract.mjs && node scripts/remote-sync-cleanup-protocol-contract.mjs && node scripts/remote-sync-rejoin-protocol-contract.mjs && node scripts/remote-sync-rejoin-isolation-contract.mjs && npm run test:remote-sync:portable-recovery && node scripts/remote-sync-overview-projection-contract.mjs && node scripts/remote-sync-onboarding-contract.mjs && node scripts/remote-sync-interactive-ui-contract.mjs && node scripts/remote-sync-runtime-contract.mjs && npm run test:remote-sync:concurrency && npm run test:remote-sync:utilities",
+    "test:remote-sync:focused": "npm run test:remote-sync:browser-recovery && node scripts/framework-boundary-contract.mjs && node scripts/remote-sync-capability-contract.mjs && node scripts/remote-sync-supported-backend-contract.mjs && node scripts/canonical-document-queue-contract.mjs && node scripts/canonical-document-validation-contract.mjs && node scripts/remote-sync-poisoned-history-contract.mjs && node scripts/local-scouting-change-ingress-contract.mjs && npm run test:remote-sync:profile-indexeddb && node scripts/remote-sync-membership-contract.mjs && node scripts/remote-sync-cleanup-protocol-contract.mjs && node scripts/remote-sync-rejoin-protocol-contract.mjs && node scripts/remote-sync-rejoin-isolation-contract.mjs && npm run test:remote-sync:restore-plan && node scripts/remote-sync-overview-projection-contract.mjs && node scripts/remote-sync-onboarding-contract.mjs && node scripts/remote-sync-interactive-ui-contract.mjs && node scripts/remote-sync-runtime-contract.mjs && npm run test:remote-sync:concurrency && npm run test:remote-sync:utilities",
     "test:remote-sync:profile-indexeddb": "node scripts/scout-profile-indexeddb-contract.mjs && node scripts/remote-sync-rejoin-race-contract.mjs",
     "test:remote-sync:firebase-rules": "node scripts/remote-sync-firebase-rules-contract.mjs",
-    "test:remote-sync:firebase-locks": "node scripts/remote-sync-mutation-lock-concurrency-contract.mjs",
     "test:remote-sync:emulator": "node scripts/run-remote-sync-emulator-tests.mjs",
     "firebase:emulators": "node scripts/start-firestore-emulator.mjs",
     "test:remote-sync:utilities": "node scripts/utilities-operator-service-contract.mjs && node scripts/utilities-operator-controller-contract.mjs && node scripts/utilities-operator-workspace-interactive-contract.mjs",
@@ -61,7 +60,7 @@
     "smoke:remote-sync:emulator": "node scripts/remote-sync-smoke.mjs --emulator",
     "typecheck:contracts": "tsc --project tsconfig.contracts.json",
     "test:remote-sync:concurrency": "npm run typecheck:contracts && node scripts/remote-sync-concurrency-contract.mjs",
-    "test:remote-sync:portable-recovery": "npm run typecheck:contracts && node scripts/remote-sync-portable-recovery-protocol-contract.mjs"
+    "test:remote-sync:restore-plan": "npm run typecheck:contracts && node scripts/remote-sync-restore-plan-contract.mjs"
   },
   "keywords": [
     "frc",

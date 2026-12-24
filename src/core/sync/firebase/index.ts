@@ -2,12 +2,9 @@ export {
   createFirebaseCleanupDeviceClient,
   createFirebaseDatasetOperatorClient,
   createFirebaseScoutRemoteSyncClient,
-  createFirebaseServerLocalRecoveryClient,
 } from './firebaseRemoteSyncAdapter';
-export type { FirebaseServerLocalCapability } from './firebaseRemoteSyncAdapter';
 export { createFirebaseUtilitiesBackend } from './firebaseUtilitiesBackend';
 export type { FirebaseOperatorSession, FirebaseUtilitiesBackend } from './firebaseUtilitiesBackend';
-export type { ServerLocalSnapshotStore } from './serverLocalSnapshotStore';
 
 export {
   createFirebaseBackendConnection,

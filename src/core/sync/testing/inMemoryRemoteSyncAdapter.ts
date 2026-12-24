@@ -5,7 +5,6 @@ import type {
   CleanupCanonicalDocumentsInput,
   CleanupCanonicalDocumentsResult,
   CleanupDatasetEventRecord,
-  CreatePortableDatasetSnapshotServerLocalInput,
   CreateCleanupCredentialInput,
   CreateDatasetInput,
   CreateJoinCredentialInput,
@@ -17,38 +16,26 @@ import type {
   DeviceRevocationDatasetEventRecord,
   GetJoinedDatasetOverviewInput,
   GetSubmittedRejoinRecoveryBatchInput,
-  GlobalRejoinResetResult,
   JoinedDatasetOverview,
   DatasetJoinCredential,
   JoinDatasetInput,
   JoinedDeviceIdentity,
   ListRejoinRecoveryBatchesInput,
-  ListRejoinRecoveryBatchesServerLocalInput,
   PullChangesInput,
   PullChangesResult,
-  PortableDatasetSnapshot,
-  PortableDatasetSnapshotSummary,
   PreviewRejoinRecoveryBatchInput,
-  PreviewRejoinRecoveryBatchServerLocalInput,
   ProvisionCleanupAuthorityInput,
   PushDocumentsInput,
   PushDocumentsResult,
   ScoutRemoteSyncClient,
-  ServerLocalRecoveryClient,
+  PortableDatasetSnapshot,
   RejoinRecoveryBatch,
   RejoinRecoveryPreview,
   ReconsiderRejectedRejoinEntriesInput,
-  ReconsiderRejectedRejoinEntriesServerLocalInput,
-  ResetDatasetForRejoinServerLocalInput,
   RevokeJoinedDeviceInput,
   RevokeJoinedDeviceResult,
-  RestorePortableDatasetSnapshotServerLocalInput,
   RotateJoinCredentialInput,
-  ServerLocalCleanupCanonicalDocumentsInput,
-  ServerLocalRevokeJoinedDeviceInput,
-  ServerLocalRestoreResult,
   ReviewRejoinRecoveryBatchInput,
-  ReviewRejoinRecoveryBatchServerLocalInput,
   SubmitRejoinRecoveryBatchInput,
   SharedRestoreEvent,
   TeamDataset,
@@ -60,6 +47,8 @@ import {
 } from '../datasetOverview';
 import { RemoteSyncDeviceNotJoinedError, RemoteSyncDeviceRevokedError } from '../remoteSyncErrors';
 import { OfficialSyncProtocol } from '../officialSyncProtocol';
+import { createCanonicalDocumentKey } from '../canonicalDocumentIdentity';
+import { createPortableDatasetRestorePlan } from '../portableDatasetRestorePlan';
 import {
   InMemoryCanonicalDocumentCommitStore,
   type InMemoryCanonicalDocumentCommitDataset,
@@ -72,7 +61,6 @@ import {
   InMemoryRejoinRecoveryProtocolStore,
   type InMemoryRejoinRecoveryProtocolDataset,
 } from './inMemoryRejoinRecoveryProtocolStore';
-import { InMemoryPortableDatasetRecoveryStore } from './inMemoryPortableDatasetRecoveryStore';
 import {
   InMemoryTeamDatasetMembershipStore,
   type InMemoryStoredCredential,
@@ -93,19 +81,24 @@ interface InMemoryDatasetState
   sharedRestoreEvents: SharedRestoreEvent[];
   sharedCleanupEvents: CleanupDatasetEventRecord[];
   sharedDeviceRevocationEvents: DeviceRevocationDatasetEventRecord[];
-  snapshots: Map<string, PortableDatasetSnapshot>;
   rejoinRecoveryBatches: Map<string, RejoinRecoveryBatch>;
   cursor: number;
 }
 
+/** Lets a contract act as the team owner restoring a browser backup. */
+interface InMemoryRestoreControls {
+  captureSnapshot(datasetId: string, snapshotLabel: string): PortableDatasetSnapshot;
+  publishRestore(snapshot: PortableDatasetSnapshot, reason?: string): SharedRestoreEvent;
+}
+
 export function createInMemoryRemoteSyncAdapter(): ScoutRemoteSyncClient &
   DatasetOperatorClient &
-  ServerLocalRecoveryClient {
+  InMemoryRestoreControls {
   return new InMemoryRemoteSyncAdapter();
 }
 
 class InMemoryRemoteSyncAdapter
-  implements ScoutRemoteSyncClient, DatasetOperatorClient, ServerLocalRecoveryClient
+  implements ScoutRemoteSyncClient, DatasetOperatorClient, InMemoryRestoreControls
 {
   private readonly datasets = new Map<string, InMemoryDatasetState>();
   private readonly officialSyncProtocol = new OfficialSyncProtocol(
@@ -121,26 +114,13 @@ class InMemoryRemoteSyncAdapter
           dataset.cleanupCapabilities.delete(deviceId);
         }
       },
-      recordDatasetEvent: (datasetId, event) => {
-        this.requireDataset(datasetId).events.push(structuredClone(event));
-      },
     }),
     new InMemoryCleanupProtocolStore({
       loadDataset: datasetId => this.datasets.get(datasetId),
     }),
     new InMemoryRejoinRecoveryProtocolStore({
       loadDataset: datasetId => this.datasets.get(datasetId),
-    }),
-    {
-      portableDatasetRecoveryStore: new InMemoryPortableDatasetRecoveryStore({
-        loadDataset: datasetId => this.datasets.get(datasetId),
-        createDataset: dataset => {
-          const state = createEmptyDatasetState(dataset);
-          this.datasets.set(dataset.datasetId, state);
-          return state;
-        },
-      }),
-    }
+    })
   );
 
   async createDataset(input: CreateDatasetInput): Promise<TeamDataset> {
@@ -175,49 +155,6 @@ class InMemoryRemoteSyncAdapter
     input: CleanupCanonicalDocumentsInput
   ): Promise<CleanupCanonicalDocumentsResult> {
     return this.officialSyncProtocol.cleanupCanonicalDocuments(input);
-  }
-
-  async cleanupCanonicalDocumentsServerLocal(
-    input: ServerLocalCleanupCanonicalDocumentsInput
-  ): Promise<CleanupCanonicalDocumentsResult> {
-    return this.officialSyncProtocol.cleanupCanonicalDocumentsServerLocal(input);
-  }
-
-  async revokeJoinedDeviceServerLocal(
-    input: ServerLocalRevokeJoinedDeviceInput
-  ): Promise<RevokeJoinedDeviceResult> {
-    return this.officialSyncProtocol.revokeJoinedDeviceServerLocal(input);
-  }
-
-  async resetDatasetForRejoinServerLocal(
-    input: ResetDatasetForRejoinServerLocalInput
-  ): Promise<GlobalRejoinResetResult> {
-    return this.officialSyncProtocol.resetDatasetForRejoinServerLocal(input);
-  }
-
-  async createPortableDatasetSnapshotServerLocal(
-    input: CreatePortableDatasetSnapshotServerLocalInput
-  ): Promise<PortableDatasetSnapshot> {
-    return this.officialSyncProtocol.createPortableDatasetSnapshotServerLocal(input);
-  }
-
-  async getPortableDatasetSnapshotServerLocal(
-    datasetId: string,
-    snapshotId: string
-  ): Promise<PortableDatasetSnapshot> {
-    return this.officialSyncProtocol.getPortableDatasetSnapshotServerLocal(datasetId, snapshotId);
-  }
-
-  async listPortableDatasetSnapshotsServerLocal(
-    datasetId: string
-  ): Promise<PortableDatasetSnapshotSummary[]> {
-    return this.officialSyncProtocol.listPortableDatasetSnapshotsServerLocal(datasetId);
-  }
-
-  async restorePortableDatasetSnapshotServerLocal(
-    input: RestorePortableDatasetSnapshotServerLocalInput
-  ): Promise<ServerLocalRestoreResult> {
-    return this.officialSyncProtocol.restorePortableDatasetSnapshotServerLocal(input);
   }
 
   async rotateJoinCredential(input: RotateJoinCredentialInput): Promise<DatasetJoinCredential> {
@@ -282,30 +219,6 @@ class InMemoryRemoteSyncAdapter
     input: ReconsiderRejectedRejoinEntriesInput
   ): Promise<RejoinRecoveryBatch> {
     return this.officialSyncProtocol.reconsiderRejectedRejoinEntries(input);
-  }
-
-  async listRejoinRecoveryBatchesServerLocal(
-    input: ListRejoinRecoveryBatchesServerLocalInput
-  ): Promise<RejoinRecoveryBatch[]> {
-    return this.officialSyncProtocol.listRejoinRecoveryBatchesServerLocal(input);
-  }
-
-  async previewRejoinRecoveryBatchServerLocal<TPayload = unknown>(
-    input: PreviewRejoinRecoveryBatchServerLocalInput
-  ): Promise<RejoinRecoveryPreview<TPayload>> {
-    return this.officialSyncProtocol.previewRejoinRecoveryBatchServerLocal<TPayload>(input);
-  }
-
-  async reviewRejoinRecoveryBatchServerLocal(
-    input: ReviewRejoinRecoveryBatchServerLocalInput
-  ): Promise<RejoinRecoveryBatch> {
-    return this.officialSyncProtocol.reviewRejoinRecoveryBatchServerLocal(input);
-  }
-
-  async reconsiderRejectedRejoinEntriesServerLocal(
-    input: ReconsiderRejectedRejoinEntriesServerLocalInput
-  ): Promise<RejoinRecoveryBatch> {
-    return this.officialSyncProtocol.reconsiderRejectedRejoinEntriesServerLocal(input);
   }
 
   async pullChanges<TPayload = unknown>(
@@ -373,6 +286,47 @@ class InMemoryRemoteSyncAdapter
     });
   }
 
+  captureSnapshot(datasetId: string, snapshotLabel: string): PortableDatasetSnapshot {
+    const { dataset, cursor, currentDocuments } = this.requireDataset(datasetId);
+    return structuredClone({
+      protocolVersion: 1,
+      snapshotId: crypto.randomUUID(),
+      snapshotLabel,
+      createdAt: Date.now(),
+      createdBy: { actorDeviceId: 'browser', actorDisplayName: 'Browser backup' },
+      dataset,
+      cursor,
+      documents: [...currentDocuments.values()],
+    });
+  }
+
+  publishRestore(snapshot: PortableDatasetSnapshot, reason?: string): SharedRestoreEvent {
+    const { datasetId } = snapshot.dataset;
+    const dataset = this.requireDataset(datasetId);
+    const plan = createPortableDatasetRestorePlan({
+      datasetId,
+      snapshot,
+      currentDocuments: [...dataset.currentDocuments.values()],
+      currentCursor: dataset.cursor,
+      occurredAt: Date.now(),
+      eventId: crypto.randomUUID(),
+      actorDeviceId: 'team-owner',
+      actorDisplayName: 'Team owner',
+      reason,
+    });
+    for (const document of plan.restoredDocuments) {
+      dataset.currentDocuments.set(
+        createCanonicalDocumentKey(document.documentType, document.documentId),
+        document
+      );
+    }
+    dataset.changes.push(...plan.changes);
+    dataset.cursor = plan.cursor;
+    const event = createSharedRestoreEvent(plan.event);
+    dataset.sharedRestoreEvents.push(event);
+    return event;
+  }
+
   private requireDataset(datasetId: string): InMemoryDatasetState {
     const dataset = this.datasets.get(datasetId);
 
@@ -396,7 +350,6 @@ function createEmptyDatasetState(dataset: TeamDataset): InMemoryDatasetState {
     sharedRestoreEvents: [],
     sharedCleanupEvents: [],
     sharedDeviceRevocationEvents: [],
-    snapshots: new Map(),
     rejoinRecoveryBatches: new Map(),
     cursor: 0,
   };

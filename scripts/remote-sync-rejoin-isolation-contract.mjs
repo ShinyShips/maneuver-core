@@ -91,7 +91,12 @@ try {
     saveRemoteSyncConnection(connection);
     return connection;
   };
-  const actor = { actorDeviceId: 'operator', actorDisplayName: 'Operator', datasetId: dataset.datasetId };
+  await join('reviewer');
+  const cleanupCredential = await adapter.createCleanupCredential({
+    datasetId: dataset.datasetId, operatorDeviceId: 'operator' });
+  const reviewer = { datasetId: dataset.datasetId, deviceId: 'reviewer' };
+  await adapter.provisionCleanupAuthority({ ...reviewer,
+    credentialId: cleanupCredential.credentialId, credentialSecret: cleanupCredential.secret });
   await join('trusted');
   const entry = { id: '2026test::qm1::3314::red', eventKey: '2026test', matchKey: 'qm1',
     matchNumber: 1, teamNumber: 3314, allianceColor: 'red', scoutName: 'Scout A',
@@ -110,7 +115,8 @@ try {
       predictedWinner: 'blue', timestamp: Date.now(), verified: false }] };
   await saveScoutingEntry(revokedEntry);
   await port.saveLocalProfile(revokedProfile);
-  await adapter.revokeJoinedDeviceServerLocal({ ...actor, targetDeviceId: revoked.deviceId });
+  await adapter.revokeJoinedDevice({ datasetId: dataset.datasetId,
+    actorDeviceId: 'reviewer', targetDeviceId: revoked.deviceId });
   captureRejoinRecoveryContext(revoked);
   canonicalDocumentQueue.discardDevice(dataset.datasetId, revoked.deviceId);
   clearRemoteSyncConnection();
@@ -149,7 +155,7 @@ try {
   };
   await publishOrdinaryEdits('before-review');
   const [batch] = await submitPostRejoinRecoveryBatch(adapter, prepared);
-  await adapter.reviewRejoinRecoveryBatchServerLocal({ ...actor, batchId: batch.batchId,
+  await adapter.reviewRejoinRecoveryBatch({ ...reviewer, batchId: batch.batchId,
     decisions: batch.entries.map(item => ({ entryId: item.entryId, action: 'reject' })) });
   await refreshPostRejoinRecoveryBatchStatus(adapter);
   assert.equal(prepareRejectedRejoinRecoveryEntries(batch.batchId).documents.length, 2,
@@ -158,7 +164,7 @@ try {
   const held = prepareRejectedRejoinRecoveryEntries(batch.batchId);
   assert.deepEqual(held.documents.find(document => document.documentType === 'match-scouting-entry').payload,
     revokedEntry, 'ordinary edits do not mutate the held match recovery copy');
-  await adapter.reconsiderRejectedRejoinEntriesServerLocal({ ...actor, batchId: batch.batchId,
+  await adapter.reconsiderRejectedRejoinEntries({ ...reviewer, batchId: batch.batchId,
     entryIds: batch.entries.map(item => item.entryId) });
   await saveScoutingEntry({ ...(await db.scoutingData.get(entry.id)), timestamp: Date.now() + 1000,
     gameData: { queuedAfterReview: true } });
@@ -167,7 +173,7 @@ try {
     scout: { ...queuedProfile.scout, lastUpdated: Date.now() + 1000 },
     achievements: [...queuedProfile.achievements, { id: 'queued-only', achievementId: 'queued-only',
       scoutName: 'Scout A', unlockedAt: Date.now() }] });
-  await adapter.reviewRejoinRecoveryBatchServerLocal({ ...actor, batchId: batch.batchId,
+  await adapter.reviewRejoinRecoveryBatch({ ...reviewer, batchId: batch.batchId,
     decisions: batch.entries.map(item => ({ entryId: item.entryId, action: 'approve', resolution: 'use-submitted' })) });
   await syncScoutingEntries(adapter);
   assert.deepEqual(await db.scoutingData.get(entry.id), revokedEntry,
@@ -214,7 +220,7 @@ try {
   assert.deepEqual(chunks.map(chunk => chunk.entries.length), [5, 5, 2], 'all 12 entries are submitted automatically');
   assert.equal(attemptedIds[1], attemptedIds[2], 'an uncertain chunk retries its immutable submission identity');
   assert.equal(attemptedIds.filter(id => id === attemptedIds[0]).length, 1, 'acknowledged chunks are not resubmitted');
-  const allBatches = await adapter.listRejoinRecoveryBatchesServerLocal(actor);
+  const allBatches = await adapter.listRejoinRecoveryBatches(reviewer);
   assert.equal(allBatches.length, 4, 'the server retains the held batch plus exactly three new chunks');
   await assert.rejects(() => adapter.submitRejoinRecoveryBatch({
     datasetId: dataset.datasetId, deviceId: rejoined.deviceId, revokedDeviceId: revoked.deviceId,

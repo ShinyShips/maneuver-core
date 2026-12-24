@@ -29,7 +29,6 @@ import type {
   CleanupCanonicalDocumentsResult,
   CleanupDeviceClient,
   CleanupDatasetEventRecord,
-  CreatePortableDatasetSnapshotServerLocalInput,
   CreateCleanupCredentialInput,
   CreateDatasetInput,
   CreateJoinCredentialInput,
@@ -41,38 +40,25 @@ import type {
   DeviceRevocationDatasetEventRecord,
   GetJoinedDatasetOverviewInput,
   GetSubmittedRejoinRecoveryBatchInput,
-  GlobalRejoinResetResult,
   JoinedDatasetOverview,
   DatasetJoinCredential,
   JoinDatasetInput,
   JoinedDeviceIdentity,
   ListRejoinRecoveryBatchesInput,
-  ListRejoinRecoveryBatchesServerLocalInput,
   PullChangesInput,
   PullChangesResult,
-  PortableDatasetSnapshot,
-  PortableDatasetSnapshotSummary,
   PreviewRejoinRecoveryBatchInput,
-  PreviewRejoinRecoveryBatchServerLocalInput,
   PushDocumentsInput,
   PushDocumentsResult,
   ProvisionCleanupAuthorityInput,
   ScoutRemoteSyncClient,
-  ServerLocalRecoveryClient,
   RejoinRecoveryBatch,
   RejoinRecoveryPreview,
   ReconsiderRejectedRejoinEntriesInput,
-  ReconsiderRejectedRejoinEntriesServerLocalInput,
-  ResetDatasetForRejoinServerLocalInput,
   RevokeJoinedDeviceInput,
   RevokeJoinedDeviceResult,
-  RestorePortableDatasetSnapshotServerLocalInput,
   RotateJoinCredentialInput,
-  ServerLocalCleanupCanonicalDocumentsInput,
-  ServerLocalRevokeJoinedDeviceInput,
-  ServerLocalRestoreResult,
   ReviewRejoinRecoveryBatchInput,
-  ReviewRejoinRecoveryBatchServerLocalInput,
   SubmitRejoinRecoveryBatchInput,
   SharedRestoreEvent,
   TeamDataset,
@@ -87,10 +73,8 @@ import { OfficialSyncProtocol } from '../officialSyncProtocol';
 import { FirestoreCanonicalDocumentCommitStore, type PulledHead } from './firestoreCanonicalDocumentCommitStore';
 import { FirestoreCleanupProtocolStore } from './firestoreCleanupProtocolStore';
 import { FirestoreRejoinRecoveryProtocolStore } from './firestoreRejoinRecoveryProtocolStore';
-import { FirestorePortableDatasetRecoveryStore } from './firestorePortableDatasetRecoveryStore';
 import { FirestoreTeamDatasetMembershipStore } from './firestoreTeamDatasetMembershipStore';
 import type { FirebaseRemoteSyncConfig } from './remoteSyncFirebaseConfig';
-import type { ServerLocalSnapshotStore } from './serverLocalSnapshotStore';
 import { FirebaseAuthenticatedAccess, isPermissionDenied } from './firebaseAuthenticatedAccess';
 import {
   activeVersion,
@@ -123,7 +107,6 @@ import { MATCH_UPLOAD_BATCH_SIZE } from '../matchUpload';
 const connectedEmulators = new Set<string>();
 const connectedAuthEmulators = new Set<string>();
 const JOINED_FIRESTORE_DESTRUCTIVE_ITEM_LIMIT = 5;
-const SERVER_LOCAL_FIRESTORE_DESTRUCTIVE_ITEM_LIMIT = 200;
 
 export function createFirebaseScoutRemoteSyncClient(
   config: FirebaseRemoteSyncConfig
@@ -172,21 +155,6 @@ export function createFirebaseDatasetOperatorClient(
   config: FirebaseRemoteSyncConfig
 ): DatasetOperatorClient {
   return createDatasetOperatorClientFacade(new FirebaseRemoteSyncAdapter(config, 'operator'));
-}
-
-export function createFirebaseServerLocalRecoveryClient(
-  config: FirebaseRemoteSyncConfig,
-  capability: FirebaseServerLocalCapability
-): ServerLocalRecoveryClient {
-  return createServerLocalRecoveryClientFacade(
-    new FirebaseRemoteSyncAdapter(config, 'server-local', capability)
-  );
-}
-
-export interface FirebaseServerLocalCapability {
-  snapshotStore: ServerLocalSnapshotStore;
-  /** Existing Firebase Auth UID that owns a dataset restored into an absent target. */
-  restoreOwnerUid?: string;
 }
 
 function createScoutRemoteSyncClientFacade(
@@ -244,38 +212,7 @@ function createDatasetOperatorClientFacade(
   };
 }
 
-function createServerLocalRecoveryClientFacade(
-  implementation: FirebaseRemoteSyncAdapter
-): ServerLocalRecoveryClient {
-  return {
-    cleanupCanonicalDocumentsServerLocal: input =>
-      implementation.cleanupCanonicalDocumentsServerLocal(input),
-    revokeJoinedDeviceServerLocal: input => implementation.revokeJoinedDeviceServerLocal(input),
-    resetDatasetForRejoinServerLocal: input =>
-      implementation.resetDatasetForRejoinServerLocal(input),
-    listRejoinRecoveryBatchesServerLocal: input =>
-      implementation.listRejoinRecoveryBatchesServerLocal(input),
-    previewRejoinRecoveryBatchServerLocal: input =>
-      implementation.previewRejoinRecoveryBatchServerLocal(input),
-    reviewRejoinRecoveryBatchServerLocal: input =>
-      implementation.reviewRejoinRecoveryBatchServerLocal(input),
-    reconsiderRejectedRejoinEntriesServerLocal: input =>
-      implementation.reconsiderRejectedRejoinEntriesServerLocal(input),
-    createPortableDatasetSnapshotServerLocal: input =>
-      implementation.createPortableDatasetSnapshotServerLocal(input),
-    listPortableDatasetSnapshotsServerLocal: datasetId =>
-      implementation.listPortableDatasetSnapshotsServerLocal(datasetId),
-    getPortableDatasetSnapshotServerLocal: (datasetId, snapshotId) =>
-      implementation.getPortableDatasetSnapshotServerLocal(datasetId, snapshotId),
-    restorePortableDatasetSnapshotServerLocal: input =>
-      implementation.restorePortableDatasetSnapshotServerLocal(input),
-    getDatasetHealth: datasetId => implementation.getDatasetHealth(datasetId),
-  };
-}
-
-class FirebaseRemoteSyncAdapter
-  implements ScoutRemoteSyncClient, DatasetOperatorClient, ServerLocalRecoveryClient
-{
+class FirebaseRemoteSyncAdapter implements ScoutRemoteSyncClient, DatasetOperatorClient {
   private readonly app: FirebaseApp;
   private readonly auth: Auth;
   private readonly firestore: Firestore;
@@ -286,8 +223,7 @@ class FirebaseRemoteSyncAdapter
 
   constructor(
     config: FirebaseRemoteSyncConfig,
-    clientKind: 'scout' | 'operator' | 'server-local',
-    private readonly serverLocalCapability?: FirebaseServerLocalCapability
+    clientKind: 'scout' | 'operator'
   ) {
     if (!import.meta.env.DEV && (config.authEmulator || config.firestoreEmulator)) {
       throw new Error('Test databases are only available in development.');
@@ -336,18 +272,7 @@ class FirebaseRemoteSyncAdapter
       new FirestoreCanonicalDocumentCommitStore(this.firestore, this.pulledVersions),
       new FirestoreTeamDatasetMembershipStore(this.firestore),
       new FirestoreCleanupProtocolStore(this.firestore, this.auth),
-      new FirestoreRejoinRecoveryProtocolStore(this.firestore, this.auth),
-      {
-        ...(this.serverLocalCapability
-          ? {
-              portableDatasetRecoveryStore: new FirestorePortableDatasetRecoveryStore(
-                this.firestore,
-                this.serverLocalCapability.snapshotStore,
-                this.serverLocalCapability.restoreOwnerUid
-              ),
-            }
-          : {}),
-      }
+      new FirestoreRejoinRecoveryProtocolStore(this.firestore, this.auth)
     );
   }
 
@@ -405,74 +330,6 @@ class FirebaseRemoteSyncAdapter
       'Joined-device Firebase cleanup targets'
     );
     return this.officialSyncProtocol.cleanupCanonicalDocuments(input);
-  }
-
-  async cleanupCanonicalDocumentsServerLocal(
-    input: ServerLocalCleanupCanonicalDocumentsInput
-  ): Promise<CleanupCanonicalDocumentsResult> {
-    this.requireServerLocalCapability('Server-local cleanup');
-    assertDestructiveItemLimit(
-      input.targets.length,
-      SERVER_LOCAL_FIRESTORE_DESTRUCTIVE_ITEM_LIMIT,
-      'Server-local Firebase cleanup targets'
-    );
-    return this.officialSyncProtocol.cleanupCanonicalDocumentsServerLocal(input);
-  }
-
-  async revokeJoinedDeviceServerLocal(
-    input: ServerLocalRevokeJoinedDeviceInput
-  ): Promise<RevokeJoinedDeviceResult> {
-    this.requireServerLocalCapability('Server-local device revocation');
-    return this.officialSyncProtocol.revokeJoinedDeviceServerLocal(input);
-  }
-
-  async resetDatasetForRejoinServerLocal(
-    input: ResetDatasetForRejoinServerLocalInput
-  ): Promise<GlobalRejoinResetResult> {
-    this.requireServerLocalCapability('Global rejoin reset');
-    return this.officialSyncProtocol.resetDatasetForRejoinServerLocal(input);
-  }
-
-  async createPortableDatasetSnapshotServerLocal(
-    input: CreatePortableDatasetSnapshotServerLocalInput
-  ): Promise<PortableDatasetSnapshot> {
-    this.requireServerLocalCapability('Portable dataset snapshot creation');
-    return this.officialSyncProtocol.createPortableDatasetSnapshotServerLocal(input);
-  }
-
-  async getPortableDatasetSnapshotServerLocal(
-    datasetId: string,
-    snapshotId: string
-  ): Promise<PortableDatasetSnapshot> {
-    this.requireServerLocalCapability('Portable dataset snapshot retrieval');
-    return this.officialSyncProtocol.getPortableDatasetSnapshotServerLocal(datasetId, snapshotId);
-  }
-
-  async listPortableDatasetSnapshotsServerLocal(
-    datasetId: string
-  ): Promise<PortableDatasetSnapshotSummary[]> {
-    this.requireServerLocalCapability('Portable dataset snapshot listing');
-    return this.officialSyncProtocol.listPortableDatasetSnapshotsServerLocal(datasetId);
-  }
-
-  async restorePortableDatasetSnapshotServerLocal(
-    input: RestorePortableDatasetSnapshotServerLocalInput
-  ): Promise<ServerLocalRestoreResult> {
-    this.requireServerLocalCapability('Server-local restore');
-    return this.officialSyncProtocol.restorePortableDatasetSnapshotServerLocal(input);
-  }
-
-  private requireServerLocalCapability(operation: string): FirebaseServerLocalCapability {
-    const isNodeServer =
-      typeof window === 'undefined' &&
-      typeof process !== 'undefined' &&
-      process.release?.name === 'node';
-    if (!this.serverLocalCapability || !isNodeServer) {
-      throw new Error(
-        `${operation} requires a privileged server adapter in a Node server process, not the Firebase browser adapter.`
-      );
-    }
-    return this.serverLocalCapability;
   }
 
   async rotateJoinCredential(input: RotateJoinCredentialInput): Promise<DatasetJoinCredential> {
@@ -622,44 +479,6 @@ class FirebaseRemoteSyncAdapter
       'Joined-device Firebase rejoin reconsiderations'
     );
     return this.officialSyncProtocol.reconsiderRejectedRejoinEntries(input);
-  }
-
-  async listRejoinRecoveryBatchesServerLocal(
-    input: ListRejoinRecoveryBatchesServerLocalInput
-  ): Promise<RejoinRecoveryBatch[]> {
-    this.requireServerLocalCapability('Server-local rejoin recovery review');
-    return this.officialSyncProtocol.listRejoinRecoveryBatchesServerLocal(input);
-  }
-
-  async previewRejoinRecoveryBatchServerLocal<TPayload = unknown>(
-    input: PreviewRejoinRecoveryBatchServerLocalInput
-  ): Promise<RejoinRecoveryPreview<TPayload>> {
-    this.requireServerLocalCapability('Server-local rejoin recovery review');
-    return this.officialSyncProtocol.previewRejoinRecoveryBatchServerLocal<TPayload>(input);
-  }
-
-  async reviewRejoinRecoveryBatchServerLocal(
-    input: ReviewRejoinRecoveryBatchServerLocalInput
-  ): Promise<RejoinRecoveryBatch> {
-    this.requireServerLocalCapability('Server-local rejoin recovery review');
-    assertDestructiveItemLimit(
-      input.decisions.length,
-      SERVER_LOCAL_FIRESTORE_DESTRUCTIVE_ITEM_LIMIT,
-      'Server-local Firebase rejoin decisions'
-    );
-    return this.officialSyncProtocol.reviewRejoinRecoveryBatchServerLocal(input);
-  }
-
-  async reconsiderRejectedRejoinEntriesServerLocal(
-    input: ReconsiderRejectedRejoinEntriesServerLocalInput
-  ): Promise<RejoinRecoveryBatch> {
-    this.requireServerLocalCapability('Server-local rejoin recovery review');
-    assertDestructiveItemLimit(
-      input.entryIds.length,
-      SERVER_LOCAL_FIRESTORE_DESTRUCTIVE_ITEM_LIMIT,
-      'Server-local Firebase rejoin reconsiderations'
-    );
-    return this.officialSyncProtocol.reconsiderRejectedRejoinEntriesServerLocal(input);
   }
 
   async pullChanges<TPayload = unknown>(

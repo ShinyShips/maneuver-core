@@ -6,7 +6,6 @@ import {
   type Timestamp,
   type Transaction,
 } from 'firebase/firestore';
-import type { DatasetMutationLock } from '../officialSyncProtocol';
 import type { CleanupCapabilityProjection } from '../datasetOverview';
 import type {
   CanonicalSyncChange,
@@ -41,7 +40,6 @@ export const firestoreDatasetCollections = {
 
 export const firestoreDatasetMetadataIds = {
   cursor: 'cursor',
-  mutationLock: 'mutation_lock',
 } as const;
 
 export interface FirestoreCursorMetadata {
@@ -163,49 +161,9 @@ export interface FirestoreTransientCredentialProof {
   expiresAt: Timestamp;
 }
 
-export interface FirestoreDatasetMutationLockRecord {
-  kind: DatasetMutationLock;
-  operationId: string;
-  acquiredAt: number;
-  leaseExpiresAt?: number;
-  status: 'active' | 'failed';
-  failedAt?: number;
-}
-
 export interface FirestoreJoinedCleanupAuthorizationSnapshot {
   authorizationDevice?: JoinedDeviceIdentity;
   authorizationCapability?: CleanupCapabilityProjection;
-}
-
-export async function readDatasetMutationSnapshot(
-  transaction: Transaction,
-  firestore: Firestore,
-  datasetId: string
-): Promise<DocumentSnapshot> {
-  return transaction.get(operationLockRef(firestore, datasetId));
-}
-
-export function projectActiveDatasetMutation(
-  snapshot: DocumentSnapshot
-): DatasetMutationLock | undefined {
-  if (!snapshot.exists()) return undefined;
-
-  const kind = snapshot.data()?.kind;
-  if (kind !== 'restore' && kind !== 'membership-reset') {
-    throw new Error('Remote sync dataset has an invalid mutation lock.');
-  }
-
-  return kind;
-}
-
-export async function readActiveDatasetMutation(
-  transaction: Transaction,
-  firestore: Firestore,
-  datasetId: string
-): Promise<DatasetMutationLock | undefined> {
-  return projectActiveDatasetMutation(
-    await readDatasetMutationSnapshot(transaction, firestore, datasetId)
-  );
 }
 
 export function readCurrentCursor(snapshot: DocumentSnapshot): number {
@@ -290,9 +248,8 @@ export async function readJoinedCleanupAuthorization(
   transaction: Transaction,
   firestore: Firestore,
   datasetId: string,
-  deviceId: string | undefined
+  deviceId: string
 ): Promise<FirestoreJoinedCleanupAuthorizationSnapshot> {
-  if (deviceId === undefined) return {};
   const [deviceSnapshot, capabilitySnapshot] = await Promise.all([
     transaction.get(deviceRef(firestore, datasetId, deviceId)),
     transaction.get(publicCleanupDeviceRef(firestore, datasetId, deviceId)),
@@ -302,14 +259,14 @@ export async function readJoinedCleanupAuthorization(
 }
 
 export function projectJoinedCleanupAuthorization(
-  deviceSnapshot: DocumentSnapshot | undefined,
-  capabilitySnapshot: DocumentSnapshot | undefined
+  deviceSnapshot: DocumentSnapshot,
+  capabilitySnapshot: DocumentSnapshot
 ): FirestoreJoinedCleanupAuthorizationSnapshot {
   return {
-    ...(deviceSnapshot?.exists()
+    ...(deviceSnapshot.exists()
       ? { authorizationDevice: deviceSnapshot.data() as JoinedDeviceIdentity }
       : {}),
-    ...(capabilitySnapshot?.exists()
+    ...(capabilitySnapshot.exists()
       ? {
           authorizationCapability: capabilitySnapshot.data() as CleanupCapabilityProjection,
         }
@@ -347,14 +304,6 @@ export function cursorRef(firestore: Firestore, datasetId: string) {
     datasetRef(firestore, datasetId),
     firestoreDatasetCollections.metadata,
     firestoreDatasetMetadataIds.cursor
-  );
-}
-
-export function operationLockRef(firestore: Firestore, datasetId: string) {
-  return doc(
-    datasetRef(firestore, datasetId),
-    firestoreDatasetCollections.metadata,
-    firestoreDatasetMetadataIds.mutationLock
   );
 }
 

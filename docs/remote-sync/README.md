@@ -49,5 +49,5 @@ use all three paths.
 | Ordinary joined scouting device | Push and pull its selected events, see broad dataset health, and export readable data          |
 | Cleanup-capable joined device   | Perform attributed replicated cleanup, revoke devices, download backups, and review restore conflicts and Post-rejoin submissions |
 
-A Dataset join artifact grants admission only. It does not grant operator, Cleanup, or server-local
+A Dataset join artifact grants admission only. It does not grant operator or Cleanup
 authority. Manage Sync uses its own sign-in, separate from the scout session on the same device.

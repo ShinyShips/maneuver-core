@@ -1,4 +1,4 @@
-import { stableJsonStringify } from './portableDatasetRecoveryProtocol';
+import { stableJsonStringify } from './portableDatasetRestorePlan';
 import {
   canonicalDocumentQueue,
   sameQueuedWrite,

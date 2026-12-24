@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createInMemorySnapshotStore } from './in-memory-snapshot-store.mjs';
 import { matchScoutingPayload } from './remote-sync-document-fixtures.mjs';
 import { createHash } from 'node:crypto';
 import {
@@ -62,8 +61,9 @@ const vite = await createServer({
 });
 
 try {
-  const { createFirebaseScoutRemoteSyncClient, createFirebaseServerLocalRecoveryClient } =
-    await vite.ssrLoadModule('/src/core/sync/firebase/firebaseRemoteSyncAdapter.ts');
+  const { createFirebaseScoutRemoteSyncClient } = await vite.ssrLoadModule(
+    '/src/core/sync/firebase/firebaseRemoteSyncAdapter.ts'
+  );
   const { createFirebaseUtilitiesBackend } = await vite.ssrLoadModule(
     '/src/core/sync/firebase/firebaseUtilitiesBackend.ts'
   );
@@ -248,12 +248,6 @@ try {
       deviceDisplayName: 'Expired credential device',
     })
   );
-  assert.equal(
-    (await adminFirestore.doc(`datasets/${dataset.datasetId}/metadata/mutation_lock`).get()).exists,
-    false,
-    'ordinary admission precondition must start without a dataset mutation lock'
-  );
-
   const cleanupScout = createScoutClient(createFirebaseScoutRemoteSyncClient, 'cleanup-member');
   await signInAnonymously(cleanupScout.auth);
   const proofProbeAt = Date.now();
@@ -886,112 +880,6 @@ try {
       change => change.cleanupEventId === exactFiveCleanup.event.eventId
     ),
     'every Cleanup tombstone change must durably reference its paired audit event'
-  );
-  const restoreLockReference = adminFirestore.doc(
-    `datasets/${dataset.datasetId}/metadata/mutation_lock`
-  );
-  await restoreLockReference.set({
-    kind: 'restore',
-    operationId: 'rules-contract-active-restore',
-    status: 'active',
-    acquiredAt: Date.now(),
-  });
-  try {
-    await assert.rejects(
-      () =>
-        ordinaryScout.client.pushDocuments({
-          datasetId: dataset.datasetId,
-          deviceId: ordinaryIdentity.deviceId,
-          documents: [
-            {
-              documentId: 'blocked-by-restore-lock',
-              documentType: 'match-scouting-entry',
-              scopeKey: '2026test',
-              tombstone: false,
-              payload: matchScoutingPayload('blocked-by-restore-lock', { eventKey: '2026test', comments: 'must not publish during restore' }),
-            },
-          ],
-        }),
-      /recovery action running/u
-    );
-    await assertPermissionDenied(() =>
-      runTransaction(ordinaryScout.firestore, async transaction => {
-        const [cursorSnapshot, currentDocumentSnapshot] = await Promise.all([
-          transaction.get(ordinaryCursorReference),
-          transaction.get(ordinaryCanonicalReference),
-        ]);
-        const currentDocument = currentDocumentSnapshot.data();
-        const nextCursor = cursorSnapshot.data().currentCursor + 1;
-        const changedAt = Date.now();
-        const blockedDocument = {
-          ...currentDocument,
-          revision: currentDocument.revision + 1,
-          updatedAt: changedAt,
-          updatedByDeviceId: ordinaryIdentity.deviceId,
-          tombstone: false,
-          payload: { ...currentDocument.payload, comments: 'raw mutation must not bypass restore lock' },
-          lastChangeCursor: nextCursor,
-        };
-        transaction.set(ordinaryCanonicalReference, blockedDocument);
-        transaction.set(
-          doc(
-            ordinaryScout.firestore,
-            'datasets',
-            dataset.datasetId,
-            'document_changes',
-            String(nextCursor)
-          ),
-          {
-            datasetId: dataset.datasetId,
-            cursor: nextCursor,
-            documentId: blockedDocument.documentId,
-            documentType: blockedDocument.documentType,
-            revision: blockedDocument.revision,
-            changedAt,
-            operation: 'upsert',
-            document: blockedDocument,
-          }
-        );
-        transaction.set(ordinaryCursorReference, { currentCursor: nextCursor });
-      })
-    );
-    await assertPermissionDenied(() =>
-      setDoc(
-        doc(
-          operatorFirestore,
-          'datasets',
-          dataset.datasetId,
-          'credentials',
-          'blocked-by-restore-lock'
-        ),
-        {
-          ...storedCredential,
-          credentialId: 'blocked-by-restore-lock',
-          createdAt: Date.now(),
-        }
-      )
-    );
-    await assert.rejects(
-      () =>
-        cleanupScout.client.cleanupCanonicalDocuments({
-          datasetId: dataset.datasetId,
-          deviceId: cleanupIdentity.deviceId,
-          targets: [
-            {
-              documentType: 'match-scouting-entry',
-              documentId: 'rules-contract-entry',
-            },
-          ],
-        }),
-      /recovery action running/u
-    );
-  } finally {
-    await restoreLockReference.delete();
-  }
-  assert.equal(
-    (await getDoc(canonicalReference)).data().tombstone,
-    false,
-    'an active restore lock must leave canonical data unchanged'
   );
   await assertPermissionDenied(() =>
     setDoc(
@@ -1693,182 +1581,90 @@ try {
     )
   );
 
-  const serverAppName = uniqueAppName('server-local');
-  const serverApp = initializeApp(firebase, serverAppName);
-  appsToDelete.push(serverApp);
-  const serverAuth = getAuth(serverApp);
-  connectAuthEmulator(serverAuth, `http://${authHost}:${authPort}`, {
-    disableWarnings: true,
+  // Older deployments honored this claim. No claim may grant access beyond ownership and membership.
+  const claimant = createRawClient(uniqueAppName('claimant'));
+  const claimantEmail = `claimant-${Date.now()}@example.test`;
+  const claimantUser = await adminAuth.createUser({
+    email: claimantEmail,
+    password: operatorPassword,
   });
-  const serverEmail = `server-local-${Date.now()}@example.test`;
-  const serverPassword = 'server-local-correct-horse-battery-staple';
-  const serverUser = await adminAuth.createUser({
-    email: serverEmail,
-    password: serverPassword,
-  });
-  await adminAuth.setCustomUserClaims(serverUser.uid, { maneuverServerLocal: true });
-  await signInWithEmailAndPassword(serverAuth, serverEmail, serverPassword);
-  await serverAuth.currentUser.getIdToken(true);
-  const memorySnapshotStore = createInMemorySnapshotStore();
-  const serverClient = createFirebaseServerLocalRecoveryClient(
-    {
-      firebase,
-      firestoreEmulator: { host: firestoreHost, port: firestorePort },
-      appName: serverAppName,
-    },
-    {
-      restoreOwnerUid: operatorSession.uid,
-      snapshotStore: memorySnapshotStore,
-    }
-  );
-  const serverFirestore = getFirestore(serverApp);
-  const completedArchive = await serverClient.createPortableDatasetSnapshotServerLocal({
-    datasetId: dataset.datasetId,
-    actorDeviceId: 'server-local-contract', actorDisplayName: 'Server-local contract',
-    snapshotLabel: 'Completed before pending failure',
-  });
-  const pendingSnapshot = { ...completedArchive, snapshotId: 'pending-archive-contract', snapshotLabel: 'Pending archive' };
-  const pendingEvent = {
-    datasetId: dataset.datasetId, eventId: 'pending-archive-backup', eventType: 'backup',
-    actorDeviceId: pendingSnapshot.createdBy.actorDeviceId,
-    actorDisplayName: pendingSnapshot.createdBy.actorDisplayName,
-    occurredAt: pendingSnapshot.createdAt,
-    snapshotId: pendingSnapshot.snapshotId, snapshotLabel: pendingSnapshot.snapshotLabel,
-  };
-  await memorySnapshotStore.stage({ snapshot: pendingSnapshot, event: pendingEvent });
-  const pendingEventReference = adminFirestore.doc(`datasets/${dataset.datasetId}/dataset_events/${pendingEvent.eventId}`);
-  await pendingEventReference.set({ ...pendingEvent, snapshotLabel: 'Conflicting event identity' });
-  const reopenedArchiveClient = createFirebaseServerLocalRecoveryClient({
-    firebase, firestoreEmulator: { host: firestoreHost, port: firestorePort }, appName: serverAppName,
-  }, { restoreOwnerUid: operatorSession.uid, snapshotStore: memorySnapshotStore });
-  assert.deepEqual(
-    (await reopenedArchiveClient.listPortableDatasetSnapshotsServerLocal(dataset.datasetId)).map(item => item.snapshotId),
-    [completedArchive.snapshotId], 'a failed pending publication cannot hide an unrelated completed archive after restart'
-  );
-  assert.deepEqual(await reopenedArchiveClient.getPortableDatasetSnapshotServerLocal(dataset.datasetId, completedArchive.snapshotId), completedArchive);
-  await assert.rejects(reopenedArchiveClient.getPortableDatasetSnapshotServerLocal(dataset.datasetId, pendingSnapshot.snapshotId), /identity collision/);
-  assert.equal(memorySnapshotStore.pending.size, 1, 'a failed pending receipt remains retryable');
-  await pendingEventReference.set(pendingEvent);
-  await Promise.all([
-    reopenedArchiveClient.listPortableDatasetSnapshotsServerLocal(dataset.datasetId),
-    reopenedArchiveClient.listPortableDatasetSnapshotsServerLocal(dataset.datasetId),
-  ]);
-  assert.deepEqual(await reopenedArchiveClient.getPortableDatasetSnapshotServerLocal(dataset.datasetId, pendingSnapshot.snapshotId), pendingSnapshot);
-  assert.equal(memorySnapshotStore.pending.size, 0);
-  assert.deepEqual((await pendingEventReference.get()).data(), pendingEvent,
-    'concurrent reconciliation retains exactly one matching immutable Backup event');
-  const serverCanonicalReference = doc(
-    serverFirestore,
-    'datasets',
-    dataset.datasetId,
-    'documents',
-    'match-scouting-entry_rules-contract-entry'
-  );
-  const serverCanonicalDocument = (await getDoc(serverCanonicalReference)).data();
+  await adminAuth.setCustomUserClaims(claimantUser.uid, { maneuverServerLocal: true });
+  await signInWithEmailAndPassword(claimant.auth, claimantEmail, operatorPassword);
+  const claimantToken = await claimant.auth.currentUser.getIdTokenResult(true);
+  assert.equal(claimantToken.claims.maneuverServerLocal, true);
+  const claimantDoc = (...path) =>
+    doc(claimant.firestore, 'datasets', dataset.datasetId, ...path);
+  const claimedDocumentId = 'match-scouting-entry_rules-contract-entry';
+  for (const path of [
+    [],
+    ['metadata', 'cursor'],
+    ['documents', claimedDocumentId],
+    ['devices', ordinaryIdentity.deviceId],
+    ['credentials', rotatedCredential.credentialId],
+  ]) {
+    assert.ok(
+      (await adminFirestore.doc(claimantDoc(...path).path).get()).exists,
+      `the claim check needs a real record at ${path.join('/')}`
+    );
+    await assertPermissionDenied(() => getDoc(claimantDoc(...path)));
+  }
+  const claimedDocument = (
+    await adminFirestore.doc(claimantDoc('documents', claimedDocumentId).path).get()
+  ).data();
   await assertPermissionDenied(() =>
-    setDoc(serverCanonicalReference, {
-      ...serverCanonicalDocument,
-      revision: serverCanonicalDocument.revision + 2,
+    setDoc(claimantDoc('documents', claimedDocumentId), {
+      ...claimedDocument,
+      revision: claimedDocument.revision + 1,
     })
   );
-  await assertPermissionDenied(() =>
-    setDoc(serverCanonicalReference, {
-      ...serverCanonicalDocument,
-      revision: serverCanonicalDocument.revision - 1,
-    })
-  );
-  await assertPermissionDenied(() =>
-    setDoc(serverCanonicalReference, {
-      ...serverCanonicalDocument,
-      revision: serverCanonicalDocument.revision + 1,
-      payload: null,
-    })
-  );
-  await assertPermissionDenied(() =>
-    setDoc(serverCanonicalReference, {
-      ...serverCanonicalDocument,
-      revision: serverCanonicalDocument.revision + 1,
-      scopeKey: '',
-    })
-  );
-  await assertPermissionDenied(() =>
-    setDoc(serverCanonicalReference, {
-      ...serverCanonicalDocument,
-      revision: serverCanonicalDocument.revision + 1,
-      updatedByDeviceId: '',
-    })
-  );
+  for (const firestore of [claimant.firestore, operatorFirestore, cleanupScout.firestore]) {
+    await assertPermissionDenied(() =>
+      setDoc(doc(firestore, 'datasets', dataset.datasetId, 'metadata', 'mutation_lock'), {
+        kind: 'restore',
+        operationId: 'retired-restore-lock',
+        status: 'active',
+        acquiredAt: Date.now(),
+      })
+    );
+  }
   const halfCreatedDatasetId = `half-created-${Date.now()}`;
   await assertPermissionDenied(() =>
-    setDoc(doc(serverFirestore, 'datasets', halfCreatedDatasetId), {
+    setDoc(doc(operatorFirestore, 'datasets', halfCreatedDatasetId), {
       datasetId: halfCreatedDatasetId,
       displayName: 'Must remain absent',
       createdAt: Date.now(),
-      createdByDeviceId: 'server-local-contract',
+      createdByDeviceId: 'operator-console',
       ownerUid: operatorSession.uid,
     })
   );
-  const absentResetDatasetId = `absent-reset-${Date.now()}`;
+  await adminAuth.deleteUser(claimantUser.uid);
+
+  const { credential: replacementCredential } =
+    await operatorBackend.ownerAccess.disconnectEveryone(dataset.datasetId, dataset.displayName);
+  const storedReplacement = (
+    await adminFirestore
+      .doc(`datasets/${dataset.datasetId}/credentials/${replacementCredential.credentialId}`)
+      .get()
+  ).data();
+  assert.equal(storedReplacement?.secret, undefined);
+  assert.equal(
+    storedReplacement?.secretHash,
+    createHash('sha256').update(replacementCredential.secret).digest('hex'),
+    'disconnecting everyone keeps the replacement admission record hash-only'
+  );
+  assert.equal(
+    (await operatorBackend.getOwnerInvite(dataset.datasetId))?.credential.secret,
+    replacementCredential.secret
+  );
   await assert.rejects(
     () =>
-      serverClient.resetDatasetForRejoinServerLocal({
-        datasetId: absentResetDatasetId,
-        typedDatasetName: 'Absent reset target',
-        actorDeviceId: 'server-local-contract',
-        actorDisplayName: 'Server-local contract',
+      cleanupScout.client.pullChanges({
+        datasetId: dataset.datasetId,
+        deviceId: cleanupIdentity.deviceId,
+        afterCursor: 0,
       }),
-    /dataset not found/u
+    /revoked/u
   );
-  assert.equal(
-    (
-      await adminFirestore
-        .doc(`datasets/${absentResetDatasetId}/metadata/mutation_lock`)
-        .get()
-    ).exists,
-    false,
-    'an absent Global rejoin reset must not strand a failed mutation lock'
-  );
-  const reset = await serverClient.resetDatasetForRejoinServerLocal({
-    datasetId: dataset.datasetId,
-    typedDatasetName: dataset.displayName,
-    actorDeviceId: 'server-local-contract',
-    actorDisplayName: 'Server-local contract',
-  });
-  const storedResetCredential = (
-    await adminFirestore
-      .doc(
-        `datasets/${dataset.datasetId}/credentials/${reset.replacementJoinCredential.credentialId}`
-      )
-      .get()
-  ).data();
-  assert.equal(storedResetCredential?.secret, undefined);
-  assert.ok(
-    (await operatorBackend.getOwnerInvite(dataset.datasetId))?.credential.secret ===
-      reset.replacementJoinCredential.secret
-  );
-  assert.equal(
-    storedResetCredential?.secretHash,
-    createHash('sha256').update(reset.replacementJoinCredential.secret).digest('hex'),
-    'global reset keeps the admission credential record hash-only'
-  );
-  const storedResetEvent = (
-    await adminFirestore
-      .doc(`datasets/${dataset.datasetId}/dataset_events/${reset.event.eventId}`)
-      .get()
-  ).data();
-  assert.deepEqual(storedResetEvent, reset.event, 'Global reset audit event must be durable');
-  assert.equal(storedResetEvent?.actorDeviceId, 'server-local-contract');
-  assert.equal(storedResetEvent?.actorDisplayName, 'Server-local contract');
-  assert.equal(storedResetEvent?.revokedDeviceCount, reset.revokedDeviceIds.length);
-  assert.equal(
-    storedResetEvent?.revokedJoinCredentialCount,
-    reset.revokedJoinCredentialIds.length
-  );
-  assert.equal(
-    storedResetEvent?.replacementJoinCredentialId,
-    reset.replacementJoinCredential.credentialId
-  );
-  await adminAuth.deleteUser(serverUser.uid);
 
   await deleteAdminApp(adminApp);
   console.log('Remote sync authenticated Firebase Rules conformance contract passed.');

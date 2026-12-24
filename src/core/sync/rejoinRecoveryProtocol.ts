@@ -2,15 +2,9 @@ import { createCanonicalDocumentKey } from './canonicalDocumentIdentity';
 import { assertCanonicalDocumentPayload } from './canonicalDocumentValidation';
 import { createCanonicalSyncChange } from './canonicalSyncChange';
 import { RemoteSyncDeviceNotJoinedError, RemoteSyncDeviceRevokedError } from './remoteSyncErrors';
-import type { DatasetMutationLock, OfficialSyncProtocolRuntime } from './officialSyncProtocol';
+import type { OfficialSyncProtocolRuntime } from './officialSyncProtocol';
 import type { CleanupCapabilityProjection } from './datasetOverview';
-import {
-  assertCleanupAuthorization,
-  assertDatasetMutationAvailable,
-  cleanupAuthorizationDeviceId,
-  cleanupAuthorizationRequest,
-  type ProtocolAuthorization,
-} from './protocolAuthorization';
+import { assertCleanupAuthorization } from './protocolAuthorization';
 import {
   applyRejoinRecoveryDecision,
   getPendingRejoinRecoveryEntry,
@@ -27,11 +21,13 @@ import type {
   RejoinRecoveryPreview,
   SubmitRejoinRecoveryBatchInput,
   GetSubmittedRejoinRecoveryBatchInput,
+  ListRejoinRecoveryBatchesInput,
+  PreviewRejoinRecoveryBatchInput,
+  ReconsiderRejectedRejoinEntriesInput,
   ReviewRejoinRecoveryBatchInput,
 } from './types';
 
 export interface RejoinRecoveryAuthorizationSnapshot {
-  activeDatasetMutation?: DatasetMutationLock;
   authorizationDevice?: JoinedDeviceIdentity;
   authorizationCapability?: CleanupCapabilityProjection;
 }
@@ -77,7 +73,7 @@ export interface RejoinRecoverySubmissionRequest {
 export interface RejoinRecoveryBatchRequest {
   datasetId: string;
   batchId: string;
-  authorizationDeviceId?: string;
+  authorizationDeviceId: string;
   /**
    * Entries whose Canonical documents must be read inside the review transaction.
    * Omit only for full-batch reads such as preview; mutation paths should name the
@@ -101,7 +97,7 @@ export interface RejoinRecoveryProtocolStore {
   ): Promise<TResult>;
   readBatches(
     datasetId: string,
-    authorizationDeviceId: string | undefined,
+    authorizationDeviceId: string,
     authorize: RejoinRecoveryAuthorizer
   ): Promise<RejoinRecoveryBatchesSnapshot>;
   readBatch<TPayload = unknown>(
@@ -116,21 +112,6 @@ export interface RejoinRecoveryProtocolStore {
     authorize: RejoinRecoveryAuthorizer,
     decide: (snapshot: RejoinRecoveryBatchSnapshot) => RejoinRecoveryProtocolMutation<TResult>
   ): Promise<TResult>;
-}
-
-interface RejoinRecoveryReviewPolicyInput {
-  datasetId: string;
-  batchId: string;
-  decisions: ReviewRejoinRecoveryBatchInput['decisions'];
-  authorization: ProtocolAuthorization;
-  actorDeviceId?: string;
-}
-
-interface RejoinRecoveryReconsiderationPolicyInput {
-  datasetId: string;
-  batchId: string;
-  entryIds: string[];
-  authorization: ProtocolAuthorization;
 }
 
 /** Transactional submission and review of data retained after a device rejoins. */
@@ -172,7 +153,6 @@ export class RejoinRecoveryProtocol {
         ...(input.submissionId === undefined ? {} : { batchId: input.submissionId }),
       },
       snapshot => {
-        assertDatasetMutationAvailable(snapshot.activeDatasetMutation, input.datasetId);
         if (!snapshot.submittingDevice || snapshot.submittingDevice.revokedAt !== undefined) {
           throw new Error(`Remote sync device is not joined to dataset ${input.datasetId}.`);
         }
@@ -228,15 +208,11 @@ export class RejoinRecoveryProtocol {
     return structuredClone(snapshot.batch);
   }
 
-  async listBatches(
-    datasetId: string,
-    access: ProtocolAuthorization
-  ): Promise<RejoinRecoveryBatch[]> {
+  async listBatches(input: ListRejoinRecoveryBatchesInput): Promise<RejoinRecoveryBatch[]> {
     const snapshot = await this.rejoinRecoveryProtocolStore.readBatches(
-      datasetId,
-      cleanupAuthorizationDeviceId(access),
-      authorization =>
-        assertCleanupAuthorization(authorization, datasetId, access, this.runtime, 'read')
+      input.datasetId,
+      input.deviceId,
+      authorization => assertCleanupAuthorization(authorization, input.deviceId, this.runtime)
     );
     return snapshot.batches
       .slice()
@@ -245,21 +221,18 @@ export class RejoinRecoveryProtocol {
   }
 
   async previewBatch<TPayload>(
-    datasetId: string,
-    batchId: string,
-    access: ProtocolAuthorization
+    input: PreviewRejoinRecoveryBatchInput
   ): Promise<RejoinRecoveryPreview<TPayload>> {
     const snapshot = await this.rejoinRecoveryProtocolStore.readBatch<TPayload>(
       {
-        datasetId,
-        batchId,
-        ...cleanupAuthorizationRequest(access),
+        datasetId: input.datasetId,
+        batchId: input.batchId,
+        authorizationDeviceId: input.deviceId,
       },
-      authorization =>
-        assertCleanupAuthorization(authorization, datasetId, access, this.runtime, 'read')
+      authorization => assertCleanupAuthorization(authorization, input.deviceId, this.runtime)
     );
     if (!snapshot.batch) {
-      throw new Error(`Rejoin recovery batch not found: ${batchId}`);
+      throw new Error(`Rejoin recovery batch not found: ${input.batchId}`);
     }
     assertUniqueRejoinRecoveryDocumentTargets(snapshot.batch.entries.map(entry => entry.document));
     return {
@@ -270,23 +243,17 @@ export class RejoinRecoveryProtocol {
     };
   }
 
-  async reviewBatch(input: RejoinRecoveryReviewPolicyInput): Promise<RejoinRecoveryBatch> {
+  async reviewBatch(input: ReviewRejoinRecoveryBatchInput): Promise<RejoinRecoveryBatch> {
     return this.rejoinRecoveryProtocolStore.withBatchTransaction(
       {
         datasetId: input.datasetId,
         batchId: input.batchId,
-        ...cleanupAuthorizationRequest(input.authorization),
+        authorizationDeviceId: input.deviceId,
         canonicalReadEntryIds: input.decisions
           .filter(decision => decision.action === 'approve')
           .map(decision => decision.entryId),
       },
-      authorization =>
-        assertCleanupAuthorization(
-          authorization,
-          input.datasetId,
-          input.authorization,
-          this.runtime
-        ),
+      authorization => assertCleanupAuthorization(authorization, input.deviceId, this.runtime),
       snapshot => {
         if (!snapshot.batch) {
           throw new Error(`Rejoin recovery batch not found: ${input.batchId}`);
@@ -294,11 +261,6 @@ export class RejoinRecoveryProtocol {
         assertUniqueRejoinRecoveryDocumentTargets(
           snapshot.batch.entries.map(entry => entry.document)
         );
-        const actorDeviceId =
-          input.actorDeviceId ?? cleanupAuthorizationDeviceId(input.authorization);
-        if (!actorDeviceId) {
-          throw new Error('Rejoin recovery review requires an attributed actor.');
-        }
         const batch = structuredClone(snapshot.batch);
         const documentsToWrite: CanonicalSyncDocument[] = [];
         const changesToAppend: CanonicalSyncChange[] = [];
@@ -320,7 +282,7 @@ export class RejoinRecoveryProtocol {
               datasetId: input.datasetId,
               revision: (existing?.revision ?? 0) + 1,
               updatedAt,
-              updatedByDeviceId: actorDeviceId,
+              updatedByDeviceId: input.deviceId,
             };
             nextCursor += 1;
             documentsToWrite.push(committedDocument);
@@ -357,22 +319,16 @@ export class RejoinRecoveryProtocol {
   }
 
   async reconsiderEntries(
-    input: RejoinRecoveryReconsiderationPolicyInput
+    input: ReconsiderRejectedRejoinEntriesInput
   ): Promise<RejoinRecoveryBatch> {
     return this.rejoinRecoveryProtocolStore.withBatchTransaction(
       {
         datasetId: input.datasetId,
         batchId: input.batchId,
-        ...cleanupAuthorizationRequest(input.authorization),
+        authorizationDeviceId: input.deviceId,
         canonicalReadEntryIds: [],
       },
-      authorization =>
-        assertCleanupAuthorization(
-          authorization,
-          input.datasetId,
-          input.authorization,
-          this.runtime
-        ),
+      authorization => assertCleanupAuthorization(authorization, input.deviceId, this.runtime),
       snapshot => {
         if (!snapshot.batch) {
           throw new Error(`Rejoin recovery batch not found: ${input.batchId}`);

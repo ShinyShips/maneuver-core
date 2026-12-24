@@ -53,7 +53,7 @@ export class InMemoryRejoinRecoveryProtocolStore implements RejoinRecoveryProtoc
 
   async readBatches(
     datasetId: string,
-    authorizationDeviceId: string | undefined,
+    authorizationDeviceId: string,
     authorize: RejoinRecoveryAuthorizer
   ): Promise<RejoinRecoveryBatchesSnapshot> {
     const dataset = this.requireDataset(datasetId);
@@ -114,9 +114,8 @@ export class InMemoryRejoinRecoveryProtocolStore implements RejoinRecoveryProtoc
 
 function authorizationSnapshot(
   dataset: InMemoryRejoinRecoveryProtocolDataset,
-  authorizationDeviceId?: string
+  authorizationDeviceId: string
 ) {
-  if (authorizationDeviceId === undefined) return {};
   return {
     authorizationDevice: dataset.devices.get(authorizationDeviceId),
     authorizationCapability: [...dataset.cleanupCapabilities.values()].find(

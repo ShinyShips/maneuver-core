@@ -13,7 +13,6 @@ try {
 const npmExecutable = platform() === 'win32' ? 'npm.cmd' : 'npm';
 const testCommand = [
   `${npmExecutable} run test:remote-sync:firebase-rules`,
-  `${npmExecutable} run test:remote-sync:firebase-locks`,
   `${npmExecutable} run smoke:remote-sync:emulator`,
 ].join(' && ');
 

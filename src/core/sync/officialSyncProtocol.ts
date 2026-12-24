@@ -14,19 +14,9 @@ import {
   type CanonicalCleanupCandidate,
 } from './canonicalDocumentCleanup';
 import type { CleanupCapabilityProjection } from './datasetOverview';
-import {
-  PortableDatasetRecoveryProtocol,
-  type PortableDatasetRecoveryStore,
-} from './portableDatasetRecoveryProtocol';
 import { RejoinRecoveryProtocol, type RejoinRecoveryProtocolStore } from './rejoinRecoveryProtocol';
 import { createCanonicalSyncChange } from './canonicalSyncChange';
-import {
-  assertCleanupAuthorization,
-  cleanupAuthorizationDeviceId,
-  cleanupAuthorizationRequest,
-  datasetMutationLabel,
-  type ProtocolAuthorization,
-} from './protocolAuthorization';
+import { assertCleanupAuthorization } from './protocolAuthorization';
 import type {
   CanonicalDocumentTarget,
   CanonicalDocumentType,
@@ -36,47 +26,31 @@ import type {
   CleanupCanonicalDocumentsInput,
   CleanupCanonicalDocumentsResult,
   CleanupDatasetEventRecord,
-  CreatePortableDatasetSnapshotServerLocalInput,
   CreateCleanupCredentialInput,
   CreateDatasetInput,
   CreateJoinCredentialInput,
   DatasetCleanupCredential,
-  DatasetEventRecord,
   DatasetJoinCredential,
   DeprovisionCleanupAuthorityInput,
   DeviceRevocationDatasetEventRecord,
   GetSubmittedRejoinRecoveryBatchInput,
-  GlobalRejoinResetResult,
   JoinDatasetInput,
   JoinedDeviceIdentity,
   ListRejoinRecoveryBatchesInput,
-  ListRejoinRecoveryBatchesServerLocalInput,
   PreviewRejoinRecoveryBatchInput,
-  PreviewRejoinRecoveryBatchServerLocalInput,
-  PortableDatasetSnapshot,
-  PortableDatasetSnapshotSummary,
   ProvisionCleanupAuthorityInput,
   PushDocumentsInput,
   PushDocumentsResult,
-  ResetDatasetForRejoinServerLocalInput,
   ReconsiderRejectedRejoinEntriesInput,
-  ReconsiderRejectedRejoinEntriesServerLocalInput,
   RejoinRecoveryBatch,
   RejoinRecoveryPreview,
   RevokeJoinedDeviceInput,
   RevokeJoinedDeviceResult,
   RotateJoinCredentialInput,
   ReviewRejoinRecoveryBatchInput,
-  ReviewRejoinRecoveryBatchServerLocalInput,
-  RestorePortableDatasetSnapshotServerLocalInput,
-  ServerLocalCleanupCanonicalDocumentsInput,
-  ServerLocalRestoreResult,
-  ServerLocalRevokeJoinedDeviceInput,
   SubmitRejoinRecoveryBatchInput,
   TeamDataset,
 } from './types';
-
-export type DatasetMutationLock = 'restore' | 'membership-reset';
 
 export interface CanonicalDocumentCommitTarget {
   documentType: CanonicalDocumentType;
@@ -91,7 +65,6 @@ export interface CanonicalDocumentCommitRequest {
 }
 
 export interface CanonicalDocumentCommitSnapshot<TPayload = unknown> {
-  activeDatasetMutation?: DatasetMutationLock;
   device?: JoinedDeviceIdentity;
   cursor: number;
   existingDocuments: Array<CanonicalSyncDocument<TPayload> | undefined>;
@@ -126,7 +99,6 @@ export interface TeamDatasetMembershipTransactionRequest {
 }
 
 export interface TeamDatasetMembershipSnapshot {
-  activeDatasetMutation?: DatasetMutationLock;
   dataset?: TeamDataset;
   credentials: Map<string, StoredJoinCredential>;
   devices: Map<string, JoinedDeviceIdentity>;
@@ -136,7 +108,6 @@ export interface TeamDatasetMembershipMutation<TResult> {
   credentialsToWrite: StoredJoinCredential[];
   devicesToWrite: JoinedDeviceIdentity[];
   cleanupAuthorityDeviceIdsToClear: string[];
-  event?: DatasetEventRecord;
   result: TResult;
 }
 
@@ -148,10 +119,6 @@ export interface TeamDatasetMembershipStore {
   createDataset(dataset: TeamDataset): Promise<void>;
   withTransaction<TResult>(
     request: TeamDatasetMembershipTransactionRequest,
-    decide: TeamDatasetMembershipDecider<TResult>
-  ): Promise<TResult>;
-  withGlobalRejoinReset<TResult>(
-    datasetId: string,
     decide: TeamDatasetMembershipDecider<TResult>
   ): Promise<TResult>;
 }
@@ -177,13 +144,12 @@ export interface CleanupAuthorityProvisioningRequest {
 
 export interface CleanupProtocolTransactionRequest {
   datasetId: string;
-  authorizationDeviceId?: string;
+  authorizationDeviceId: string;
   targetDeviceId?: string;
   targets?: CanonicalDocumentTarget[];
 }
 
 export interface CleanupProtocolTransactionSnapshot {
-  activeDatasetMutation?: DatasetMutationLock;
   authorizationDevice?: JoinedDeviceIdentity;
   authorizationCapability?: CleanupCapabilityProjection;
   targetDevice?: JoinedDeviceIdentity;
@@ -230,31 +196,9 @@ export type {
   RejoinRecoveryProtocolStore,
 } from './rejoinRecoveryProtocol';
 
-interface CleanupCanonicalDocumentsPolicyInput {
-  datasetId: string;
-  targets: CanonicalDocumentTarget[];
-  reason?: string;
-  authorization: ProtocolAuthorization;
-  actorDeviceId?: string;
-  actorDisplayName?: string;
-}
-
-interface RevokeJoinedDevicePolicyInput {
-  datasetId: string;
-  targetDeviceId: string;
-  authorization: ProtocolAuthorization;
-  actorDeviceId?: string;
-  actorDisplayName?: string;
-}
-
 export interface OfficialSyncProtocolRuntime {
   now(): number;
   randomId(): string;
-}
-
-export interface OfficialSyncProtocolOptions {
-  runtime?: OfficialSyncProtocolRuntime;
-  portableDatasetRecoveryStore?: PortableDatasetRecoveryStore;
 }
 
 const defaultRuntime: OfficialSyncProtocolRuntime = {
@@ -262,70 +206,20 @@ const defaultRuntime: OfficialSyncProtocolRuntime = {
   randomId: () => crypto.randomUUID(),
 };
 
-function isOfficialSyncProtocolRuntime(
-  value: OfficialSyncProtocolOptions | OfficialSyncProtocolRuntime
-): value is OfficialSyncProtocolRuntime {
-  return 'now' in value && 'randomId' in value;
-}
-
 export class OfficialSyncProtocol {
-  private readonly runtime: OfficialSyncProtocolRuntime;
   private readonly rejoinRecoveryProtocol: RejoinRecoveryProtocol;
-  private readonly portableDatasetRecoveryProtocol?: PortableDatasetRecoveryProtocol;
 
   constructor(
     private readonly canonicalDocumentCommitStore: CanonicalDocumentCommitStore,
     private readonly teamDatasetMembershipStore: TeamDatasetMembershipStore,
     private readonly cleanupProtocolStore: CleanupProtocolStore,
     rejoinRecoveryProtocolStore: RejoinRecoveryProtocolStore,
-    options: OfficialSyncProtocolOptions | OfficialSyncProtocolRuntime = {}
+    private readonly runtime: OfficialSyncProtocolRuntime = defaultRuntime
   ) {
-    const normalizedOptions = isOfficialSyncProtocolRuntime(options)
-      ? { runtime: options }
-      : options;
-    this.runtime = normalizedOptions.runtime ?? defaultRuntime;
     this.rejoinRecoveryProtocol = new RejoinRecoveryProtocol(
       rejoinRecoveryProtocolStore,
       this.runtime
     );
-    this.portableDatasetRecoveryProtocol = normalizedOptions.portableDatasetRecoveryStore
-      ? new PortableDatasetRecoveryProtocol(
-          normalizedOptions.portableDatasetRecoveryStore,
-          this.runtime
-        )
-      : undefined;
-  }
-
-  async createPortableDatasetSnapshotServerLocal(
-    input: CreatePortableDatasetSnapshotServerLocalInput
-  ): Promise<PortableDatasetSnapshot> {
-    return this.requirePortableDatasetRecoveryProtocol().createSnapshot(input);
-  }
-
-  async getPortableDatasetSnapshotServerLocal(
-    datasetId: string,
-    snapshotId: string
-  ): Promise<PortableDatasetSnapshot> {
-    return this.requirePortableDatasetRecoveryProtocol().getSnapshot(datasetId, snapshotId);
-  }
-
-  async listPortableDatasetSnapshotsServerLocal(
-    datasetId: string
-  ): Promise<PortableDatasetSnapshotSummary[]> {
-    return this.requirePortableDatasetRecoveryProtocol().listSnapshots(datasetId);
-  }
-
-  async restorePortableDatasetSnapshotServerLocal(
-    input: RestorePortableDatasetSnapshotServerLocalInput
-  ): Promise<ServerLocalRestoreResult> {
-    return this.requirePortableDatasetRecoveryProtocol().restore(input);
-  }
-
-  private requirePortableDatasetRecoveryProtocol(): PortableDatasetRecoveryProtocol {
-    if (!this.portableDatasetRecoveryProtocol) {
-      throw new Error('Portable dataset recovery requires a privileged server adapter.');
-    }
-    return this.portableDatasetRecoveryProtocol;
   }
 
   async createDataset(input: CreateDatasetInput): Promise<TeamDataset> {
@@ -426,63 +320,6 @@ export class OfficialSyncProtocol {
     );
   }
 
-  async resetDatasetForRejoinServerLocal(
-    input: ResetDatasetForRejoinServerLocalInput
-  ): Promise<GlobalRejoinResetResult> {
-    return this.teamDatasetMembershipStore.withGlobalRejoinReset(input.datasetId, snapshot => {
-      if (!snapshot.dataset) {
-        throw new Error(`Remote sync dataset not found: ${input.datasetId}`);
-      }
-      if (input.typedDatasetName !== snapshot.dataset.displayName) {
-        throw new Error('Typed Team dataset name does not match the Global rejoin reset target.');
-      }
-      const revokedAt = this.runtime.now();
-      const activeDevices = [...snapshot.devices.values()].filter(
-        device => device.revokedAt === undefined
-      );
-      const activeJoinCredentials = [...snapshot.credentials.values()].filter(
-        credential => credential.credentialKind === 'join' && credential.revokedAt === undefined
-      );
-      const replacementJoinCredential = this.createStoredJoinCredential(
-        {
-          datasetId: input.datasetId,
-          operatorDeviceId: input.actorDeviceId,
-        },
-        revokedAt
-      );
-      const event: DatasetEventRecord = {
-        datasetId: input.datasetId,
-        eventId: this.runtime.randomId(),
-        eventType: 'global-rejoin-reset',
-        actorDeviceId: input.actorDeviceId,
-        actorDisplayName: input.actorDisplayName,
-        occurredAt: revokedAt,
-        revokedDeviceCount: activeDevices.length,
-        revokedJoinCredentialCount: activeJoinCredentials.length,
-        replacementJoinCredentialId: replacementJoinCredential.credentialId,
-      };
-
-      return membershipMutation({
-        devicesToWrite: activeDevices.map(device => ({ ...device, revokedAt })),
-        credentialsToWrite: [
-          ...activeJoinCredentials.map(credential => ({ ...credential, revokedAt })),
-          replacementJoinCredential,
-        ],
-        cleanupAuthorityDeviceIdsToClear: [...snapshot.devices.keys()],
-        event,
-        result: {
-          operation: 'global-rejoin-reset',
-          revokedDeviceIds: activeDevices.map(device => device.deviceId),
-          revokedJoinCredentialIds: activeJoinCredentials.map(
-            credential => credential.credentialId
-          ),
-          replacementJoinCredential,
-          event,
-        },
-      });
-    });
-  }
-
   async createCleanupCredential(
     input: CreateCleanupCredentialInput
   ): Promise<DatasetCleanupCredential> {
@@ -540,50 +377,6 @@ export class OfficialSyncProtocol {
     await this.cleanupProtocolStore.deprovisionAuthority(input.datasetId, input.deviceId);
   }
 
-  async revokeJoinedDevice(input: RevokeJoinedDeviceInput): Promise<RevokeJoinedDeviceResult> {
-    return this.revokeJoinedDeviceWithPolicy({
-      datasetId: input.datasetId,
-      targetDeviceId: input.targetDeviceId,
-      authorization: { kind: 'cleanup-device', deviceId: input.actorDeviceId },
-    });
-  }
-
-  async revokeJoinedDeviceServerLocal(
-    input: ServerLocalRevokeJoinedDeviceInput
-  ): Promise<RevokeJoinedDeviceResult> {
-    return this.revokeJoinedDeviceWithPolicy({
-      datasetId: input.datasetId,
-      targetDeviceId: input.targetDeviceId,
-      authorization: { kind: 'server-local' },
-      actorDeviceId: input.actorDeviceId,
-      actorDisplayName: input.actorDisplayName,
-    });
-  }
-
-  async cleanupCanonicalDocuments(
-    input: CleanupCanonicalDocumentsInput
-  ): Promise<CleanupCanonicalDocumentsResult> {
-    return this.cleanupCanonicalDocumentsWithPolicy({
-      datasetId: input.datasetId,
-      targets: input.targets,
-      reason: input.reason,
-      authorization: { kind: 'cleanup-device', deviceId: input.deviceId },
-    });
-  }
-
-  async cleanupCanonicalDocumentsServerLocal(
-    input: ServerLocalCleanupCanonicalDocumentsInput
-  ): Promise<CleanupCanonicalDocumentsResult> {
-    return this.cleanupCanonicalDocumentsWithPolicy({
-      datasetId: input.datasetId,
-      targets: input.targets,
-      reason: input.reason,
-      authorization: { kind: 'server-local' },
-      actorDeviceId: input.actorDeviceId,
-      actorDisplayName: input.actorDisplayName,
-    });
-  }
-
   async submitRejoinRecoveryBatch<TPayload = unknown>(
     input: SubmitRejoinRecoveryBatchInput<TPayload>
   ): Promise<RejoinRecoveryBatch<TPayload>> {
@@ -599,70 +392,25 @@ export class OfficialSyncProtocol {
   async listRejoinRecoveryBatches(
     input: ListRejoinRecoveryBatchesInput
   ): Promise<RejoinRecoveryBatch[]> {
-    return this.rejoinRecoveryProtocol.listBatches(input.datasetId, {
-      kind: 'cleanup-device',
-      deviceId: input.deviceId,
-    });
-  }
-
-  async listRejoinRecoveryBatchesServerLocal(
-    input: ListRejoinRecoveryBatchesServerLocalInput
-  ): Promise<RejoinRecoveryBatch[]> {
-    return this.rejoinRecoveryProtocol.listBatches(input.datasetId, { kind: 'server-local' });
+    return this.rejoinRecoveryProtocol.listBatches(input);
   }
 
   async previewRejoinRecoveryBatch<TPayload = unknown>(
     input: PreviewRejoinRecoveryBatchInput
   ): Promise<RejoinRecoveryPreview<TPayload>> {
-    return this.rejoinRecoveryProtocol.previewBatch<TPayload>(input.datasetId, input.batchId, {
-      kind: 'cleanup-device',
-      deviceId: input.deviceId,
-    });
-  }
-
-  async previewRejoinRecoveryBatchServerLocal<TPayload = unknown>(
-    input: PreviewRejoinRecoveryBatchServerLocalInput
-  ): Promise<RejoinRecoveryPreview<TPayload>> {
-    return this.rejoinRecoveryProtocol.previewBatch<TPayload>(input.datasetId, input.batchId, {
-      kind: 'server-local',
-    });
+    return this.rejoinRecoveryProtocol.previewBatch<TPayload>(input);
   }
 
   async reviewRejoinRecoveryBatch(
     input: ReviewRejoinRecoveryBatchInput
   ): Promise<RejoinRecoveryBatch> {
-    return this.rejoinRecoveryProtocol.reviewBatch({
-      ...input,
-      authorization: { kind: 'cleanup-device', deviceId: input.deviceId },
-      actorDeviceId: input.deviceId,
-    });
-  }
-
-  async reviewRejoinRecoveryBatchServerLocal(
-    input: ReviewRejoinRecoveryBatchServerLocalInput
-  ): Promise<RejoinRecoveryBatch> {
-    return this.rejoinRecoveryProtocol.reviewBatch({
-      ...input,
-      authorization: { kind: 'server-local' },
-    });
+    return this.rejoinRecoveryProtocol.reviewBatch(input);
   }
 
   async reconsiderRejectedRejoinEntries(
     input: ReconsiderRejectedRejoinEntriesInput
   ): Promise<RejoinRecoveryBatch> {
-    return this.rejoinRecoveryProtocol.reconsiderEntries({
-      ...input,
-      authorization: { kind: 'cleanup-device', deviceId: input.deviceId },
-    });
-  }
-
-  async reconsiderRejectedRejoinEntriesServerLocal(
-    input: ReconsiderRejectedRejoinEntriesServerLocalInput
-  ): Promise<RejoinRecoveryBatch> {
-    return this.rejoinRecoveryProtocol.reconsiderEntries({
-      ...input,
-      authorization: { kind: 'server-local' },
-    });
+    return this.rejoinRecoveryProtocol.reconsiderEntries(input);
   }
 
   async pushDocuments<TPayload = unknown>(
@@ -689,29 +437,20 @@ export class OfficialSyncProtocol {
     );
   }
 
-  private async revokeJoinedDeviceWithPolicy(
-    input: RevokeJoinedDevicePolicyInput
-  ): Promise<RevokeJoinedDeviceResult> {
+  async revokeJoinedDevice(input: RevokeJoinedDeviceInput): Promise<RevokeJoinedDeviceResult> {
     return this.cleanupProtocolStore.withTransaction(
       {
         datasetId: input.datasetId,
         targetDeviceId: input.targetDeviceId,
-        ...cleanupAuthorizationRequest(input.authorization),
+        authorizationDeviceId: input.actorDeviceId,
       },
       snapshot => {
-        assertCleanupAuthorization(snapshot, input.datasetId, input.authorization, this.runtime);
+        const actor = assertCleanupAuthorization(snapshot, input.actorDeviceId, this.runtime);
         if (!snapshot.targetDevice) {
           throw new Error(`Remote sync device is not joined to dataset ${input.datasetId}.`);
         }
         if (snapshot.targetDevice.revokedAt !== undefined) {
           throw new RemoteSyncDeviceRevokedError(input.datasetId, input.targetDeviceId);
-        }
-        const actorDeviceId =
-          cleanupAuthorizationDeviceId(input.authorization) ?? input.actorDeviceId;
-        const actorDisplayName =
-          snapshot.authorizationDevice?.displayName ?? input.actorDisplayName;
-        if (!actorDeviceId || !actorDisplayName) {
-          throw new Error('Device revocation requires an attributed actor.');
         }
         const revokedAt = this.runtime.now();
         const revokedDevice: JoinedDeviceIdentity = {
@@ -722,8 +461,8 @@ export class OfficialSyncProtocol {
           datasetId: input.datasetId,
           eventId: this.runtime.randomId(),
           eventType: 'device-revocation',
-          actorDeviceId,
-          actorDisplayName,
+          actorDeviceId: input.actorDeviceId,
+          actorDisplayName: actor.displayName,
           occurredAt: revokedAt,
           targetDeviceId: revokedDevice.deviceId,
           targetDeviceDisplayName: revokedDevice.displayName,
@@ -738,32 +477,25 @@ export class OfficialSyncProtocol {
     );
   }
 
-  private async cleanupCanonicalDocumentsWithPolicy(
-    input: CleanupCanonicalDocumentsPolicyInput
+  async cleanupCanonicalDocuments(
+    input: CleanupCanonicalDocumentsInput
   ): Promise<CleanupCanonicalDocumentsResult> {
     return this.cleanupProtocolStore.withTransaction(
       {
         datasetId: input.datasetId,
         targets: input.targets,
-        ...cleanupAuthorizationRequest(input.authorization),
+        authorizationDeviceId: input.deviceId,
       },
       snapshot => {
-        assertCleanupAuthorization(snapshot, input.datasetId, input.authorization, this.runtime);
-        const actorDeviceId =
-          cleanupAuthorizationDeviceId(input.authorization) ?? input.actorDeviceId;
-        const actorDisplayName =
-          snapshot.authorizationDevice?.displayName ?? input.actorDisplayName;
-        if (!actorDeviceId || !actorDisplayName) {
-          throw new Error('Canonical cleanup requires an attributed actor.');
-        }
+        const actor = assertCleanupAuthorization(snapshot, input.deviceId, this.runtime);
         const plan = createCanonicalCleanupPlan({
           datasetId: input.datasetId,
           candidates: snapshot.candidates,
           currentCursor: snapshot.currentCursor,
           eventId: this.runtime.randomId(),
           occurredAt: this.runtime.now(),
-          actorDeviceId,
-          actorDisplayName,
+          actorDeviceId: input.deviceId,
+          actorDisplayName: actor.displayName,
           ...(input.reason === undefined ? {} : { reason: input.reason }),
         });
         return cleanupProtocolMutation({
@@ -785,11 +517,6 @@ export class OfficialSyncProtocol {
     input: PushDocumentsInput<TPayload>,
     snapshot: CanonicalDocumentCommitSnapshot<TPayload>
   ): CanonicalDocumentCommitPlan<TPayload> {
-    if (snapshot.activeDatasetMutation) {
-      throw new Error(
-        `Remote sync dataset ${input.datasetId} has a ${datasetMutationLabel(snapshot.activeDatasetMutation)} running.`
-      );
-    }
     if (!snapshot.device) {
       throw new RemoteSyncDeviceNotJoinedError(input.datasetId, input.deviceId);
     }
@@ -929,11 +656,6 @@ export class OfficialSyncProtocol {
     snapshot: TeamDatasetMembershipSnapshot,
     datasetId: string
   ): void {
-    if (snapshot.activeDatasetMutation) {
-      throw new Error(
-        `Remote sync dataset ${datasetId} has a ${datasetMutationLabel(snapshot.activeDatasetMutation)} running.`
-      );
-    }
     if (!snapshot.dataset) {
       throw new Error(`Remote sync dataset not found: ${datasetId}`);
     }
@@ -948,7 +670,6 @@ function membershipMutation<TResult>(
     credentialsToWrite: input.credentialsToWrite ?? [],
     devicesToWrite: input.devicesToWrite ?? [],
     cleanupAuthorityDeviceIdsToClear: input.cleanupAuthorityDeviceIdsToClear ?? [],
-    ...(input.event === undefined ? {} : { event: input.event }),
     result: input.result,
   };
 }

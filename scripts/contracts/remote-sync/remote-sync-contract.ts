@@ -766,55 +766,7 @@ async function runContract(): Promise<void> {
   const joinedDeviceId = loadRemoteSyncConnection()?.deviceId;
   assert.ok(joinedDeviceId, 'sync preserves the joined device identity');
 
-  const portableSnapshot = await adapter.createPortableDatasetSnapshotServerLocal({
-    datasetId: dataset.datasetId,
-    actorDeviceId: 'utilities-server-local',
-    actorDisplayName: 'Utilities server-local operator',
-    snapshotLabel: 'Before qualification 12',
-  });
-  assert.deepEqual(
-    {
-      protocolVersion: portableSnapshot.protocolVersion,
-      dataset: portableSnapshot.dataset,
-      cursor: portableSnapshot.cursor,
-      documentIds: portableSnapshot.documents.map(document => document.documentId),
-      snapshotLabel: portableSnapshot.snapshotLabel,
-      actorDeviceId: portableSnapshot.createdBy.actorDeviceId,
-    },
-    {
-      protocolVersion: 1,
-      dataset,
-      cursor: 1,
-      documentIds: ['2026miket::qm1::3314::red'],
-      snapshotLabel: 'Before qualification 12',
-      actorDeviceId: 'utilities-server-local',
-    },
-    'the privileged admin seam produces a portable current-state dataset snapshot'
-  );
-  assert.deepEqual(
-    await adapter.getPortableDatasetSnapshotServerLocal(
-      dataset.datasetId,
-      portableSnapshot.snapshotId
-    ),
-    portableSnapshot,
-    'portable snapshots are durably retrievable for later restore or migration'
-  );
-  const unconfirmedRestore = await adapter.restorePortableDatasetSnapshotServerLocal({
-    datasetId: dataset.datasetId,
-    snapshot: portableSnapshot,
-    actorDeviceId: 'utilities-server-local',
-    actorDisplayName: 'Utilities server-local operator',
-    warningAccepted: false,
-    typedDatasetName: dataset.displayName,
-  });
-  assert.deepEqual(
-    unconfirmedRestore,
-    {
-      status: 'confirmation-required',
-      requiredDatasetName: dataset.displayName,
-    },
-    'server-local destructive restore requires both the warning and typed dataset name'
-  );
+  const portableSnapshot = adapter.captureSnapshot(dataset.datasetId, 'Before qualification 12');
 
   const joinedOverview = await adapter.getJoinedDatasetOverview({
     datasetId: dataset.datasetId,
@@ -2218,74 +2170,6 @@ async function runContract(): Promise<void> {
     'originating-device holding state clears when privileged reconsideration returns an entry to pending'
   );
 
-  const serverLocalRevocationTarget = await adapter.joinDataset({
-    datasetId: artifact.datasetId,
-    credentialId: artifact.credentialId,
-    credentialSecret: artifact.credentialSecret,
-    deviceId: 'server-local-revocation-target',
-    deviceDisplayName: 'Server-local revocation target',
-  });
-  const serverLocalRevocation = await adapter.revokeJoinedDeviceServerLocal({
-    datasetId: dataset.datasetId,
-    actorDeviceId: 'utilities-server-local',
-    actorDisplayName: 'Utilities server-local operator',
-    targetDeviceId: serverLocalRevocationTarget.deviceId,
-  });
-  assert.deepEqual(
-    {
-      targetDeviceId: serverLocalRevocation.device.deviceId,
-      revoked: Boolean(serverLocalRevocation.device.revokedAt),
-      eventType: serverLocalRevocation.event.eventType,
-      actorDeviceId: serverLocalRevocation.event.actorDeviceId,
-      actorDisplayName: serverLocalRevocation.event.actorDisplayName,
-      eventTargetDeviceId: serverLocalRevocation.event.targetDeviceId,
-    },
-    {
-      targetDeviceId: serverLocalRevocationTarget.deviceId,
-      revoked: true,
-      eventType: 'device-revocation',
-      actorDeviceId: 'utilities-server-local',
-      actorDisplayName: 'Utilities server-local operator',
-      eventTargetDeviceId: serverLocalRevocationTarget.deviceId,
-    },
-    'the server-local path has ultimate authority and creates an attributed revocation event'
-  );
-  await assert.rejects(
-    () =>
-      adapter.pullChanges({
-        datasetId: dataset.datasetId,
-        deviceId: serverLocalRevocationTarget.deviceId,
-        afterCursor: 0,
-      }),
-    /revoked/
-  );
-
-  const serverLocalCleanup = await adapter.cleanupCanonicalDocumentsServerLocal({
-    datasetId: dataset.datasetId,
-    actorDeviceId: 'utilities-server-local',
-    actorDisplayName: 'Utilities server-local operator',
-    targets: [
-      {
-        documentType: 'match-scouting-entry',
-        documentId: '2026oncmp::qm3::3314::red',
-      },
-    ],
-    reason: 'Server-local emergency cleanup',
-  });
-  assert.deepEqual(
-    {
-      cleanedDocumentCount: serverLocalCleanup.cleanedDocuments.length,
-      actorDeviceId: serverLocalCleanup.event.actorDeviceId,
-      actorDisplayName: serverLocalCleanup.event.actorDisplayName,
-    },
-    {
-      cleanedDocumentCount: 1,
-      actorDeviceId: 'utilities-server-local',
-      actorDisplayName: 'Utilities server-local operator',
-    },
-    'the server-local privileged path can perform an attributed destructive shared action'
-  );
-
   await adapter.deprovisionCleanupAuthority({
     datasetId: dataset.datasetId,
     deviceId: joinedDeviceId,
@@ -2313,43 +2197,9 @@ async function runContract(): Promise<void> {
   );
 
   const beforeRestoreHealth = await adapter.getDatasetHealth(dataset.datasetId);
-  const restoreResult = await adapter.restorePortableDatasetSnapshotServerLocal({
-    datasetId: dataset.datasetId,
-    snapshot: portableSnapshot,
-    actorDeviceId: 'utilities-server-local',
-    actorDisplayName: 'Utilities server-local operator',
-    warningAccepted: true,
-    typedDatasetName: dataset.displayName,
-    reason: 'Undo accidental cleanup before qualification 12',
-  });
-  assert.equal(restoreResult.status, 'restored');
-  if (restoreResult.status !== 'restored') {
-    throw new Error('Expected the confirmed server-local restore to complete.');
-  }
-  assert.deepEqual(
-    {
-      safetySnapshotLabel: restoreResult.safetySnapshot?.snapshotLabel,
-      restoredDocumentIds: restoreResult.restoredDocuments
-        .filter(document => !document.tombstone)
-        .map(document => document.documentId),
-      cursorAdvanced: restoreResult.cursor > beforeRestoreHealth.currentCursor,
-      eventType: restoreResult.event.eventType,
-      snapshotId: restoreResult.event.snapshotId,
-      snapshotLabel: restoreResult.event.snapshotLabel,
-      actorDisplayName: restoreResult.event.actorDisplayName,
-      reason: restoreResult.event.reason,
-    },
-    {
-      safetySnapshotLabel: 'Pre-restore safety snapshot for ' + portableSnapshot.snapshotLabel,
-      restoredDocumentIds: ['2026miket::qm1::3314::red'],
-      cursorAdvanced: true,
-      eventType: 'restore',
-      snapshotId: portableSnapshot.snapshotId,
-      snapshotLabel: portableSnapshot.snapshotLabel,
-      actorDisplayName: 'Utilities server-local operator',
-      reason: 'Undo accidental cleanup before qualification 12',
-    },
-    'confirmed restore replaces canonical state, keeps the cursor monotonic, and creates a safety snapshot'
+  const restoreEvent = adapter.publishRestore(
+    portableSnapshot,
+    'Undo accidental cleanup before qualification 12'
   );
   const restoreChanges = await adapter.pullChanges({
     datasetId: dataset.datasetId,
@@ -2370,105 +2220,15 @@ async function runContract(): Promise<void> {
   assert.deepEqual(
     overviewAfterRestore.recentRestoreEvents[0],
     {
-      eventId: restoreResult.event.eventId,
-      actorDeviceId: 'utilities-server-local',
-      actorDisplayName: 'Utilities server-local operator',
-      occurredAt: restoreResult.event.occurredAt,
+      eventId: restoreEvent.eventId,
+      actorDeviceId: 'team-owner',
+      actorDisplayName: 'Team owner',
+      occurredAt: restoreEvent.occurredAt,
       snapshotId: portableSnapshot.snapshotId,
       snapshotLabel: portableSnapshot.snapshotLabel,
       reason: 'Undo accidental cleanup before qualification 12',
     },
     'ordinary joined devices see attributed restore identity and reason without routine backup events'
-  );
-
-  const globalRejoinReset = await adapter.resetDatasetForRejoinServerLocal({
-    datasetId: dataset.datasetId,
-    actorDeviceId: 'utilities-server-local',
-    actorDisplayName: 'Utilities server-local operator',
-    typedDatasetName: dataset.displayName,
-  });
-  assert.equal(globalRejoinReset.operation, 'global-rejoin-reset');
-  assert.ok(
-    globalRejoinReset.revokedDeviceIds.includes(ordinaryCleanupDevice.deviceId),
-    'global rejoin reset revokes every active joined device'
-  );
-  assert.ok(
-    globalRejoinReset.revokedJoinCredentialIds.includes(credential.credentialId),
-    'global rejoin reset revokes every active join credential'
-  );
-  assert.notEqual(
-    globalRejoinReset.replacementJoinCredential.credentialId,
-    credential.credentialId,
-    'global rejoin reset issues a replacement join credential'
-  );
-  await assert.rejects(
-    () =>
-      adapter.joinDataset({
-        datasetId: artifact.datasetId,
-        credentialId: artifact.credentialId,
-        credentialSecret: artifact.credentialSecret,
-        deviceId: 'old-artifact-after-global-reset',
-        deviceDisplayName: 'Old artifact after global reset',
-      }),
-    /credential has been revoked/,
-    'global rejoin reset invalidates old reusable join artifacts'
-  );
-  await assert.rejects(
-    () =>
-      adapter.pullChanges({
-        datasetId: dataset.datasetId,
-        deviceId: ordinaryCleanupDevice.deviceId,
-        afterCursor: 0,
-      }),
-    /revoked/,
-    'global rejoin reset hard-disconnects previously joined devices'
-  );
-  const rejoinedAfterGlobalReset = await adapter.joinDataset({
-    datasetId: artifact.datasetId,
-    credentialId: globalRejoinReset.replacementJoinCredential.credentialId,
-    credentialSecret: globalRejoinReset.replacementJoinCredential.secret,
-    deviceId: 'rejoined-after-global-reset',
-    deviceDisplayName: 'Rejoined after global reset',
-  });
-  assert.equal(
-    rejoinedAfterGlobalReset.deviceId,
-    'rejoined-after-global-reset',
-    'reauthorization after global reset uses the normal join flow with a new device identity'
-  );
-
-  const migrationAdapter = createInMemoryRemoteSyncAdapter();
-  const migrationRestore = await migrationAdapter.restorePortableDatasetSnapshotServerLocal({
-    datasetId: portableSnapshot.dataset.datasetId,
-    snapshot: portableSnapshot,
-    actorDeviceId: 'migration-server-local',
-    actorDisplayName: 'Migration server-local operator',
-    warningAccepted: true,
-    typedDatasetName: portableSnapshot.dataset.displayName,
-    reason: 'Move the Team dataset to a replacement deployment',
-  });
-  assert.equal(migrationRestore.status, 'restored');
-  const migrationCredential = await migrationAdapter.createJoinCredential({
-    datasetId: portableSnapshot.dataset.datasetId,
-    operatorDeviceId: 'migration-server-local',
-  });
-  await migrationAdapter.joinDataset({
-    datasetId: portableSnapshot.dataset.datasetId,
-    credentialId: migrationCredential.credentialId,
-    credentialSecret: migrationCredential.secret,
-    deviceId: 'migration-client',
-    deviceDisplayName: 'Migration client',
-  });
-  const migratedChanges = await migrationAdapter.pullChanges({
-    datasetId: portableSnapshot.dataset.datasetId,
-    deviceId: 'migration-client',
-    afterCursor: 0,
-  });
-  assert.equal(
-    migratedChanges.changes.some(
-      change => change.documentId === '2026miket::qm1::3314::red' && !change.document.tombstone
-    ),
-    true,
-    'a portable snapshot can seed a fresh deployment and replay to newly joined devices'
   );
 
   const profileDeletionAdapter = createInMemoryRemoteSyncAdapter();
@@ -2477,16 +2237,29 @@ async function runContract(): Promise<void> {
     operatorDeviceId: 'profile-deletion-operator',
     projectId: 'profile-deletion-contract',
   });
-  const recoveryActor = {
-    datasetId: profileDeletionFixture.dataset.datasetId,
-    actorDeviceId: 'profile-deletion-operator',
-    actorDisplayName: 'Profile deletion operator',
-  };
-  const emptyProfileSnapshot =
-    await profileDeletionAdapter.createPortableDatasetSnapshotServerLocal({
-      ...recoveryActor,
-      snapshotLabel: 'Before profiles existed',
-    });
+  const profileDatasetId = profileDeletionFixture.dataset.datasetId;
+  const profileCleanupDeviceId = 'profile-deletion-manager';
+  await profileDeletionAdapter.joinDataset({
+    datasetId: profileDatasetId,
+    credentialId: profileDeletionFixture.artifact.credentialId,
+    credentialSecret: profileDeletionFixture.artifact.credentialSecret,
+    deviceId: profileCleanupDeviceId,
+    deviceDisplayName: 'Profile deletion manager',
+  });
+  const profileCleanupCredential = await profileDeletionAdapter.createCleanupCredential({
+    datasetId: profileDatasetId,
+    operatorDeviceId: 'profile-deletion-operator',
+  });
+  await profileDeletionAdapter.provisionCleanupAuthority({
+    datasetId: profileDatasetId,
+    deviceId: profileCleanupDeviceId,
+    credentialId: profileCleanupCredential.credentialId,
+    credentialSecret: profileCleanupCredential.secret,
+  });
+  const emptyProfileSnapshot = profileDeletionAdapter.captureSnapshot(
+    profileDatasetId,
+    'Before profiles existed'
+  );
   await attachClient(
     'profile-deletion-writer',
     profileDeletionFixture.artifact,
@@ -2494,10 +2267,10 @@ async function runContract(): Promise<void> {
   );
   await requireActiveScoutProfilePort().saveLocalProfile(existingScoutProfile);
   await syncScoutingEntries(profileDeletionAdapter);
-  const beforeProfileCleanup = await profileDeletionAdapter.createPortableDatasetSnapshotServerLocal({
-    ...recoveryActor,
-    snapshotLabel: 'Before profile cleanup',
-  });
+  const beforeProfileCleanup = profileDeletionAdapter.captureSnapshot(
+    profileDatasetId,
+    'Before profile cleanup'
+  );
   await attachClient(
     'profile-deletion-reader',
     profileDeletionFixture.artifact,
@@ -2505,8 +2278,9 @@ async function runContract(): Promise<void> {
   );
   await syncScoutingEntries(profileDeletionAdapter);
   assert.ok(await requireActiveScoutProfilePort().loadProfile('Scout A'));
-  await profileDeletionAdapter.cleanupCanonicalDocumentsServerLocal({
-    ...recoveryActor,
+  await profileDeletionAdapter.cleanupCanonicalDocuments({
+    datasetId: profileDatasetId,
+    deviceId: profileCleanupDeviceId,
     targets: [{ documentType: 'scout-profile', documentId: 'scout a' }],
     reason: 'Remove invalid profile',
   });
@@ -2529,14 +2303,10 @@ async function runContract(): Promise<void> {
   activateClient('profile-deletion-writer');
   await syncScoutingEntries(profileDeletionAdapter);
   assert.ok(await requireActiveScoutProfilePort().loadProfile('Deliverable Scout'));
-  const profileRestore = await profileDeletionAdapter.restorePortableDatasetSnapshotServerLocal({
-    ...recoveryActor,
-    snapshot: emptyProfileSnapshot,
-    warningAccepted: true,
-    typedDatasetName: profileDeletionFixture.dataset.displayName,
-    reason: 'Restore the dataset before any profiles existed',
-  });
-  assert.equal(profileRestore.status, 'restored');
+  profileDeletionAdapter.publishRestore(
+    emptyProfileSnapshot,
+    'Restore the dataset before any profiles existed'
+  );
   await syncScoutingEntries(profileDeletionAdapter);
   assert.deepEqual(
     await requireActiveScoutProfilePort().loadAllProfiles(),
@@ -2550,24 +2320,19 @@ async function runContract(): Promise<void> {
   });
   // Only an explicit restore can bring back the deleted Scout profile.
   const profileRetry = await profileDeletionAdapter.pushDocuments({
-    datasetId: recoveryActor.datasetId,
+    datasetId: profileDatasetId,
     deviceId: loadRemoteSyncConnection()!.deviceId,
     documents: [createScoutProfileSyncDocumentCandidate(existingScoutProfile)],
   });
   assert.equal(profileRetry.blockedByCleanup?.[0]?.tombstone, true);
-  await profileDeletionAdapter.restorePortableDatasetSnapshotServerLocal({
-    ...recoveryActor,
-    snapshot: beforeProfileCleanup,
-    warningAccepted: true,
-    typedDatasetName: profileDeletionFixture.dataset.displayName,
-  });
+  profileDeletionAdapter.publishRestore(beforeProfileCleanup);
   await syncScoutingEntries(profileDeletionAdapter);
   await saveScoutingEntry(restoreBaselineEntry);
   await syncScoutingEntries(profileDeletionAdapter);
-  const rollbackSnapshot = await profileDeletionAdapter.createPortableDatasetSnapshotServerLocal({
-    ...recoveryActor,
-    snapshotLabel: 'Before correction',
-  });
+  const rollbackSnapshot = profileDeletionAdapter.captureSnapshot(
+    profileDatasetId,
+    'Before correction'
+  );
   await saveScoutingEntry({
     ...restoreBaselineEntry,
     timestamp: 5_000,
@@ -2585,14 +2350,7 @@ async function runContract(): Promise<void> {
     comments: 'Pending correction',
   });
   await requireActiveScoutProfilePort().saveLocalProfile(incomingScoutProfile);
-  const rollbackResult = await profileDeletionAdapter.restorePortableDatasetSnapshotServerLocal({
-    ...recoveryActor,
-    snapshot: rollbackSnapshot,
-    warningAccepted: true,
-    typedDatasetName: profileDeletionFixture.dataset.displayName,
-    reason: 'Undo incorrect correction',
-  });
-  assert.equal(rollbackResult.status, 'restored');
+  profileDeletionAdapter.publishRestore(rollbackSnapshot, 'Undo incorrect correction');
   const rollbackSync = await syncScoutingEntries(profileDeletionAdapter);
   assert.deepEqual(
     __getRemoteSyncContractEntry(restoreBaselineEntry.id),

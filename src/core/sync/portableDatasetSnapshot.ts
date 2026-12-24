@@ -3,7 +3,6 @@ import { assertCanonicalDocumentPayload } from './canonicalDocumentValidation';
 import type {
   CanonicalSyncDocument,
   PortableDatasetSnapshot,
-  PortableDatasetSnapshotSummary,
   TeamDataset,
 } from './types';
 
@@ -16,17 +15,6 @@ const CANONICAL_DOCUMENT_TYPES = new Set([
 export const MAX_PORTABLE_DATASET_SNAPSHOT_BYTES = 50 * 1024 * 1024;
 
 const SNAPSHOT_TOO_LARGE_MESSAGE = 'Portable dataset snapshots must be 50 MiB or smaller.';
-
-export function parsePortableDatasetSnapshotJson(json: string): PortableDatasetSnapshot {
-  assertPortableDatasetSnapshotJsonSize(json);
-  let value: unknown;
-  try {
-    value = JSON.parse(json);
-  } catch {
-    throw new Error('Portable dataset snapshot must be valid JSON.');
-  }
-  return decodePortableDatasetSnapshot(value);
-}
 
 export function decodePortableDatasetSnapshot(value: unknown): PortableDatasetSnapshot {
   if (!isPortableDatasetSnapshotShape(value)) {
@@ -49,11 +37,6 @@ export function decodePortableDatasetSnapshot(value: unknown): PortableDatasetSn
   }
 
   return structuredClone(value);
-}
-
-export function serializePortableDatasetSnapshotJson(snapshot: PortableDatasetSnapshot): string {
-  const decoded = decodePortableDatasetSnapshot(snapshot);
-  return stringifyPortableDatasetSnapshot(decoded);
 }
 
 export function getPortableDatasetSnapshotJsonByteLength(
@@ -92,66 +75,6 @@ export function assertPortableDatasetSnapshotIdentity(
   if (snapshotId !== undefined && decoded.snapshotId !== snapshotId) {
     throw new Error(`Portable dataset snapshot identity does not match ${snapshotId}.`);
   }
-}
-
-export function summarizePortableDatasetSnapshot(
-  snapshot: PortableDatasetSnapshot
-): PortableDatasetSnapshotSummary {
-  const decoded = decodePortableDatasetSnapshot(snapshot);
-  return {
-    snapshotId: decoded.snapshotId,
-    snapshotLabel: decoded.snapshotLabel,
-    createdAt: decoded.createdAt,
-    createdBy: structuredClone(decoded.createdBy),
-    datasetId: decoded.dataset.datasetId,
-    datasetDisplayName: decoded.dataset.displayName,
-    cursor: decoded.cursor,
-    documentCount: decoded.documents.length,
-  };
-}
-
-export function decodePortableDatasetSnapshotSummary(
-  value: unknown
-): PortableDatasetSnapshotSummary {
-  if (
-    !isRecord(value) ||
-    !hasOnlyKeys(value, [
-      'snapshotId',
-      'snapshotLabel',
-      'createdAt',
-      'createdBy',
-      'datasetId',
-      'datasetDisplayName',
-      'cursor',
-      'documentCount',
-    ]) ||
-    !isNonEmptyString(value.snapshotId) ||
-    !isNonEmptyString(value.snapshotLabel) ||
-    !isNonNegativeFiniteNumber(value.createdAt) ||
-    !isRecord(value.createdBy) ||
-    !hasOnlyKeys(value.createdBy, ['actorDeviceId', 'actorDisplayName']) ||
-    !isNonEmptyString(value.createdBy.actorDeviceId) ||
-    !isNonEmptyString(value.createdBy.actorDisplayName) ||
-    !isNonEmptyString(value.datasetId) ||
-    !isNonEmptyString(value.datasetDisplayName) ||
-    !isNonNegativeSafeInteger(value.cursor) ||
-    !isNonNegativeSafeInteger(value.documentCount)
-  ) {
-    throw new Error('Portable dataset snapshot summary is invalid.');
-  }
-  return {
-    snapshotId: value.snapshotId,
-    snapshotLabel: value.snapshotLabel,
-    createdAt: value.createdAt,
-    createdBy: {
-      actorDeviceId: value.createdBy.actorDeviceId,
-      actorDisplayName: value.createdBy.actorDisplayName,
-    },
-    datasetId: value.datasetId,
-    datasetDisplayName: value.datasetDisplayName,
-    cursor: value.cursor,
-    documentCount: value.documentCount,
-  };
 }
 
 function isPortableDatasetSnapshotShape(value: unknown): value is PortableDatasetSnapshot {

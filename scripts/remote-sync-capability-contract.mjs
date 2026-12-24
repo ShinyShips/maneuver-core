@@ -14,7 +14,6 @@ for (const capability of [
   'CleanupDeviceClient',
   'ScoutRemoteSyncClient',
   'DatasetOperatorClient',
-  'ServerLocalRecoveryClient',
 ]) {
   assert.match(
     typesSource,
@@ -26,11 +25,11 @@ for (const capability of [
 assert.doesNotMatch(
   typesSource,
   /export interface RemoteSync(?:Client|Admin)?Adapter\b/,
-  'one broad interface must not promise scout, operator, and Server-local capabilities together'
+  'one broad interface must not promise scout and operator capabilities together'
 );
 assert.doesNotMatch(
   firebaseIndexSource,
-  /createFirebaseRemoteSync(?:ServerLocal)?Adapter/,
+  /createFirebase(?:RemoteSync\w*Adapter|ServerLocal)/,
   'the Firebase module must not export the old all-capabilities factories'
 );
 
@@ -47,7 +46,6 @@ try {
   const {
     createFirebaseDatasetOperatorClient,
     createFirebaseScoutRemoteSyncClient,
-    createFirebaseServerLocalRecoveryClient,
   } = await vite.ssrLoadModule('/src/core/sync/firebase/firebaseRemoteSyncAdapter.ts');
 
   const config = {
@@ -59,18 +57,6 @@ try {
   };
   const scout = createFirebaseScoutRemoteSyncClient(config);
   const operator = createFirebaseDatasetOperatorClient(config);
-  const recovery = createFirebaseServerLocalRecoveryClient(config, {
-    snapshotStore: {
-      async stage() { throw new Error('Capability-only contract cannot archive snapshots.'); },
-      async complete() {},
-      async listPending() { return []; },
-      async list() { return []; },
-      async get() {
-        return undefined;
-      },
-    },
-  });
-
   assert.deepEqual(
     Object.keys(scout).sort(),
     [
@@ -107,41 +93,6 @@ try {
     ],
     'the Firebase operator factory exposes only dataset lifecycle capabilities'
   );
-  assert.deepEqual(
-    Object.keys(recovery).sort(),
-    [
-      'cleanupCanonicalDocumentsServerLocal',
-      'createPortableDatasetSnapshotServerLocal',
-      'getDatasetHealth',
-      'getPortableDatasetSnapshotServerLocal',
-      'listPortableDatasetSnapshotsServerLocal',
-      'listRejoinRecoveryBatchesServerLocal',
-      'previewRejoinRecoveryBatchServerLocal',
-      'reconsiderRejectedRejoinEntriesServerLocal',
-      'resetDatasetForRejoinServerLocal',
-      'restorePortableDatasetSnapshotServerLocal',
-      'reviewRejoinRecoveryBatchServerLocal',
-      'revokeJoinedDeviceServerLocal',
-    ],
-    'the Firebase recovery factory exposes only Server-local recovery capabilities'
-  );
-
-  assert.equal(
-    Object.keys(scout).some(key => key.endsWith('ServerLocal')),
-    false,
-    'a scout client never receives Server-local recovery authority'
-  );
-  assert.equal(
-    'restorePortableDatasetSnapshotServerLocal' in operator,
-    false,
-    'an operator browser client never receives Server-local restore authority'
-  );
-  assert.equal(
-    'joinDataset' in recovery,
-    false,
-    'a Server-local recovery client does not impersonate a joined scout device'
-  );
-
   console.log('Remote sync capability contract passed.');
 } finally {
   await vite.close();

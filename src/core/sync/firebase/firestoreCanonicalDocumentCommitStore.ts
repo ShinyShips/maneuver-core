@@ -16,7 +16,6 @@ import {
   cursorRef,
   deviceRef,
   fromFirestoreCanonicalDocument,
-  readActiveDatasetMutation,
   readCurrentCursor,
   toFirestoreCanonicalChange,
   toFirestoreCanonicalDocument,
@@ -55,7 +54,7 @@ export class FirestoreCanonicalDocumentCommitStore implements CanonicalDocumentC
     ) {
       // An anonymous client can only publish revision one to a missing target.
       // Rules also require a new change above the current cursor, the same
-      // version, active membership and no mutation lock. An intervening write
+      // version and active membership. An intervening write
       // rejects the entire attempt. Never speculate for privileged callers.
       try {
         return await runTransaction(this.firestore, async transaction => {
@@ -77,11 +76,6 @@ export class FirestoreCanonicalDocumentCommitStore implements CanonicalDocumentC
     }
 
     return runTransaction(this.firestore, async transaction => {
-      const activeDatasetMutation = await readActiveDatasetMutation(
-        transaction,
-        this.firestore,
-        request.datasetId
-      );
       const deviceSnapshot = await transaction.get(
         deviceRef(this.firestore, request.datasetId, request.deviceId)
       );
@@ -115,7 +109,6 @@ export class FirestoreCanonicalDocumentCommitStore implements CanonicalDocumentC
       }
 
       const plan = decide({
-        ...(activeDatasetMutation === undefined ? {} : { activeDatasetMutation }),
         device: deviceSnapshot.data() as JoinedDeviceIdentity | undefined,
         cursor: readCurrentCursor(cursorSnapshot),
         existingDocuments,

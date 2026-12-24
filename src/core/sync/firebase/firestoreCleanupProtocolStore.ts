@@ -11,7 +11,6 @@ import type {
   CleanupProtocolStore,
   CleanupProtocolTransactionDecider,
   CleanupProtocolTransactionRequest,
-  DatasetMutationLock,
   StoredCleanupCredential,
 } from '../officialSyncProtocol';
 import type {
@@ -34,7 +33,6 @@ import {
   deviceRef,
   fromFirestoreCanonicalDocument,
   publicCleanupDeviceRef,
-  readActiveDatasetMutation,
   readCurrentCursor,
   ownerAuthorization,
   readJoinedCleanupAuthorization,
@@ -72,13 +70,7 @@ export class FirestoreCleanupProtocolStore implements CleanupProtocolStore {
       const datasetSnapshot = await transaction.get(
         datasetRef(this.firestore, credential.datasetId)
       );
-      const activeMutation = await readActiveDatasetMutation(
-        transaction,
-        this.firestore,
-        credential.datasetId
-      );
       requireDatasetSnapshot(datasetSnapshot, credential.datasetId);
-      assertNoActiveDatasetMutation(activeMutation, credential.datasetId);
       transaction.set(
         cleanupCredentialRef(this.firestore, credential.datasetId, credential.credentialId),
         storedCredential
@@ -94,12 +86,6 @@ export class FirestoreCleanupProtocolStore implements CleanupProtocolStore {
       const deviceSnapshot = await transaction.get(
         deviceRef(this.firestore, request.datasetId, request.deviceId)
       );
-      const activeMutation = await readActiveDatasetMutation(
-        transaction,
-        this.firestore,
-        request.datasetId
-      );
-      assertNoActiveDatasetMutation(activeMutation, request.datasetId);
       const device = deviceSnapshot.data() as JoinedDeviceIdentity | undefined;
       if (!device) {
         throw new Error(`Remote sync device is not joined to dataset ${request.datasetId}.`);
@@ -131,11 +117,6 @@ export class FirestoreCleanupProtocolStore implements CleanupProtocolStore {
   ): Promise<TResult> {
     return runTransaction(this.firestore, async transaction => {
       const datasetSnapshot = await transaction.get(datasetRef(this.firestore, request.datasetId));
-      const activeDatasetMutation = await readActiveDatasetMutation(
-        transaction,
-        this.firestore,
-        request.datasetId
-      );
       requireDatasetSnapshot(datasetSnapshot, request.datasetId);
 
       const authorization =
@@ -174,7 +155,6 @@ export class FirestoreCleanupProtocolStore implements CleanupProtocolStore {
       }
 
       const plan = decide({
-        ...(activeDatasetMutation === undefined ? {} : { activeDatasetMutation }),
         ...(authorization.authorizationDevice === undefined
           ? {}
           : { authorizationDevice: authorization.authorizationDevice }),
@@ -255,16 +235,6 @@ export class FirestoreCleanupProtocolStore implements CleanupProtocolStore {
       return plan.result;
     });
   }
-}
-
-function assertNoActiveDatasetMutation(
-  mutation: DatasetMutationLock | undefined,
-  datasetId: string
-): void {
-  if (!mutation) return;
-  throw new Error(
-    `Remote sync dataset ${datasetId} has a ${mutation === 'restore' ? 'recovery action' : 'membership reset'} running.`
-  );
 }
 
 function writeDestructiveEvent(

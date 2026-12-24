@@ -39,7 +39,6 @@ import {
   fromFirestoreCanonicalDocument,
   projectJoinedCleanupAuthorization,
   publicCleanupDeviceRef,
-  readActiveDatasetMutation,
   readCurrentCursor,
   ownerAuthorization,
   readJoinedCleanupAuthorization,
@@ -67,11 +66,6 @@ export class FirestoreRejoinRecoveryProtocolStore implements RejoinRecoveryProto
     decide: (snapshot: RejoinRecoverySubmissionSnapshot) => RejoinRecoveryProtocolMutation<TResult>
   ): Promise<TResult> {
     return runTransaction(this.firestore, async transaction => {
-      const activeDatasetMutation = await readActiveDatasetMutation(
-        transaction,
-        this.firestore,
-        request.datasetId
-      );
       const submittingDeviceSnapshot = await transaction.get(
         deviceRef(this.firestore, request.datasetId, request.submittingDeviceId)
       );
@@ -100,7 +94,6 @@ export class FirestoreRejoinRecoveryProtocolStore implements RejoinRecoveryProto
       }
       const mutation = decide({
         ...(existingBatch === undefined ? {} : { existingBatch }),
-        ...(activeDatasetMutation === undefined ? {} : { activeDatasetMutation }),
         ...(submittingDeviceSnapshot.exists()
           ? { submittingDevice: submittingDeviceSnapshot.data() as JoinedDeviceIdentity }
           : {}),
@@ -122,18 +115,14 @@ export class FirestoreRejoinRecoveryProtocolStore implements RejoinRecoveryProto
 
   async readBatches(
     datasetId: string,
-    authorizationDeviceId: string | undefined,
+    authorizationDeviceId: string,
     authorize: RejoinRecoveryAuthorizer
   ): Promise<RejoinRecoveryBatchesSnapshot> {
     const [datasetSnapshot, authorizationDeviceSnapshot, authorizationCapabilitySnapshot] =
       await Promise.all([
         getDoc(datasetRef(this.firestore, datasetId)),
-        authorizationDeviceId === undefined
-          ? Promise.resolve(undefined)
-          : getDoc(deviceRef(this.firestore, datasetId, authorizationDeviceId)),
-        authorizationDeviceId === undefined
-          ? Promise.resolve(undefined)
-          : getDoc(publicCleanupDeviceRef(this.firestore, datasetId, authorizationDeviceId)),
+        getDoc(deviceRef(this.firestore, datasetId, authorizationDeviceId)),
+        getDoc(publicCleanupDeviceRef(this.firestore, datasetId, authorizationDeviceId)),
       ]);
     requireDatasetSnapshot(datasetSnapshot, datasetId);
     const authorization =
@@ -166,18 +155,10 @@ export class FirestoreRejoinRecoveryProtocolStore implements RejoinRecoveryProto
     const [datasetSnapshot, authorizationDeviceSnapshot, authorizationCapabilitySnapshot] =
       await Promise.all([
         getDoc(datasetRef(this.firestore, request.datasetId)),
-        request.authorizationDeviceId === undefined
-          ? Promise.resolve(undefined)
-          : getDoc(deviceRef(this.firestore, request.datasetId, request.authorizationDeviceId)),
-        request.authorizationDeviceId === undefined
-          ? Promise.resolve(undefined)
-          : getDoc(
-              publicCleanupDeviceRef(
-                this.firestore,
-                request.datasetId,
-                request.authorizationDeviceId
-              )
-            ),
+        getDoc(deviceRef(this.firestore, request.datasetId, request.authorizationDeviceId)),
+        getDoc(
+          publicCleanupDeviceRef(this.firestore, request.datasetId, request.authorizationDeviceId)
+        ),
       ]);
     requireDatasetSnapshot(datasetSnapshot, request.datasetId);
     const authorization =
@@ -257,11 +238,6 @@ export class FirestoreRejoinRecoveryProtocolStore implements RejoinRecoveryProto
   ): Promise<TResult> {
     return runTransaction(this.firestore, async transaction => {
       const datasetSnapshot = await transaction.get(datasetRef(this.firestore, request.datasetId));
-      const activeDatasetMutation = await readActiveDatasetMutation(
-        transaction,
-        this.firestore,
-        request.datasetId
-      );
       requireDatasetSnapshot(datasetSnapshot, request.datasetId);
       const joinedAuthorization =
         ownerAuthorization(
@@ -275,10 +251,7 @@ export class FirestoreRejoinRecoveryProtocolStore implements RejoinRecoveryProto
           request.datasetId,
           request.authorizationDeviceId
         ));
-      const authorization: RejoinRecoveryAuthorizationSnapshot = {
-        ...(activeDatasetMutation === undefined ? {} : { activeDatasetMutation }),
-        ...joinedAuthorization,
-      };
+      const authorization: RejoinRecoveryAuthorizationSnapshot = joinedAuthorization;
       authorize(authorization);
       const batchSnapshot = await transaction.get(
         rejoinRecoveryBatchRef(this.firestore, request.datasetId, request.batchId)

@@ -11,13 +11,11 @@ all-powerful adapter:
 - `CleanupDeviceClient` — provisioned cleanup, revocation, and recovery review;
 - `ScoutRemoteSyncClient` — the scouting-side composition of the preceding client capabilities;
 - `DatasetOperatorClient` — owned dataset creation, join-credential lifecycle, and operator health;
-- `ServerLocalRecoveryClient` — trusted cleanup/reset/recovery plus Portable snapshot and restore. Only
-  the contracts and emulator smoke test use it;
 - `BrowserRestoreStore` in [`browserRestore.ts`](../../src/core/sync/browserRestore.ts) — owner backup
   and staged restore from the browser.
 
-Callers should request the smallest capability they need. Browser code must not gain server-local
-methods merely because one provider implementation happens to support them.
+Callers should request the smallest capability they need. A client must not
+gain methods merely because one provider implementation happens to support them.
 
 Canonical documents are whole-document upserts. Correctness comes from cursor catch-up over the
 append-only change log. Provider notifications may prompt a pull, but they are never the source of
@@ -41,7 +39,6 @@ The current Firebase provider exposes truthful factories:
 - `createFirebaseScoutRemoteSyncClient`;
 - `createFirebaseCleanupDeviceClient`;
 - `createFirebaseDatasetOperatorClient`;
-- `createFirebaseServerLocalRecoveryClient`;
 - `createFirebaseUtilitiesBackend` for the operator Auth/session facade.
 
 Do not reintroduce a broad adapter that advertises unavailable authority.
@@ -50,9 +47,9 @@ Do not reintroduce a broad adapter that advertises unavailable authority.
 
 `officialSyncProtocol.ts` keeps the existing public entry points. Rejoin submission and review,
 including their transaction-store contracts, live in `rejoinRecoveryProtocol.ts`.
-`protocolAuthorization.ts` requires each privileged entry point to select `cleanup-device` or
-`server-local` explicitly. Store requests may omit a device to avoid loading device records, but
-that omission does not select the authorization policy. Mutation-lock checks apply to both modes.
+`protocolAuthorization.ts` accepts one of two actors for privileged work: a joined device with current
+Cleanup authority, or the signed-in dataset owner acting as `team-owner`. It returns the authorized
+device, which attributes the resulting event.
 
 The Manage Sync dataset controller coordinates asynchronous work; `operatorDatasetWorkspaceState.ts`
 owns the successful lifecycle transitions and the drafts or authority each transition clears.
@@ -95,8 +92,7 @@ documents bypass that ingress so they are not echoed back to the backend.
 separately named apps for:
 
 - the non-anonymous Manage Sync operator;
-- anonymous scouts and Cleanup-capable devices;
-- `ServerLocalRecoveryClient`, which only the contracts and emulator smoke test use.
+- anonymous scouts and Cleanup-capable devices.
 
 Joining signs the scout in anonymously, creates a short-lived hashed-secret proof, and establishes
 membership bound to that Firebase UID. Ordinary push and pull use the persisted Auth session and
@@ -104,8 +100,9 @@ membership; they do not replay the join credential.
 
 The checked-in Firestore Rules are the authenticated supported boundary. Do not make collections
 public to work around a failed flow. Keep operator ownership, member isolation, immutable hashed
-credentials, monotonic revocation, atomic change/cursor publication, proof expiry, Cleanup
-authority, and the `maneuverServerLocal` claim covered by the Rules conformance contract.
+credentials, monotonic revocation, atomic change/cursor publication, proof expiry, and Cleanup
+authority covered by the Rules conformance contract. Custom claims grant no access. The contract
+checks that the retired `maneuverServerLocal` claim is ignored.
 
 ## Local development
 
@@ -158,11 +155,11 @@ which owns Vite setup, per-suite aliases, and teardown. DOM globals are shared t
 `dom-test-environment.mjs`. Edit these source modules directly; the launchers do not generate code
 or temporary source directories. The existing npm commands remain the entry points.
 
-Portable recovery cases are independent, named `node:test` tests in
-`scripts/contracts/portable-recovery/portableDatasetRecovery.test.ts`. Keep assertions and fixtures
+Backup size limits and the restore plan have independent, named `node:test` tests in
+`scripts/contracts/restore-plan/portableDatasetRestorePlan.test.ts`. Keep assertions and fixtures
 in test source files; `.mjs` launchers should only configure and run them. `typecheck:contracts`
 checks the `*.test.ts` and `*.test.tsx` modules under `scripts/contracts/` using the repository's
-strict TypeScript settings. `test:remote-sync:portable-recovery` runs that check before the tests.
+strict TypeScript settings. `test:remote-sync:restore-plan` runs that check before the tests.
 
 `test:remote-sync:concurrency` runs named tests for concurrent Scout profile claims, lost-response
 replay, and scope changes during catch-up. First-use profile pushes declare their unbound identities;
@@ -175,7 +172,7 @@ Focused commands:
 ```bash
 npm run test:core-regression
 npm run test:remote-sync
-npm run test:remote-sync:portable-recovery
+npm run test:remote-sync:restore-plan
 npm run test:remote-sync:concurrency
 npm run test:remote-sync:utilities
 npm run test:remote-sync:profile-indexeddb
@@ -245,10 +242,10 @@ after the measured portion. Before incremental repair, the reconnect phase alone
 used 5,690 and 10,310 lookups and rows respectively across the ten scouts.
 
 A single new match submission after a completed pull uses three document lookups
-instead of six. The client reads membership and the protected cursor during the
+instead of the full transaction. The client reads membership and the protected cursor during the
 pull, then reads the device in the transaction. It tries to create revision one
 at the next cursor. The deployed rules must enforce revision increments, atomic
-publication, active membership, mutation locks and version checks. A denial sends
+publication, active membership and version checks. A denial sends
 the submission through the full transaction so existing matches and concurrent
 writers get the usual reconciliation. Batches and profiles always take that path.
 No polling interval or upload timing changed.
@@ -310,7 +307,6 @@ If Auth and Firestore emulators are already running, the individual commands are
 
 ```bash
 npm run test:remote-sync:firebase-rules
-npm run test:remote-sync:firebase-locks
 npm run smoke:remote-sync:emulator
 ```
 
@@ -326,7 +322,7 @@ IndexedDB contract runs the real Dexie adapter against fake-indexeddb, including
 deletion, normalized identity, local-change suppression, and transaction rollback.
 
 Canonical payload validation checks the core-owned record shape and identity before protocol
-admission, Portable snapshot restore, and live client application. Game-specific `gameData` stays
+admission, backup restore, and live client application. Game-specific `gameData` stays
 opaque JSON. Firestore Rules independently check the supported family shapes for raw client writes;
 the TypeScript validator also checks nested profile records that Rules cannot iterate. Tombstones
 validate their envelope and JSON without requiring a historic live payload to be well-formed, so
@@ -343,11 +339,8 @@ malformed document, including a restored profile, blocks the run without advanci
 discarding queued work. Replay reads the validated prefix in pages instead of retaining all
 payloads in memory; storage failures still stop the run.
 
-The emulator lanes prove actual Auth/Rules enforcement, hashed credential admission, large
-snapshots, failed-lock repair, Destructive restore, Global reset, and migration.
-The mutation-lock contract terminates separate owner processes after lock acquisition and after
-the first restore chunk, then verifies takeover and stale-writer fencing. The Rules contract
-also covers pending snapshot events that are reconciled after a restart.
+The emulator lanes prove actual Auth/Rules enforcement, hashed credential admission, a large browser
+backup and restore, and **Disconnect everyone**.
 When adding coverage, assert observable outcomes through public capabilities rather than private
 collection layout or implementation call counts.
 
@@ -363,5 +356,5 @@ Before an internet-accessible deployment:
 6. verify fresh join, rotation, revocation, browser backup and restore, and **Disconnect everyone** in a
    non-production dataset.
 
-Do not weaken snapshot, credential, Cleanup, audit-history, or server-local protections to make a
+Do not weaken snapshot, credential, Cleanup, or audit-history protections to make a
 browser flow pass.

@@ -1,7 +1,7 @@
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
 import type { CanonicalSyncDocument, PushDocumentsInput } from './types';
 import { isCanonicalDocumentPayloadValid } from './canonicalDocumentValidation';
-import { stableJsonStringify } from './portableDatasetRecoveryProtocol';
+import { stableJsonStringify } from './portableDatasetRestorePlan';
 import { shouldApplyRemoteScoutingEntry } from './scoutingEntryDocuments';
 import { reconcileScoutProfile, type ScoutProfileSyncPayload } from './scoutProfileDocuments';
 

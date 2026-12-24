@@ -10,13 +10,12 @@ its data, sign-in settings, and Firebase billing.
 ## Security and session model
 
 The checked-in [`firestore.rules`](../../firestore.rules) are the supported authenticated Rules,
-not an open development harness. They distinguish three principals:
+not an open development harness. They distinguish two principals:
 
 | Principal          | Firebase session                                       | Purpose                                                                                       |
 | ------------------ | ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
 | Manage Sync operator | Non-anonymous user in a separately named Firebase app  | Create and open owned datasets, inspect health, and issue or rotate join credentials        |
 | Scouting device    | Anonymous user in a separately named Firebase app      | Join with a short-lived admission proof, then read and write as its active dataset membership |
-| Server-local client | User with the `maneuverServerLocal: true` custom claim | Used only by the automated tests. No app feature needs it, so do not grant this claim          |
 
 The two views use separate Auth sessions. Signing an operator into Manage Sync
 does not give the scouting app operator authority, and no operator identity is placed in a join
@@ -145,8 +144,8 @@ to a live project.
 
 The repository contains [`firestore.rules`](../../firestore.rules) and
 [`firestore.indexes.json`](../../firestore.indexes.json). The Rules require authenticated operator
-ownership, active scout membership, a valid short-lived credential proof, Cleanup authority, or
-the server-local custom claim. Admission and cleanup credential records store only hashes.
+ownership, active scout membership, a valid short-lived credential proof, or Cleanup
+authority. No custom claim grants access. Admission and cleanup credential records store only hashes.
 Manage Sync also saves the reusable scout secret and event defaults in
 `datasets/{datasetId}/owner_invites/current` so the owner can retrieve the same invite.
 Rules allow only the signed-in dataset owner to read this document through client APIs.

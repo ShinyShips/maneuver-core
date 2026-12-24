@@ -96,8 +96,8 @@ Remote sync queue is discarded so stale authority cannot replay it automatically
 
 To return, join again through the normal artifact flow. Local records created or changed during the
 revoked period are prepared as a separate Post-rejoin resubmission batch. Submission does not merge
-them automatically; a Cleanup-capable or server-local reviewer previews conflicts and decides
-which entries to import, resolve intentionally, or hold.
+them automatically; a Cleanup-capable device or the team owner previews conflicts and
+decides which entries to import, resolve intentionally, or hold.
 
 Before normal catch-up, the device saves recovery candidates separately from its live replica and
 removes their unreviewed live copies. Catch-up rebuilds the live records from trusted Canonical

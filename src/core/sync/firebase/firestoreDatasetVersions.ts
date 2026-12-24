@@ -31,7 +31,6 @@ import {
   datasetRef,
   fromFirestoreCanonicalDocument,
   type FirestoreCanonicalChangeRecord,
-  operationLockRef,
   operatorRef,
   ownerActorId,
   readCurrentCursor,
@@ -121,15 +120,11 @@ export class FirestoreDatasetVersions {
     const records = await getDocsFromServer(
       canonicalDocumentsCollection(this.db, datasetId, version)
     );
-    const [after, lock] = await Promise.all([
-      getDocFromServer(ref),
-      getDocFromServer(operationLockRef(this.db, datasetId)),
-    ]);
+    const after = await getDocFromServer(ref);
     if (
       !before.exists() ||
       !after.exists() ||
-      lock.exists() ||
-      [before, records, after, lock].some(s => s.metadata.hasPendingWrites) ||
+      [before, records, after].some(s => s.metadata.hasPendingWrites) ||
       activeVersion(after) !== version ||
       readCurrentCursor(after) !== cursor
     ) {

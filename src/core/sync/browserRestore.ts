@@ -2,7 +2,7 @@ import { makeBackup, parseBackup, type BackupCapture, type BrowserBackup } from 
 import {
   createPortableDatasetRestorePlan,
   stableJsonStringify,
-} from './portableDatasetRecoveryProtocol';
+} from './portableDatasetRestorePlan';
 import { createCanonicalDocumentKey } from './canonicalDocumentIdentity';
 import type { CanonicalSyncDocument, TeamDataset, RestoreReviews } from './types';
 

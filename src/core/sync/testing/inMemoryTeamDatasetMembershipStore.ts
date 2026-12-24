@@ -6,7 +6,6 @@ import type {
 } from '../officialSyncProtocol';
 import type {
   DatasetCleanupCredential,
-  DatasetEventRecord,
   DatasetJoinCredential,
   JoinedDeviceIdentity,
   TeamDataset,
@@ -26,7 +25,6 @@ export interface InMemoryTeamDatasetMembershipStoreOptions {
   loadDataset(datasetId: string): InMemoryTeamDatasetMembershipState | undefined;
   createDataset(dataset: TeamDataset): void;
   clearCleanupAuthority(datasetId: string, deviceIds: string[]): void;
-  recordDatasetEvent(datasetId: string, event: DatasetEventRecord): void;
 }
 
 export class InMemoryTeamDatasetMembershipStore implements TeamDatasetMembershipStore {
@@ -55,26 +53,6 @@ export class InMemoryTeamDatasetMembershipStore implements TeamDatasetMembership
       request.datasetId,
       plan.cleanupAuthorityDeviceIdsToClear
     );
-    return structuredClone(plan.result);
-  }
-
-  async withGlobalRejoinReset<TResult>(
-    datasetId: string,
-    decide: TeamDatasetMembershipDecider<TResult>
-  ): Promise<TResult> {
-    const state = this.options.loadDataset(datasetId);
-    const plan = decide({
-      dataset: state?.dataset,
-      credentials: selectJoinCredentials(state),
-      devices: selectDevices(state),
-    });
-
-    if (!state) {
-      throw new Error(`Remote sync dataset not found: ${datasetId}`);
-    }
-    applyMembershipPlan(state, plan);
-    this.options.clearCleanupAuthority(datasetId, plan.cleanupAuthorityDeviceIdsToClear);
-    if (plan.event) this.options.recordDatasetEvent(datasetId, structuredClone(plan.event));
     return structuredClone(plan.result);
   }
 }

@@ -87,16 +87,10 @@ export class InMemoryCleanupProtocolStore implements CleanupProtocolStore {
   ): Promise<TResult> {
     const dataset = this.requireDataset(request.datasetId);
     const plan = decide({
-      authorizationDevice:
-        request.authorizationDeviceId === undefined
-          ? undefined
-          : dataset.devices.get(request.authorizationDeviceId),
-      authorizationCapability:
-        request.authorizationDeviceId === undefined
-          ? undefined
-          : [...dataset.cleanupCapabilities.values()].find(
-              capability => capability.deviceId === request.authorizationDeviceId
-            ),
+      authorizationDevice: dataset.devices.get(request.authorizationDeviceId),
+      authorizationCapability: [...dataset.cleanupCapabilities.values()].find(
+        capability => capability.deviceId === request.authorizationDeviceId
+      ),
       targetDevice:
         request.targetDeviceId === undefined
           ? undefined

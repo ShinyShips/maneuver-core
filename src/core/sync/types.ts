@@ -155,18 +155,10 @@ export interface RestoreDatasetEventRecord extends DatasetEventRecordBase, Share
   eventType: 'restore';
 }
 
-export interface GlobalRejoinResetDatasetEventRecord extends DatasetEventRecordBase {
-  eventType: 'global-rejoin-reset';
-  revokedDeviceCount: number;
-  revokedJoinCredentialCount: number;
-  replacementJoinCredentialId: string;
-}
-
 export type DatasetEventRecord =
   | BackupDatasetEventRecord
   | CleanupDatasetEventRecord
   | DeviceRevocationDatasetEventRecord
-  | GlobalRejoinResetDatasetEventRecord
   | RestoreDatasetEventRecord;
 
 export interface JoinedDatasetOverview {
@@ -224,24 +216,6 @@ export interface RevokeJoinedDeviceResult {
   event: DeviceRevocationDatasetEventRecord;
 }
 
-export interface ServerLocalRevokeJoinedDeviceInput extends DatasetActorIdentity {
-  datasetId: string;
-  targetDeviceId: string;
-}
-
-export interface ResetDatasetForRejoinServerLocalInput extends DatasetActorIdentity {
-  datasetId: string;
-  typedDatasetName: string;
-}
-
-export interface GlobalRejoinResetResult {
-  operation: 'global-rejoin-reset';
-  revokedDeviceIds: string[];
-  revokedJoinCredentialIds: string[];
-  replacementJoinCredential: DatasetJoinCredential;
-  event: GlobalRejoinResetDatasetEventRecord;
-}
-
 export interface CleanupAuthorityGrant {
   datasetId: string;
   deviceId: string;
@@ -253,12 +227,6 @@ export interface CleanupAuthorityGrant {
 export interface CleanupCanonicalDocumentsInput {
   datasetId: string;
   deviceId: string;
-  targets: CanonicalDocumentTarget[];
-  reason?: string;
-}
-
-export interface ServerLocalCleanupCanonicalDocumentsInput extends DatasetActorIdentity {
-  datasetId: string;
   targets: CanonicalDocumentTarget[];
   reason?: string;
 }
@@ -279,52 +247,6 @@ export interface PortableDatasetSnapshot {
   cursor: number;
   documents: CanonicalSyncDocument[];
 }
-
-export interface PortableDatasetSnapshotSummary {
-  snapshotId: string;
-  snapshotLabel: string;
-  createdAt: number;
-  createdBy: DatasetActorIdentity;
-  datasetId: string;
-  datasetDisplayName: string;
-  cursor: number;
-  documentCount: number;
-}
-
-export interface CreatePortableDatasetSnapshotServerLocalInput extends DatasetActorIdentity {
-  datasetId: string;
-  snapshotLabel: string;
-}
-
-export interface RestorePortableDatasetSnapshotServerLocalInput extends DatasetActorIdentity {
-  datasetId: string;
-  snapshot: PortableDatasetSnapshot;
-  warningAccepted: boolean;
-  typedDatasetName: string;
-  reason?: string;
-  emergencyOverrideToken?: string;
-}
-
-export interface RestorePortableDatasetSnapshotResult {
-  status: 'restored';
-  restoredDocuments: CanonicalSyncDocument[];
-  cursor: number;
-  event: RestoreDatasetEventRecord;
-  safetySnapshot?: PortableDatasetSnapshot;
-}
-
-export type ServerLocalRestoreResult =
-  | {
-      status: 'confirmation-required';
-      requiredDatasetName: string;
-    }
-  | {
-      status: 'emergency-override-required';
-      safetySnapshotError: string;
-      emergencyOverrideToken: string;
-      emergencyOverrideExpiresAt: number;
-    }
-  | RestorePortableDatasetSnapshotResult;
 
 export interface RotateJoinCredentialInput extends CreateJoinCredentialInput {
   previousCredentialId: string;
@@ -465,22 +387,6 @@ export interface ReconsiderRejectedRejoinEntriesInput extends PreviewRejoinRecov
   entryIds: string[];
 }
 
-export interface ListRejoinRecoveryBatchesServerLocalInput extends DatasetActorIdentity {
-  datasetId: string;
-}
-
-export interface PreviewRejoinRecoveryBatchServerLocalInput extends ListRejoinRecoveryBatchesServerLocalInput {
-  batchId: string;
-}
-
-export interface ReviewRejoinRecoveryBatchServerLocalInput extends PreviewRejoinRecoveryBatchServerLocalInput {
-  decisions: RejoinRecoveryDecision[];
-}
-
-export interface ReconsiderRejectedRejoinEntriesServerLocalInput extends PreviewRejoinRecoveryBatchServerLocalInput {
-  entryIds: string[];
-}
-
 export interface DatasetAdmissionClient {
   joinDataset(input: JoinDatasetInput): Promise<JoinedDeviceIdentity>;
 }
@@ -549,43 +455,5 @@ export interface DatasetOperatorClient {
   createCleanupCredential(input: CreateCleanupCredentialInput): Promise<DatasetCleanupCredential>;
   rotateJoinCredential(input: RotateJoinCredentialInput): Promise<DatasetJoinCredential>;
   recordDatasetEvent(input: DatasetEventRecord): Promise<DatasetEventRecord>;
-  getDatasetHealth(datasetId: string): Promise<DatasetHealth>;
-}
-
-export interface ServerLocalRecoveryClient {
-  cleanupCanonicalDocumentsServerLocal(
-    input: ServerLocalCleanupCanonicalDocumentsInput
-  ): Promise<CleanupCanonicalDocumentsResult>;
-  revokeJoinedDeviceServerLocal(
-    input: ServerLocalRevokeJoinedDeviceInput
-  ): Promise<RevokeJoinedDeviceResult>;
-  resetDatasetForRejoinServerLocal(
-    input: ResetDatasetForRejoinServerLocalInput
-  ): Promise<GlobalRejoinResetResult>;
-  listRejoinRecoveryBatchesServerLocal(
-    input: ListRejoinRecoveryBatchesServerLocalInput
-  ): Promise<RejoinRecoveryBatch[]>;
-  previewRejoinRecoveryBatchServerLocal<TPayload = unknown>(
-    input: PreviewRejoinRecoveryBatchServerLocalInput
-  ): Promise<RejoinRecoveryPreview<TPayload>>;
-  reviewRejoinRecoveryBatchServerLocal(
-    input: ReviewRejoinRecoveryBatchServerLocalInput
-  ): Promise<RejoinRecoveryBatch>;
-  reconsiderRejectedRejoinEntriesServerLocal(
-    input: ReconsiderRejectedRejoinEntriesServerLocalInput
-  ): Promise<RejoinRecoveryBatch>;
-  createPortableDatasetSnapshotServerLocal(
-    input: CreatePortableDatasetSnapshotServerLocalInput
-  ): Promise<PortableDatasetSnapshot>;
-  listPortableDatasetSnapshotsServerLocal(
-    datasetId: string
-  ): Promise<PortableDatasetSnapshotSummary[]>;
-  getPortableDatasetSnapshotServerLocal(
-    datasetId: string,
-    snapshotId: string
-  ): Promise<PortableDatasetSnapshot>;
-  restorePortableDatasetSnapshotServerLocal(
-    input: RestorePortableDatasetSnapshotServerLocalInput
-  ): Promise<ServerLocalRestoreResult>;
   getDatasetHealth(datasetId: string): Promise<DatasetHealth>;
 }
