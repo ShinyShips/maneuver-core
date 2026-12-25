@@ -4,38 +4,31 @@ This guide explains how a **yearly repo** plugs season-specific UI into the shar
 
 ## Current integration model
 
-The current repo is in a **hybrid integration state**.
+Shell pages get season-specific components in two ways.
 
-Some surfaces come through the `ui` binding in `GameProvider`:
+Some come through the `ui` binding in `GameProvider`:
 
 - `StatusToggles`
 - `PitScoutingQuestions`
 - `ScoutOptionsContent`
 
-Other scouting surfaces are still imported directly from `src/game-template/components/` by shell-owned pages:
+Others are imported directly from `src/game-template/components/` by shell-owned pages:
 
 - `AutoStartFieldSelector`
 - `ScoringSections`
 - `StatusToggles` inside the auto and teleop pages
-
-So the current extension story is:
-
-1. `GameProvider` bindings for shell-aware extension points
-2. starter component imports for older page integrations that have not been fully moved behind bindings yet
-
-Document the implementation that exists today, not the contract we intend to reach later.
 
 ## `ui` binding surfaces in current use
 
 These are the `ui` surfaces the shell actually consumes today:
 
 | Component | Used by |
-| --- | --- | --- |
+| --- | --- |
 | `StatusToggles` | endgame shell and default shell bindings |
 | `PitScoutingQuestions` | pit scouting page |
 | `ScoutOptionsContent` | game start options sheet |
 
-The broader `UIComponents<T>` interface exists in `src/types/game-interfaces.ts`, but some declared surfaces are not yet the main runtime path for the current shell pages.
+The broader `UIComponents<T>` interface exists in `src/types/game-interfaces.ts`, but the shell doesn't use every component it declares yet. See [FRAMEWORK_DESIGN.md](FRAMEWORK_DESIGN.md#uicomponentst).
 
 ## Where yearly repos should edit
 

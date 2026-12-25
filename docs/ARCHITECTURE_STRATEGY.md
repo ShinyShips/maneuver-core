@@ -1,19 +1,14 @@
 # Architecture strategy
 
-**Status:** living document  
-**Scope:** template-authority decisions for `maneuver-core`
+This document explains what belongs in `maneuver-core`, what belongs in a yearly repo, and why.
 
-This document records the architectural direction of the framework shell after the 2025 season extraction work.
-
-## Strategic position
-
-`maneuver-core` is the **template authority** for a family of yearly scouting repos. The main architectural choice is no longer "should this become a template?" That part already happened. The active strategy is to keep the shell stable enough that yearly repos can sync forward without re-forking core behavior every season.
+`maneuver-core` is the template that each season's scouting repo is created from. The main goal is to keep the shared app (the **framework shell**) stable enough that yearly repos can keep merging updates from it instead of maintaining their own copy.
 
 ## Current model
 
 ### Repository model
 
-The chosen model remains a template-or-fork workflow:
+Each yearly repo is created from the template or forked:
 
 ```text
 ShinyShips/maneuver-core
@@ -25,15 +20,15 @@ ShinyShips/maneuver-core
 ShinyShips/maneuver-2025
 |- season-specific implementation
 |- yearly customizations
-\- descendant of the template authority
+\- created from maneuver-core
 
 ShinyShips/maneuver-2026
 |- season-specific implementation
 |- synced core updates plus yearly changes
-\- descendant of the template authority
+\- created from maneuver-core
 ```
 
-This model still wins because it preserves:
+This keeps:
 
 - separate deployable bundles per season
 - straightforward upstream syncs
@@ -65,13 +60,11 @@ Yearly repos should customize behavior through:
 
 The shell should not learn season mechanics just to avoid an extension point.
 
-### 3. Inherited test harness
-
-The testing model is now part of the architecture, not just tooling.
+### 3. Shared tests
 
 - the **core regression suite** protects shell behavior
 - the **game compatibility suite** protects the contract between shell and yearly bindings
-- the harness is split into a **locked core contract layer** and an **editable yearly layer**
+- yearly repos leave the shared tests alone and add their own in a separate folder
 
 This reduces the chance that yearly repos silently drift away from the shell contract.
 
@@ -98,17 +91,6 @@ Any future feature that weakens offline reliability needs a higher bar than a no
 | Team-specific branding or preferences | optional | yes |
 | Editable season tests | no | yes |
 
-## What changed over the last season
-
-The biggest architectural shift was not a new subsystem. It was a clearer contract:
-
-- `FrameworkShell` became the obvious app entry for shared behavior
-- `GameProvider` bindings became the integration seam
-- compatibility testing became an inherited structure instead of an informal expectation
-- repo language was tightened around **template authority**, **framework shell**, **yearly repo**, and the test lanes
-
-That means documentation and tests now matter as much as raw code separation when keeping the template healthy.
-
 ## Near-term roadmap
 
 ### Active focus
@@ -127,7 +109,7 @@ These ideas stay exploratory until the template workflow proves insufficient:
 - CLI app generator
 - feature marketplace or community plugin ecosystem
 
-Those may become useful later, but they should not complicate the shell before the template-authority model is mature.
+They may become useful later, but they would complicate the shell now.
 
 ## Decision heuristics
 
@@ -135,16 +117,15 @@ Use these when making changes:
 
 1. **If every yearly repo needs it unchanged, prefer the shell.**
 2. **If a feature depends on game semantics, prefer yearly bindings.**
-3. **If it affects syncability, favor the simpler ownership model.**
+3. **If it affects how easily yearly repos can merge updates, choose the simpler split.**
 4. **If it weakens offline guarantees, require a stronger justification.**
 5. **If tests cannot express the boundary clearly, the boundary is probably too blurry.**
 
 ## Future options
 
-If the number of descendants grows and sync pressure becomes painful, revisit:
+If there are many yearly repos and merging updates becomes painful, consider:
 
 - extracting some shell features into packages
 - optional feature modules for bundle control
 - bootstrap tooling for new yearly repos
 
-Until then, the strategy is to make the template workflow excellent rather than prematurely replacing it.

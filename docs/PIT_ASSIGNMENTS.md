@@ -51,11 +51,11 @@ The page is tightly linked to the Pit Scouting flow:
 - returning from pit scouting updates completion state
 - the pit scouting page can consume assignment data and mark entries complete from the scout-facing side
 
-## Scout source of truth
+## Where the scout list comes from
 
-`useScoutManagement()` currently treats local storage as the source of truth for the selectable scout list, then ensures those scouts also exist in the scout database for gamification and dashboard features.
+`useScoutManagement()` keeps the list of selectable scouts in local storage. It also adds those scouts to the scout database, which achievements and the dashboard use.
 
-That means pit assignments should be documented as using the **shared selectable scout list**, not as owning a separate scout roster.
+Pit assignments use that same list. They don't keep a separate roster.
 
 ## Current requirements
 

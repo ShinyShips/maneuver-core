@@ -53,7 +53,7 @@ export function createInitialOperatorDatasetWorkspaceState(): OperatorDatasetWor
   };
 }
 
-/** Apply successful lifecycle changes together with the drafts and authority they invalidate. */
+/** Updates the state after an action succeeds, clearing drafts and permissions that no longer apply. */
 export function transitionOperatorDatasetWorkspace(
   current: OperatorDatasetWorkspaceState,
   transition: OperatorDatasetTransition

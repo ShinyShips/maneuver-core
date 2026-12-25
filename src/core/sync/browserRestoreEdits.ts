@@ -40,7 +40,7 @@ export function loadPreservedEdits(datasetId: string, deviceId: string): Preserv
   return saved;
 }
 
-// Persist the local intent before the authoritative replacement can overwrite it.
+// Save the device's unsent edit for review before the team's version overwrites it.
 // If storage fails, leave the queue and cursor untouched for the next sync.
 export async function applyPreservingPendingEdit(
   connection: RemoteSyncConnection,

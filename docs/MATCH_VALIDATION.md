@@ -57,13 +57,11 @@ core/
     └── scoutingDatabase.ts        # Scouting data queries
 ```
 
-## Current customization boundary
+## Customizing for a season
 
-Match Validation is still partly schema-driven in the current implementation.
+`useMatchValidation` reads action and toggle mappings directly from `src/game-template/game-schema.ts`:
 
-Today, `useMatchValidation` reads action and toggle mappings directly from `src/game-template/game-schema.ts`:
-
-### Required in `game-schema.ts` today
+### Required in `game-schema.ts`
 
 ```typescript
 // Export these functions for validation to work:
@@ -175,9 +173,9 @@ gameData: {
 
 The validation flattens this structure when aggregating.
 
-## Contract note
+## `ValidationRules<T>` is not used here yet
 
-The broader framework contract also exposes `ValidationRules<T>` through `GameProvider`, but the current validation page and hook still use `game-schema.ts` mappings directly. Treat this as an active hybrid area of the framework.
+Yearly repos also provide `ValidationRules<T>` through `GameProvider`, but this page and its hook read the `game-schema.ts` mappings directly. Changing only `ValidationRules<T>` won't change this page.
 
 ## Related Documentation
 

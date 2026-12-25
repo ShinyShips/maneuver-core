@@ -67,8 +67,8 @@ function recordContent(row: CanonicalSyncDocument) {
   return stableJsonStringify([row.scopeKey, row.tombstone, row.payload]);
 }
 
-// A report admitted during staging is provisional. Only the owner's file
-// can explicitly restore a record despite a subsequent deletion.
+// Decide what happens to a record that changed while the restore was being prepared. A report that
+// was added and then deleted stays deleted. Only the owner's backup file can undo a deletion.
 function reconcileHistory(
   saved: CanonicalSyncDocument | undefined,
   history: CanonicalSyncDocument[]
@@ -107,8 +107,8 @@ function reconcileHistory(
   return { selected, conflicts: [...conflicts.values()] };
 }
 
-// Compare against the original safety boundary on every retry. Stage conflicting edits
-// with the replacement before switching versions. Never advance the boundary on contention.
+// Compare with the first safety backup on every retry, so no change made since then is missed.
+// Conflicting edits are saved for review before the restored version goes live.
 async function reconcile(
   store: BrowserRestoreStore,
   boundary: BackupCapture,
@@ -153,8 +153,8 @@ async function reconcile(
   return { rows, conflicts };
 }
 
-// Only a single explicit resurrection can use the short transaction. Any
-// other difference requires the full reconciliation and publication protocol.
+// Find out whether the only difference is one deleted match, which can be written back directly.
+// Any other difference needs a full new version.
 function singleDeletedMatch(boundary: BackupCapture, file: BrowserBackup) {
   const saved = new Map(file.snapshot.documents.map(row => [key(row), row]));
   if (saved.size !== boundary.documents.length) return;
@@ -234,8 +234,8 @@ export async function prepareRestore(
           )) === 'activated'
         )
           return;
-        // A concurrent submission invalidates the shortcut. Reconcile from
-        // the original safety boundary, including all intervening changes.
+        // Something changed in the meantime, so do a full restore. Compare with the
+        // first safety backup to include every change since then.
       }
       for (let retry = 0; retry < 3; retry++) {
         checkSession();
@@ -269,7 +269,7 @@ export async function prepareRestore(
         try {
           if ((await store.activate(attempt)) === 'activated') return;
         } catch (error) {
-          // A lost response can follow a successful atomic switch.
+          // The switch may have succeeded even though its response was lost.
           if ((await store.read(datasetId)).version === attempt.id) return;
           throw error;
         }

@@ -1674,7 +1674,7 @@ try {
     try {
       await terminate(getFirestore(app));
     } catch {
-      // The app may have been a raw Auth-only failure path.
+      // Some tests sign in without ever using Firestore.
     }
     await deleteApp(app).catch(() => undefined);
   }

@@ -897,7 +897,7 @@ const csv = rows.map(row => row.join(',')).join('\n');
 
 ## Possible future improvements
 
-These are optional ideas, not a committed roadmap:
+These are ideas, not planned work:
 
 1. **Incremental export**
 2. **Export presets**

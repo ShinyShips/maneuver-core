@@ -248,8 +248,8 @@ service cloud.firestore {
         ));
     }
 
-    // Keep gameData opaque. Full nested family decoding also runs before local application
-    // and privileged restore; Rules enforce the feasible core shape for raw SDK callers.
+    // Check what rules can check, for anyone who writes without using the app. gameData is
+    // never checked. Devices validate the full record again before applying or restoring it.
     function validCanonicalPayload(data) {
       return data.tombstone || (data.payload is map && (
         (data.documentType == 'match-scouting-entry' && validMatchPayload(data))
@@ -258,7 +258,7 @@ service cloud.firestore {
       ));
     }
 
-    // Scoped devices pull by scopeKey, so it must name the event inside the report.
+    // Devices download only the events they chose, using scopeKey, so it must name the event inside the report.
     function scopeMatchesEvent(data) {
       return data.scopeKey == data.payload.eventKey.trim().lower();
     }
@@ -377,7 +377,7 @@ service cloud.firestore {
       let entryPath = rejoinRecoveryEntryPath(datasetId, marker.sourceId, marker.entryId);
       let before = get(entryPath).data;
       let after = getAfter(entryPath).data;
-      // The paired entry update rule independently requires Cleanup authority.
+      // The rule for updating the review entry checks that the reviewer may approve it.
       return before.status == 'pending'
         && after.status == 'imported'
         && before.document.documentType == document.documentType
@@ -471,8 +471,8 @@ service cloud.firestore {
           && !('authoritativeReplacement' in data)
           && data.rescoutAfterRevision == data.revision - 1
         ))
-        // A change must exactly match its paired canonical document, whose write
-        // rule validates the payload once.
+        // A change must exactly match the document written with it. The rule for that
+        // document checks the payload, so it isn't checked twice.
         && data.document is map
         && data.document.lastChangeCursor == data.cursor
         && data.document.datasetId == datasetId
@@ -523,7 +523,7 @@ service cloud.firestore {
           && !('cleanupEventId' in data)
         ) || (
           data.operation == 'tombstone'
-          // The immutable paired decision audits a reviewed deletion.
+          // A reviewed deletion is recorded by its review decision instead of a cleanup event.
           && (data.get('authoritativeReplacement', {}).get('kind', '') == 'restore-review'
             || cleanupChangeHasPairedEvent(datasetId, data))
         );
@@ -555,8 +555,8 @@ service cloud.firestore {
       let change = getAfter(changePath(datasetId, data.lastChangeCursor)).data;
       return data.lastChangeCursor > get(cursorPath(datasetId)).data.currentCursor
         && data.lastChangeCursor <= getAfter(cursorPath(datasetId)).data.currentCursor
-        // Require a new paired change: its create rule validates the full envelope
-        // in this same atomic request, without evaluating it twice per document.
+        // Require a new history entry in the same request. Its own rule checks the
+        // remaining fields, so they aren't checked twice.
         && !exists(changePath(datasetId, data.lastChangeCursor))
         && existsAfter(changePath(datasetId, data.lastChangeCursor))
         && canonicalMatchesChange(data, change);

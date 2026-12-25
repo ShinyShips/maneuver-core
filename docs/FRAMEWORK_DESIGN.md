@@ -1,9 +1,8 @@
 # Framework design
 
-**Status:** current contract reference  
-**Primary source of truth:** `src\types\game-interfaces.ts` and `src\core\app\frameworkShell.tsx`
+**Source of truth:** `src\types\game-interfaces.ts` and `src\core\app\frameworkShell.tsx`
 
-This document describes the current contract between the **template authority** (`maneuver-core`) and each **yearly repo** that inherits the framework shell.
+This document describes what `maneuver-core` provides and what each **yearly repo** (one season's app) has to supply.
 
 ## Design goal
 
@@ -34,7 +33,7 @@ The app entrypoint renders `FrameworkShell` with the current game bindings. `Fra
 
 The framework shell then serves the shared routes for scouting, transfer, strategy, validation, pit scouting, scout management, and developer utilities.
 
-**Important current-state note:** the repo is still in a hybrid integration state. Some yearly-owned surfaces are consumed through `ui` bindings today, while some scouting pages still import starter components directly from `src/game-template/components/`.
+**Two ways to supply components:** some shell pages read season-specific components from the `ui` bindings. Others import them directly from `src/game-template/components/`.
 
 ## Required binding set
 
@@ -130,7 +129,7 @@ Current direct runtime usage:
 | `PitScoutingQuestions` | used directly by the pit scouting page |
 | `ScoutOptionsContent` | used directly by the game start options sheet |
 
-Declared-but-not-fully-wired surfaces:
+Declared in the interface, but not used by the shell yet:
 
 | Property | Notes |
 | --- | --- |
@@ -140,12 +139,7 @@ Declared-but-not-fully-wired surfaces:
 | `TeleopScoringScreen` | declared in the interface, but current `TeleopScoringPage` imports starter scoring components directly |
 | `EndgameScreen` | declared optional, but current endgame flow uses shell-owned layout plus `StatusToggles` |
 
-This means the yearly repo currently provides season-specific surfaces through **both**:
-
-1. `GameProvider` bindings
-2. direct starter-component imports from `src/game-template/components/`
-
-The docs should describe that hybrid state until the pages finish converging on one extension model.
+So a yearly repo has to provide both the `GameProvider` bindings and the components that pages import from `src/game-template/components/`.
 
 ## Framework shell responsibilities
 

@@ -15,8 +15,8 @@ export function createScoutProfileSyncAdapter(): ScoutProfileSyncPort {
     for (let current: Transaction | undefined = transaction; current; current = current.parent) {
       if (remoteTransactions.has(current)) return;
     }
-    // A queued name must only become visible after its payload commits. Suppression
-    // belongs to the remote transaction, never another concurrent local edit.
+    // Queue the name only after the profile is saved. Changes received from the team are
+    // skipped above, but a local edit made at the same time is still queued.
     transaction.on('complete', () => {
       for (const listener of listeners) listener(scoutName);
     });

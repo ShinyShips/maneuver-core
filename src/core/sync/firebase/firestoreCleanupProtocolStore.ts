@@ -79,9 +79,8 @@ export class FirestoreCleanupProtocolStore implements CleanupProtocolStore {
   }
 
   async provisionAuthority(request: CleanupAuthorityProvisioningRequest): Promise<void> {
-    // Cleanup credentials are deliberately unreadable to browser clients. The Official protocol
-    // owns the provisioning workflow; Firestore rules validate the secret and authoritative
-    // expiry atomically when this storage adapter writes the private claim and public projection.
+    // Browsers can't read cleanup credentials, so the secret can't be checked here. The rules
+    // check it, and its expiry, when this transaction writes the device's access.
     await runTransaction(this.firestore, async transaction => {
       const deviceSnapshot = await transaction.get(
         deviceRef(this.firestore, request.datasetId, request.deviceId)

@@ -67,10 +67,8 @@ export interface FirestoreTeamDatasetRecord {
 }
 
 /**
- * Provider-local publication metadata. The cursor makes a Canonical document
- * write independently auditable by Firestore Rules: a joined browser cannot
- * change the current-state projection without publishing the matching
- * append-only change and cursor in the same atomic write.
+ * Extra fields stored only in Firestore. `lastChangeCursor` lets the rules check that
+ * every record update also adds a history entry and moves the cursor in the same write.
  */
 export interface FirestoreCanonicalDocumentRecord<
   TPayload = unknown,
@@ -111,7 +109,7 @@ export interface FirestoreJoinedDeviceRecord {
   joinedAt: number;
   authUid: string;
   revokedAt?: number;
-  /** Provider-local reverse link used by Firestore Rules to require revocation audit publication. */
+  /** Links to the revocation's log entry. The rules require one for every revoked device. */
   revocationEventId?: string;
 }
 
@@ -224,7 +222,7 @@ export function toPortableTeamDataset(record: FirestoreTeamDatasetRecord): TeamD
   return dataset as TeamDataset;
 }
 
-// The owner has an audit identity but never needs a scout membership.
+// The ID recorded for actions by the owner, who doesn't have to join as a scout.
 export const ownerActorId = 'team-owner';
 
 export function ownerAuthorization(

@@ -24,7 +24,7 @@ import {
 export interface PulledHead {
   version: string | null;
   cursor: number;
-  // Only a completed, authenticated pull can authorize an optimistic attempt.
+  // Set after a completed download. Allows one upload to try the short transaction below.
   scoutDeviceId?: string;
 }
 
@@ -39,8 +39,7 @@ export class FirestoreCanonicalDocumentCommitStore implements CanonicalDocumentC
     decide: CanonicalDocumentCommitDecider<TPayload>
   ): Promise<PushDocumentsResult<TPayload>> {
     const head = this.pulledVersions.get(request.datasetId);
-    // Consume the hint even for multi-document batches. A subsequent batch
-    // must not reuse the cursor that preceded an earlier publication.
+    // Use the downloaded cursor only once. It is out of date after any upload.
     if (head?.scoutDeviceId) {
       this.pulledVersions.set(request.datasetId, { version: head.version, cursor: head.cursor });
     }
@@ -52,10 +51,9 @@ export class FirestoreCanonicalDocumentCommitStore implements CanonicalDocumentC
       request.targets[0]?.documentType === 'match-scouting-entry' &&
       !request.targets[0].requiresExistingRevision
     ) {
-      // An anonymous client can only publish revision one to a missing target.
-      // Rules also require a new change above the current cursor, the same
-      // version and active membership. An intervening write
-      // rejects the entire attempt. Never speculate for privileged callers.
+      // Try a short transaction that assumes the match is new and nothing changed since the
+      // download. The rules reject the whole attempt if either is wrong. Owners aren't held to
+      // those limits, so they always use the full transaction.
       try {
         return await runTransaction(this.firestore, async transaction => {
           const device = await transaction.get(
@@ -69,8 +67,8 @@ export class FirestoreCanonicalDocumentCommitStore implements CanonicalDocumentC
           return this.publish(transaction, request, plan, head.version, head.cursor, true);
         });
       } catch (error) {
-        // Existing reports, lost acknowledgments, contention and revocation
-        // need the full protocol. Propagate network failures without retrying.
+        // If the rules rejected it, use the full transaction, which handles existing reports,
+        // conflicts and revoked devices. Pass network failures to the caller.
         if (!isPermissionDenied(error)) throw error;
       }
     }

@@ -170,7 +170,7 @@ export const maintainScoutingEntryReplica = async (
   changes: readonly ScoutingEntryChange[]
 ): Promise<void> => serializeScoutingEntryChange(() => scoutingEntryChangeIngress.maintainReplica(changes));
 
-/** Evaluate timestamp/correction precedence against the version actually replaced. */
+/** Apply a team record unless the local one is newer. Compares and saves in one transaction. */
 export const applyRemoteScoutingEntryIfNewer = (
   entry: ScoutingEntryRecord
 ): Promise<boolean> => serializeScoutingEntryChange(async () => {
@@ -189,7 +189,7 @@ export const applyRemoteScoutingEntryIfNewer = (
   return result.applied;
 });
 
-/** Persist the current versions synchronously before atomically removing them. */
+/** Remove records after `archive` has saved them. If it throws, nothing is removed. */
 export const archiveScoutingEntryReplica = (
   documentIds: readonly string[],
   archive: (entries: readonly ScoutingEntryRecord[]) => void

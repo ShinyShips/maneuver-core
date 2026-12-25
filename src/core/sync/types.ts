@@ -23,7 +23,7 @@ export interface CanonicalSyncChange<TPayload = unknown> {
   changedAt: number;
   operation: CanonicalChangeOperation;
   cleanupEventId?: string;
-  /** Privileged replacement provenance; bypasses ordinary local merge arbitration. */
+  /** Set when a restore or review replaces a record. Devices apply it even over newer local data. */
   authoritativeReplacement?:
     | { kind: 'restore'; sourceId: string }
     | { kind: 'restore-review'; sourceId: string; entryId: string }
@@ -263,7 +263,7 @@ export interface JoinDatasetInput {
 export interface PushDocumentsInput<TPayload = unknown> {
   datasetId: string;
   deviceId: string;
-  /** First-use identities must be claimed atomically before merging with another device's profile. */
+  /** Profiles this device hasn't linked yet. Rejected if another device already uses the name. */
   unboundScoutProfileIds?: string[];
   documents: Array<
     Omit<
@@ -278,10 +278,10 @@ export interface PushDocumentsInput<TPayload = unknown> {
 
 export interface PushDocumentsResult<TPayload = unknown> {
   committed: CanonicalSyncDocument<TPayload>[];
-  /** Unchanged authoritative records. Preserve conflicting local work before acknowledging it. */
+  /** Team records this upload wasn't allowed to replace. Save the local edit before clearing it from the queue. */
   blockedByCleanup?: CanonicalSyncDocument<TPayload>[];
   cursor: number;
-  /** Transaction cursor immediately before a single newly published change. Absent on replay. */
+  /** The cursor just before this upload, if it published exactly one new change. */
   appendedAfterCursor?: number;
 }
 
@@ -290,7 +290,7 @@ export interface PullChangesInput {
   deviceId: string;
   afterCursor: number;
   pageSize?: number;
-  /** Replays must not certify newer changes that the caller will not apply. */
+  /** Stop at this cursor, so changes the caller hasn't validated aren't marked as seen. */
   throughCursor?: number;
   eventKeys?: readonly string[];
 }
@@ -298,7 +298,7 @@ export interface PullChangesInput {
 export interface PullChangesResult<TPayload = unknown> {
   changes: CanonicalSyncChange<TPayload>[];
   nextCursor: number;
-  /** Published boundary after draining all selected events and profiles. */
+  /** The latest cursor, set once every change for the selected events has been returned. */
   scannedThrough?: number;
   hasMore: boolean;
 }
@@ -329,7 +329,7 @@ export interface RejoinRecoveryBatch<TPayload = unknown> {
 }
 
 export interface SubmitRejoinRecoveryBatchInput<TPayload = unknown> {
-  /** Stable retry identity for one immutable submission chunk. */
+  /** Reuse the same ID when retrying, so the submission isn't duplicated. */
   submissionId?: string;
   datasetId: string;
   deviceId: string;

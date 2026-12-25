@@ -19,7 +19,7 @@ export interface ScoutProfileSyncPort {
     expectedLocal: ScoutProfileSyncPayload | undefined
   ): Promise<boolean>;
   deleteRemoteProfile(scoutName: string): Promise<void>;
-  /** Archive the current payload synchronously before atomically removing it. */
+  /** Remove a profile after `archive` has saved it. If it throws, nothing is removed. */
   archiveProfile(scoutName: string, archive: (payload: ScoutProfileSyncPayload | undefined) => void): Promise<void>;
   renameProfile(currentName: string, replacementName: string): Promise<void>;
   subscribeLocalChanges(listener: ScoutProfileLocalChangeListener): () => void;

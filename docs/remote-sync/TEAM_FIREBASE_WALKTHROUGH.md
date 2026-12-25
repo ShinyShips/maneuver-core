@@ -244,7 +244,7 @@ Keep the original `authDomain` in your Firebase Web app settings.
 <details>
 <summary>Optional for self-hosting teams running a local preview</summary>
 
-If you open Maneuver at `http://127.0.0.1:4175/` on your computer, enter `127.0.0.1`
+If you open Maneuver at an address that starts with `http://127.0.0.1`, enter `127.0.0.1`
 for that preview. Skip this address when using the official site.
 
 ![Local testing example with 127.0.0.1 in the Domain field and Add highlighted](images/firebase/local-domain.png)
@@ -354,7 +354,7 @@ You’ll need an invite to rejoin as a scout. You’ll still own the team space.
    device card. Choose **Refresh status** if the device just joined.
 3. Choose **Allow managing data**, select how long access should last and choose
    **Confirm access**. This gives the device permission to delete shared records,
-   disconnect devices, download backups and review recovery data.
+   disconnect devices, download backups and review restore conflicts.
 4. Ask your teammate to tap **Sync now** on **My Device**, then open **Delete
    records or disconnect devices**. They can keep using their usual scout sign-in.
 

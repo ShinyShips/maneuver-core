@@ -34,8 +34,8 @@ export class CanonicalDocumentManualConflictError extends Error {
   }
 }
 
-// Ordinary uploads have no replacement authority. Privileged rejoin review
-// uses the underlying merge policy separately, after explicit approval.
+// Decides ordinary uploads, which can't replace a deletion unless the match was scouted again.
+// Approved rejoin reviews call the merge function below directly.
 export function reconcileCanonicalDocumentCandidate<TPayload>(
   existing: CanonicalSyncDocument<TPayload> | undefined,
   { rescoutAfterRevision, ...candidate }: PushDocumentsInput<TPayload>['documents'][number],
@@ -64,7 +64,7 @@ export function reconcileCanonicalDocumentCandidate<TPayload>(
   return mergeCanonicalDocumentCandidate(existing, candidate);
 }
 
-/** Merge only after the caller has established replacement authority. */
+/** Merges two versions. The caller must first check that the upload is allowed to replace the record. */
 export function mergeCanonicalDocumentCandidate<TPayload = unknown>(
   existingDocument: CanonicalSyncDocument<TPayload> | undefined,
   documentCandidate: CanonicalSyncDocumentCandidate<TPayload>

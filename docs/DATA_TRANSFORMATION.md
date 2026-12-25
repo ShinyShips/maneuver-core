@@ -321,9 +321,9 @@ if (userConfirmsLeaving) {
 - `EndgamePage.tsx` - After successful match submission
 - `useNavigationConfirm.ts` - When user confirms leaving mid-match
 
-## Current boundary
+## Who owns what
 
-Today, `maneuver-core` already defines the `DataTransformation` boundary and the yearly layer supplies the concrete `gameDataTransformation` implementation. Keep future architectural ideas out of this guide unless they are actively implemented.
+`maneuver-core` defines the `DataTransformation` interface. The yearly repo provides the implementation, `gameDataTransformation`.
 
 ---
 

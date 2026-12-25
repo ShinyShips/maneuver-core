@@ -394,7 +394,7 @@ async function runSeason({
   assert.equal(report().idle.rows, 0);
   console.log('Season backup and safety bytes', Buffer.byteLength(json), Buffer.byteLength(safety));
   if (!smoke) {
-    // A separate synthetic storage ceiling. Count all seed costs separately.
+    // Export a much larger space. Creating its data is measured separately.
     measure('stressSeed');
     const expanded = Array.from({ length: 10000 }, (_, i) => fixture(i, 1000));
     await seed(expanded);

@@ -1,53 +1,43 @@
-# Remote sync guide set
+# Remote sync
 
-**Remote sync** is optional bidirectional replication between a scouting device and a
-Maneuver-compatible backend. Scouting remains local-first: writes are saved locally, queued, and
-replayed when the backend is reachable. Offline transfer and Peer transfer remain independent
-fallbacks.
+Remote sync is an optional way for a team's devices to share scouting data through a Firebase project
+the team owns. Scouting still works offline: each device saves its work locally and sends it when it
+has a connection. QR, JSON and peer transfer keep working whether or not a device has joined.
 
-Open **Data Actions → Remote Sync** (`/remote-sync`). Joined devices go straight to
-**My Device** and can use **Back to Remote Sync** to see both choices.
-**My Device** (`/remote-sync/device`) lets scouts join and
-sync. **Manage Sync** (`/remote-sync/manage`) lets leads connect the team's Firebase project,
-share invites and manage access. Old `/utilities.html` bookmarks redirect to Manage Sync.
-Owners can back up, restore and disconnect everyone from the browser. The workstation Recovery
-agent is optional.
+In the app, open **Data Actions → Remote Sync** (`/remote-sync`). It has two views:
 
-Use the [team walkthrough](TEAM_FIREBASE_WALKTHROUGH.md) to join with an invite,
-sync reports during an event, or set up Remote Sync for your team.
+- **My Device** (`/remote-sync/device`) is where scouts join and sync. Joined devices open it directly.
+- **Manage Sync** (`/remote-sync/manage`) is where leads connect Firebase, share invites, manage
+  devices, and back up or restore the team's data.
 
-For more detail, read the guides in this order:
+## Which guide do I need?
 
-1. [Firebase setup](FIREBASE_SETUP.md) — create the team project, enable Auth, configure both
-   views, deploy Rules and indexes, and enable proof TTL.
-2. [Manage Sync](UTILITIES_APP.md) — sign in as an operator, create or open a **Team dataset**,
-   issue join access and manage devices.
-3. [Join and onboarding](JOIN_AND_ONBOARDING.md) — attach an ordinary scouting device and choose its
-   device-local Event sync scope.
-4. [Browser backup and restore](BROWSER_RECOVERY.md) — save, restore or copy a team space, and see
-   what happens to deleted reports and conflicting edits.
-5. [Operations](OPERATIONS.md) — run cleanup, revocation, a full disconnect and recovery review.
-6. [Development](DEVELOPMENT.md) — understand the Official sync capability seams and run the local
-   contract, Rules, and emulator lanes.
+| I want to | Read |
+| --- | --- |
+| Join, sync at an event, or set up Remote sync for a team | [Team walkthrough](TEAM_FIREBASE_WALKTHROUGH.md) |
+| Look up a Manage Sync feature | [Manage Sync](UTILITIES_APP.md) |
+| Back up, restore or copy a team space | [Backup and restore](BROWSER_RECOVERY.md) |
+| Delete shared records, disconnect devices or fix a sync problem | [Operations](OPERATIONS.md) |
+| Know what a device stores and shares when it joins | [What happens when a device joins](JOIN_AND_ONBOARDING.md) |
+| Configure Firebase for a hosted copy, or deploy rules from the command line | [Firebase setup](FIREBASE_SETUP.md) |
+| Work on the code, run the tests or look up a term | [Developer guide](DEVELOPMENT.md) |
+| Check the whole flow by hand on two browsers | [Manual two-device test](NEW_USER_TEST.md) |
 
-## Pick the right transfer path
+## Ways to move data
 
-| Path                 | Infrastructure                               | Best for                                           | Relationship to other paths                                  |
-| -------------------- | -------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------ |
-| **Offline transfer** | None                                         | JSON file or QR exchange without a network         | Always available, including after joining Remote sync        |
-| **Peer transfer**    | A WebRTC room and connectivity between peers | Direct request/push between scout and lead devices | Separate from the Remote sync queue                          |
-| **Remote sync**      | A configured team-operated backend           | Ongoing convergence across joined devices          | Optional; does not replace Offline transfer or Peer transfer |
+| Method | Needs | Best for |
+| --- | --- | --- |
+| QR or JSON | Nothing | Sharing without a network |
+| Peer transfer | A network that lets the devices reach each other | Sending directly between a scout and a lead |
+| Remote sync | The team's Firebase project and internet access | Keeping every joined device up to date |
 
-Do not call QR or JSON exchange “sync,” and do not describe Peer transfer as offline. A device may
-use all three paths.
+## Who can do what
 
-## Authority at a glance
+| Person or device | Can do |
+| --- | --- |
+| Space owner, signed in to Manage Sync | Everything: invites, device permissions, deleting records, backup, restore and disconnecting devices |
+| Joined device | Send and receive reports for its chosen events, see team space status and export data |
+| Joined device with permission to manage data | Also delete shared records, disconnect devices, download backups and review restore conflicts |
 
-| Principal                       | What it can do                                                                                 |
-| ------------------------------- | ---------------------------------------------------------------------------------------------- |
-| Signed-in Manage Sync operator    | Manage owned spaces, invites, device permissions, shared records, backup, restore, full disconnect and recovery reviews |
-| Ordinary joined scouting device | Push and pull its selected events, see broad dataset health, and export readable data          |
-| Cleanup-capable joined device   | Perform attributed replicated cleanup, revoke devices, download backups, and review restore conflicts and Post-rejoin submissions |
-
-A Dataset join artifact grants admission only. It does not grant operator or Cleanup
-authority. Manage Sync uses its own sign-in, separate from the scout session on the same device.
+An invite only lets a device join. It never gives permission to manage data. Manage Sync has its own
+sign-in, separate from the scout session in the same browser.

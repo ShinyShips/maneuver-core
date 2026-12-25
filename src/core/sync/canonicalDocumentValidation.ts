@@ -13,9 +13,8 @@ type CanonicalDocumentPayloadEnvelope = Pick<
 >;
 
 /**
- * Validates the Maneuver-owned portion of an untrusted Canonical document.
- * Game-specific data remains opaque JSON under `gameData`, while identity and
- * framework fields are checked before reconciliation or privileged restore.
+ * Checks the parts of a shared record that the core app defines.
+ * `gameData` only has to be valid JSON, because each yearly repo defines its own.
  */
 export function assertCanonicalDocumentPayload(
   document: CanonicalDocumentPayloadEnvelope
@@ -36,7 +35,7 @@ export function assertCanonicalDocumentPayload(
   }
   if (typeof document.tombstone !== 'boolean') invalid('tombstone must be boolean');
   assertJsonValue(document.payload);
-  // Deletion addresses the envelope identity, including cleanup of a historic malformed payload.
+  // A deletion only needs a valid ID, so a record with damaged contents can still be deleted.
   if (document.tombstone) return;
   if (!isRecord(document.payload)) invalid('payload must be an object');
 

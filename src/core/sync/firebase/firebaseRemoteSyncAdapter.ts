@@ -529,7 +529,7 @@ class FirebaseRemoteSyncAdapter implements ScoutRemoteSyncClient, DatasetOperato
       where('cursor', '>', input.afterCursor),
       where('cursor', '<=', publishedCursor)
     );
-    // One of Firestore's 30 disjunctions is reserved for global profiles.
+    // Firestore allows 30 alternatives in a query. Scout profiles use one, leaving 29 events.
     const keys = input.eventKeys;
     let scoped = !!keys?.length && keys.length <= 29;
     const fetchPage = () =>

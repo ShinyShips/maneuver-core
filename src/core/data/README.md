@@ -119,7 +119,7 @@ fetch(`https://www.thebluealliance.com/api/v3/events/${YEAR}`, {
   });
 ```
 
-#### Option 3: Using Python
+#### Option 4: Using Python
 
 ```python
 import requests
@@ -151,8 +151,8 @@ with open(f'events_{YEAR}.json', 'w', encoding='utf-8') as f:
 
 1. **Generate the events JSON** using one of the methods above
 2. **Save the file** as `events_YYYY.json` in this directory
-3. Update the import in `eventCatalog.ts` to use the new file.
-4. Test selection in Game Start, Remote sync and Utilities.
+3. **Update the import** in `eventCatalog.ts` to use the new file
+4. Check the event picker in Game Start, in **My Device** and in **Manage Sync**
 
 ### Notes
 

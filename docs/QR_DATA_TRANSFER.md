@@ -403,7 +403,7 @@ const validateData = (data: unknown) => {
 
 ## Possible future improvements
 
-These are optional ideas, not committed framework phases:
+These are ideas, not planned work:
 
 - move heavier compression work off the main thread
 - support multi-dataset import sessions

@@ -1,12 +1,12 @@
 # maneuver-core documentation
 
-This folder is the user-facing documentation set for the **template authority**. Start with the contract and navigation docs first, then work outward into feature and page guides.
+`maneuver-core` is the shared template that each season's scouting app is built from. These docs use a few terms: the **framework shell** is the shared app in `src/core/`, a **yearly repo** is one season's app, and **bindings** are the game-specific code the yearly repo plugs into the shell.
 
 ## Read these first
 
-1. [FRAMEWORK_DESIGN.md](FRAMEWORK_DESIGN.md) - Current framework contract and yearly integration points
-2. [ARCHITECTURE_STRATEGY.md](ARCHITECTURE_STRATEGY.md) - Architecture direction and ownership boundaries
-3. [GAME_COMPATIBILITY_SUITE.md](GAME_COMPATIBILITY_SUITE.md) - Locked vs editable testing layers
+1. [FRAMEWORK_DESIGN.md](FRAMEWORK_DESIGN.md) - What a yearly repo has to provide
+2. [ARCHITECTURE_STRATEGY.md](ARCHITECTURE_STRATEGY.md) - What belongs in the shell and what belongs in a yearly repo
+3. [GAME_COMPATIBILITY_SUITE.md](GAME_COMPATIBILITY_SUITE.md) - Which tests a yearly repo should and shouldn't edit
 
 ## Framework contract and customization
 
@@ -47,14 +47,10 @@ This folder is the user-facing documentation set for the **template authority**.
 | [SCOUT_MANAGEMENT.md](SCOUT_MANAGEMENT.md)   | Scout profiles, dashboards, and leaderboards         |
 | [ACHIEVEMENTS.md](ACHIEVEMENTS.md)           | Gamification and achievement surfaces                |
 
-## Historical or transitional docs
+## Updating these docs
 
-| Topic                                        | Purpose                                                       |
-| -------------------------------------------- | ------------------------------------------------------------- |
-
-## Documentation maintenance rules
-
+- Describe how the app works now, not how it used to work or might work later.
 - Keep `src\core\` docs year-agnostic.
 - Describe season-specific behavior as **yearly repo** customization, not framework behavior.
 - Prefer current repo filenames and paths exactly as they exist.
-- If an interface changes, update [FRAMEWORK_DESIGN.md](FRAMEWORK_DESIGN.md) and any affected feature docs in the same sweep.
+- If an interface changes, update [FRAMEWORK_DESIGN.md](FRAMEWORK_DESIGN.md) and any affected feature docs in the same pull request.

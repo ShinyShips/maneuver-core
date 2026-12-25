@@ -82,8 +82,8 @@ export class FirestoreDatasetVersions {
   async capture(datasetId: string): Promise<BackupCapture> {
     const uid = this.operatorId;
     if (!uid) throw new Error('Sign in again to back up your team.');
-    // One timestamp per principal, never part of the portable data. A parallel
-    // request replacing this marker invalidates the older download.
+    // Record the cutoff time for this backup. It isn't saved in the file. If the same
+    // person starts another backup, this one is no longer valid.
     const marker = doc(datasetRef(this.db, datasetId), 'backup_cutoffs', uid);
     const nonce = crypto.randomUUID();
     const boundary = await runTransaction(this.db, async tx => {
@@ -140,8 +140,8 @@ export class FirestoreDatasetVersions {
     };
   }
 
-  // Bound both ends so a later write can only invalidate activation, never enter
-  // the wrong attempt. The final projection alone can hide intermediate edits.
+  // Read every change, because the final records alone can hide edits made in between.
+  // Stop at the snapshot's cursor. Later changes make the switch fail and retry instead.
   async readChanges(
     snapshot: VersionSnapshot,
     afterCursor: number

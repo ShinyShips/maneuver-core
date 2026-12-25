@@ -6,7 +6,7 @@ import { createServer } from 'vite';
 import { installBrowserTestEnvironment, MemoryStorage } from './remote-sync-test-browser-env.mjs';
 
 installBrowserTestEnvironment(new MemoryStorage());
-// Vite SSR externalizes Dexie through its CommonJS build; use the same async zone.
+// Vite loads Dexie's CommonJS build here. Load the same one so transactions are shared.
 const Dexie = createRequire(import.meta.url)('dexie');
 const vite = await createServer({
   configFile: false, appType: 'custom', logLevel: 'error',

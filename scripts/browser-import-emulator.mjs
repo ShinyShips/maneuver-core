@@ -165,7 +165,7 @@ export async function verifyImport(json) {
     await denied(setDoc(doc(managerDb, marker.path), { epoch: 1 }));
     await denied(setDoc(marker, { epoch: 1 }));
     assert.equal((await owner.getOwnerInvite(id)).credential.credentialId, credential.credentialId);
-    // Admit a valid proof now and commit its device binding only after reset.
+    // Start joining before everyone is disconnected and finish afterward. It must fail.
     createFirebaseScoutRemoteSyncClient({ ...config, appName: 'racing-join' });
     const racing = getApp('racing-join');
     const {

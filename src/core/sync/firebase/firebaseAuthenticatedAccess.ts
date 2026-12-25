@@ -432,9 +432,8 @@ export class FirebaseAuthenticatedAccess {
     await this.auth.authStateReady();
     const user = this.auth.currentUser;
     if (!user) throw new Error(`${operation} requires Firebase authentication.`);
-    // Awaiting a token also waits for the SDK's Firestore credential bridge.
-    // This avoids a first-write race where Auth has a current user but Rules
-    // still observes request.auth as null.
+    // Wait for a token so Firestore knows about the sign-in too. Without this, the first write
+    // can reach the rules with request.auth still null.
     await user.getIdToken();
 
     return user;

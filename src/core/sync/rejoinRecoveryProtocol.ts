@@ -75,9 +75,9 @@ export interface RejoinRecoveryBatchRequest {
   batchId: string;
   authorizationDeviceId: string;
   /**
-   * Entries whose Canonical documents must be read inside the review transaction.
-   * Omit only for full-batch reads such as preview; mutation paths should name the
-   * entries they can actually approve so provider access-call budgets stay bounded.
+   * Entries whose shared records the transaction must read. When approving, list only the
+   * entries being approved, because Firestore rules limit how many records one request can
+   * check. Omit it to read the whole batch, as the preview does.
    */
   canonicalReadEntryIds?: string[];
 }

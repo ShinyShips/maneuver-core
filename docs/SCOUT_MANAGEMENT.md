@@ -27,9 +27,9 @@ The page uses:
 - exposes selectable metrics like `totalStakes`, `accuracy`, and streak values
 - builds bar, line, and table-oriented chart data
 
-## Important current-state note
+## Known limitation
 
-The line-chart path is still simulated from current totals rather than built from real per-match historical progression. The docs should reflect that instead of implying a true historical replay model.
+The line chart is estimated from each scout's current totals. It doesn't show their real match-by-match history.
 
 ## Ownership split
 

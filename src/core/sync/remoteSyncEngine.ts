@@ -111,8 +111,8 @@ export async function syncScoutingEntries(
     );
     assertCurrentScope();
     const pushedCount = entries.count + pushedScoutProfileCount;
-    // Only advance past our own validated, applied change. A gap, a concurrent
-    // cursor update, profile work or multi-pass replay still needs a fresh pull.
+    // Skip the second download if our upload was the only change since the first one.
+    // Otherwise, download again to pick up everything else.
     const acknowledgedCursor =
       !initialPullResult.needsFollowUp &&
       pushedScoutProfileCount === 0 &&
@@ -369,9 +369,9 @@ async function settleUploads<TPayload>(
 }
 
 const CHANGE_PAGE_SIZE = 100;
-// Validate the complete history before applying anything. Keep the first
-// page as objects and spill completed pages to immutable UTF-8 blobs. Fall
-// back to replay on invalid history, unrelated replacements or overflow.
+// The whole history is validated before any of it is applied. Keep the downloaded pages, up to
+// this limit, so they aren't read from Firestore twice. Download again if the limit is passed,
+// a change is invalid or a different restore appears partway through.
 const MAX_BUFFERED_PULL_BYTES = 64 * 1024 * 1024;
 
 function createPullBuffer() {
@@ -400,8 +400,8 @@ function createPullBuffer() {
       if (replacement.kind !== 'restore' || !replacement.sourceId.startsWith('browser-')) {
         return discard();
       }
-      // An incremental repair appends to the existing version. A second
-      // full restore can invalidate the prefix we have already collected.
+      // Restoring one deleted match only adds a change. A second full restore
+      // replaces the history, so the pages collected so far may be out of date.
       if (
         !replacement.sourceId.startsWith('browser-repair-') &&
         (pages.length || rows.length) &&
@@ -538,8 +538,8 @@ function canSkipBrokenProfile(change: CanonicalSyncChange<unknown>): boolean {
 }
 
 async function fingerprintChange(change: CanonicalSyncChange<unknown>): Promise<string> {
-  // JSON alone conflates non-finite provider numbers with null. Tag every value,
-  // including containers, so malformed data cannot impersonate another revision.
+  // JSON turns NaN and Infinity into null. Label every value with its type, so a
+  // damaged record never gets the same fingerprint as a different one.
   const ancestors = new Set<object>();
   const encode = (value: unknown): unknown => {
     if (value === null) return ['null'];
@@ -688,8 +688,8 @@ async function applyRemoteScoutProfileChange(
     return applyReplacement(connection, document, change.cursor);
   }
 
-  // Replay bound profiles, but leave a first upload with a lost response to
-  // retry its own claim. Its echo isn't a collision with a different scout.
+  // If this device's first upload of a profile succeeded but the response was lost, the profile
+  // comes back as if someone else sent it. Let the upload retry instead of reporting a name clash.
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const localProfile = await scoutProfiles.loadProfile(document.payload.scout.name);
     if (localProfile && !isScoutProfileIdentityBound(connection.datasetId, document.documentId)) {

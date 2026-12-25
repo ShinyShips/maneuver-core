@@ -18,13 +18,11 @@ The active flow is controlled by `workflowConfig` in `src/game-template/game-sch
 
 ## Current integration model
 
-The scouting workflow is still in a **hybrid state**:
+Season-specific parts reach these pages in two ways:
 
 - the shell owns the route sequence, navigation, and submission plumbing
 - `GameProvider` supplies some yearly-owned surfaces through bindings
-- several scouting pages still import starter components directly from `src/game-template/components/`
-
-That means docs should describe the workflow as it exists now, not as a fully binding-driven future state.
+- several scouting pages import components directly from `src/game-template/components/`
 
 ## Page ownership
 
@@ -64,10 +62,6 @@ High-level flow:
 - scoring buttons and status controls
 - how action arrays become stored counters through `DataTransformation`
 - season-specific labels, piece names, and endgame semantics
-
-## Important current-state caveat
-
-The shell already has a declared `UIComponents<T>` contract, but auto, teleop, and parts of auto-start still rely on direct starter imports today. If that changes later, this guide should be updated alongside `FRAMEWORK_DESIGN.md`.
 
 ## Related docs
 

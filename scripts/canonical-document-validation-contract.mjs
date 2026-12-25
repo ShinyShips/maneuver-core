@@ -32,8 +32,8 @@ try {
       predictions: [], achievements: [] },
   };
   for (const candidate of [match, pit, profile]) assert.doesNotThrow(() => assertCanonicalDocumentPayload(candidate));
-  // Raw provider writes can contain non-JSON values even though ordinary admission
-  // rejects them. Cleanup must publish a usable deletion, not copy that poison.
+  // Someone writing to Firestore directly can store values that aren't valid JSON.
+  // Deleting that record must not copy the bad values into the deletion.
   const poisoned = { ...match, datasetId: dataset.datasetId, revision: 1,
     updatedAt: 1, updatedByDeviceId: 'scout',
     payload: { ...match.payload, gameData: { invalidNumber: Number.NaN } } };

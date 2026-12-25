@@ -139,8 +139,8 @@ export async function preparePostRejoinRecoveryBatch(): Promise<PreparedPostRejo
   };
 }
 
-// Freeze revoked-period payloads before catch-up or scope pruning can replace local data.
-// The saved candidates remain independent of later canonical replication and user edits.
+// Copy the work done while disconnected before the next sync can overwrite it.
+// Later syncs and edits don't change the copies.
 let recoveryPreservation = Promise.resolve();
 
 export function preservePostRejoinRecoveryData(connection: RemoteSyncConnection): Promise<void> {
@@ -205,8 +205,8 @@ async function isolateRecoveryDocuments(
   context: RevokedDeviceRecoveryContext,
   connection: RemoteSyncConnection
 ): Promise<void> {
-  // The durable recovery copy is written first. Removing its live counterpart prevents a
-  // later ordinary correction/achievement from republishing an unapproved whole document.
+  // Save the review copy first, then remove the live record. Otherwise a later correction or
+  // achievement would upload the whole record without review.
   const archiveCurrent = (
     documents: RejoinRecoveryDocumentCandidate[],
     keys: Set<string>
@@ -249,8 +249,8 @@ async function isolateRecoveryDocuments(
       });
     }
   }
-  // Catch-up rebuilds affected identities from canonical state, including records whose
-  // last trusted revision predates this device's cursor. Held submissions stay separate.
+  // The next sync downloads the team's version of these records again, including ones that
+  // haven't changed since this device's last sync. Work held for review stays separate.
   resetSyncCursor(connection.datasetId);
   const current = loadRejoinRecoveryContext();
   if (!current || current.datasetId !== context.datasetId ||

@@ -55,8 +55,8 @@ export function createCanonicalCleanupPlan(
       updatedAt: input.occurredAt,
       updatedByDeviceId: input.actorDeviceId,
       tombstone: true,
-      // Deletion uses envelope identity. Retaining an invalid provider payload
-      // would make both cold replay and portable snapshots reject the repair.
+      // Drop the contents. If they were damaged, keeping them would make devices and
+      // backups reject the deletion too.
       payload: null,
     };
     cursor += 1;

@@ -1,25 +1,25 @@
-# Firebase-backed Remote sync setup
+# Firebase setup reference
 
-For a first setup, follow the [team lead walkthrough](TEAM_FIREBASE_WALKTHROUGH.md#team-lead-setup)
-to connect Firebase and invite scouts. Scouts can go straight to [joining a team](TEAM_FIREBASE_WALKTHROUGH.md#join-as-a-scout).
+This is the technical reference for people who host their own copy of Maneuver, deploy rules from the
+command line or manage a team's Firebase project. To set up a team with screenshots, follow the
+[team lead walkthrough](TEAM_FIREBASE_WALKTHROUGH.md#team-lead-setup) instead.
 
 Each team connects its own Firebase project to the same Maneuver site. You do not need to
 build the app, run a server, or change the site's environment variables. Your team controls
 its data, sign-in settings, and Firebase billing.
 
-## Security and session model
+## Who signs in, and how
 
-The checked-in [`firestore.rules`](../../firestore.rules) are the supported authenticated Rules,
-not an open development harness. They distinguish two principals:
+[`firestore.rules`](../../firestore.rules) are the rules to use in production. They recognize two kinds of
+user:
 
-| Principal          | Firebase session                                       | Purpose                                                                                       |
-| ------------------ | ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
-| Manage Sync operator | Non-anonymous user in a separately named Firebase app  | Create and open owned datasets, inspect health, and issue or rotate join credentials        |
-| Scouting device    | Anonymous user in a separately named Firebase app      | Join with a short-lived admission proof, then read and write as its active dataset membership |
+| User | Firebase sign-in | Can do |
+| --- | --- | --- |
+| Lead in Manage Sync | Google | Create team spaces and manage the ones they own |
+| Scouting device | Anonymous | Join with an invite, then read and write that space's records |
 
-The two views use separate Auth sessions. Signing an operator into Manage Sync
-does not give the scouting app operator authority, and no operator identity is placed in a join
-artifact.
+The two views keep separate sign-ins in the same browser, so signing in to Manage Sync gives the scouting
+app no extra access. Invites never contain the lead's identity.
 
 ## 1. Create the team Firebase project
 
@@ -38,9 +38,8 @@ artifact.
    non-anonymous user to create a separate space. They do not restrict creation to a team
    email list. Review that before making the site public.
 
-Firebase Web configuration identifies a project; it is not an operator or admission secret.
-Dataset admission credentials and cleanup credentials are secrets and must not be committed or
-published.
+The Firebase Web settings only identify a project, so they aren't secret. Invites are. Never commit or
+publish one.
 
 ## 2. Connect your project in Manage Sync
 
@@ -143,16 +142,17 @@ to a live project.
 ## 4. Verify and deploy Rules and indexes
 
 The repository contains [`firestore.rules`](../../firestore.rules) and
-[`firestore.indexes.json`](../../firestore.indexes.json). The Rules require authenticated operator
-ownership, active scout membership, a valid short-lived credential proof, or Cleanup
-authority. No custom claim grants access. Admission and cleanup credential records store only hashes.
-Manage Sync also saves the reusable scout secret and event defaults in
-`datasets/{datasetId}/owner_invites/current` so the owner can retrieve the same invite.
-Rules allow only the signed-in dataset owner to read this document through client APIs.
-Treat privileged database access and backups as containing live invites. Cleanup secrets
-are never copied here. Deploy the updated Firestore rules before rolling out this client.
+[`firestore.indexes.json`](../../firestore.indexes.json). When either file changes, deploy it before you
+publish the app build that depends on it.
 
-With the local Auth and Firestore emulators running, execute the Rules conformance contract:
+The rules give access only to the space's owner, to devices that have joined, and to devices proving that
+they hold a valid invite. Firebase custom claims grant nothing.
+
+The current invite is stored in `datasets/{datasetId}/owner_invites/current` so the owner can show it
+again, and only the owner can read it through the app. Anyone with administrator access to the Firebase
+project, or a Firestore export of it, can read it too. Other credential records store only hashes.
+
+With the local Auth and Firestore emulators running, test the rules:
 
 ```bash
 npm run test:remote-sync:firebase-rules
@@ -165,23 +165,18 @@ npx firebase-tools login
 npx firebase-tools deploy --only "firestore:rules,firestore:indexes" --project your-project-id
 ```
 
-Selected-event pulls use the two `document_changes` composite indexes for
-`document.scopeKey` and `documentType`, each ordered by cursor. While an index builds,
-the client falls back to filtering locally. The same fallback applies above 29 selected
-events, reserving one query alternative for shared scout profiles. Event selection only
-controls downloads. Membership and revocation rules still govern access.
+The indexes let a device download only the events it selected. Without them, or while they build, sync
+still works but each device downloads every change and filters it locally, which uses more of the read
+quota. Devices that select more than 29 events always work this way, because of a Firestore query limit.
 
-Upgrade writing clients before the first incremental repair. Older clients that overwrite
-cursor metadata will be denied after a repair because they drop its stale-upload guard.
-
-Do not respond to `permission-denied` by making dataset collections public. Confirm the selected
-project, enabled Auth provider, signed-in principal, operator ownership, and scout membership.
+If you see `permission-denied`, never fix it by making collections public. Check the project, the enabled
+sign-in providers, which account is signed in, who owns the space and whether the device is still joined.
 
 ## 5. Enable proof TTL policies
 
-Join and cleanup admission proofs contain an `expiresAt` Firestore Timestamp. Rules reject a proof
-unless it is currently valid and no more than five minutes into the future. Firestore TTL is the
-separate asynchronous storage-cleanup mechanism; it never grants authority.
+This step is optional. When a device joins, it writes a short-lived record, called a proof, showing that
+it has the invite. The rules stop accepting a proof within five minutes. Firestore's time-to-live (TTL)
+feature deletes the expired ones for you.
 
 [TTL deletes require billing](https://firebase.google.com/docs/firestore/quotas).
 Enable TTL on `expiresAt` for both proof collection groups in the Google Cloud console under
@@ -197,14 +192,14 @@ Wait for both policies to become active. See Firebase's
 [TTL documentation](https://firebase.google.com/docs/firestore/ttl) for policy status and deletion
 timing.
 
-## 6. Verify operator and scout isolation
+## 6. Check the setup
 
-1. Open `/remote-sync/manage` and confirm the expected Firebase project and Hosted transport.
-2. Sign in with a team-managed Google account. In local development, use an Auth-emulator account.
-3. Create a test dataset, sign out, sign back in as the same operator, and confirm it opens or
-   appears under **Your team spaces**.
-4. Open the scouting app separately, join with the generated artifact, and confirm the scout uses
-   an anonymous Firebase session rather than the Manage Sync identity.
+1. Open `/remote-sync/manage`. Check the Firebase project and that **Connection type** says **Hosted**.
+2. Sign in with a team-managed Google account. In local development, use an emulator account.
+3. Create a test space, sign out and sign back in. Check that the space opens or appears under **Your
+   team spaces**.
+4. In another browser, join with the invite. In the Firebase console, check that **Authentication → Users**
+   lists the scout as anonymous.
 5. Follow the [Manage Sync guide](UTILITIES_APP.md) for invites and device access, and
    [download a test backup](BROWSER_RECOVERY.md).
 
@@ -214,10 +209,10 @@ timing.
   from the project that owns your team space.
 - **Google popup fails:** verify Google Auth is enabled, the hosting domain is authorized, and the
   browser permits the popup.
-- **No owned datasets appear:** use the same non-anonymous account that created them and verify the
-  hosted app points to the same Firebase project.
-- **Scout admission fails:** verify Anonymous Auth is enabled, the artifact's credential is active,
-  client time is reasonable, and both Auth and Firestore target the same deployment.
+- **No team spaces appear:** use the Google account that created them, and check that the app points to
+  the same Firebase project.
+- **A scout can't join:** check that Anonymous sign-in is enabled, the invite hasn't been replaced and the
+  device's clock is correct.
 - **A hosted build includes test settings:** remove every `VITE_FIREBASE_*_EMULATOR_*` variable from
   that build and rebuild it.
-- **A cursor query requests an index:** deploy `firestore.indexes.json` to the same project.
+- **An error asks for an index:** deploy `firestore.indexes.json` to the same project.

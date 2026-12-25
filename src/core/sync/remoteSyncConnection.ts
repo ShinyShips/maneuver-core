@@ -18,9 +18,8 @@ export interface RemoteSyncDeviceDefaults {
 }
 
 /**
- * The durable scout connection contains only Maneuver identity/scope state and
- * an opaque backend descriptor. Admission credentials exist only while the
- * explicit join workflow is running.
+ * What a joined device saves. Never add the invite's secret here. It is needed only
+ * while joining. `supportedBackend` is read only by the backend's own code.
  */
 export interface RemoteSyncConnection {
   connectionVersion: 2;

@@ -181,7 +181,7 @@ export interface CleanupProtocolStore {
   ): Promise<TResult>;
 }
 
-// Preserve existing imports while the implementation and store contracts live together.
+// Re-exported so callers can import the whole protocol from this file.
 export type {
   RejoinRecoveryAuthorizationSnapshot,
   RejoinRecoverySubmissionSnapshot,

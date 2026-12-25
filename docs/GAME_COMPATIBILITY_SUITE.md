@@ -1,12 +1,12 @@
 # Game compatibility suite
 
-The **game compatibility suite** is the inherited part of the test harness that protects the contract between the framework shell and yearly game bindings.
+The **game compatibility suite** checks that a yearly repo's game code still works with the shared app (the **framework shell**). Yearly repos get it from `maneuver-core`.
 
 ## Why it exists
 
-Yearly repos need freedom to change season UI and scoring behavior, but the shell still needs a stable minimum contract. The compatibility suite is where that contract gets exercised.
+Yearly repos can change the season's screens and scoring freely, but the shell depends on a few things always being there. These tests catch it when one is missing.
 
-## Inheritance layers
+## The three parts
 
 | Layer | Path | Ownership | Purpose |
 | --- | --- | --- | --- |

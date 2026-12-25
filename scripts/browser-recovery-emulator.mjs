@@ -153,7 +153,7 @@ try {
   assert.equal(await versions.activate(retry), 'activated');
   assert.equal(await versions.activate(other), 'changed');
   await rest(path + '/documents/match-scouting-entry_a', undefined, 403, scoutToken);
-  // A pre-upgrade writer can still have the old paths and cached record.
+  // A device that hasn't noticed the restore may still write to the old version.
   const oldFields = legacyChange.fields.document.mapValue.fields;
   const oldRecord = {
     ...oldFields,

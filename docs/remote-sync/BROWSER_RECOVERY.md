@@ -77,9 +77,8 @@ Deleting a shared report removes it from every device at its next sync.
 A scout whose edit is waiting for review sees **Offline edits saved on this device** in **My
 Device**. Keep that browser's data until the review is finished.
 
-A few rescouts go to review even though the scout saw the deletion. This happens if the device
-applied the deletion before this version of Maneuver, or if the match was outside its **Events to
-sync** when it was scouted again.
+A match scouted again also goes to review if its event wasn't in the device's **Events to sync** at the
+time.
 
 ## Review restore conflicts
 
@@ -109,4 +108,4 @@ used 20,005 writes in testing, more than the
 [free daily quota](https://firebase.google.com/docs/firestore/quotas) of 20,000. Restoring a space
 where one deleted match is the only difference takes four writes. If the quota runs out, keep
 scouting offline and retry later. See the
-[measurements](DEVELOPMENT.md#scale-measurements-december-2026).
+[measurements](DEVELOPMENT.md#measured-firestore-usage).

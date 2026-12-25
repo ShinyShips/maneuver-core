@@ -125,7 +125,7 @@ To find your game's TBA API response structure:
 
 - [TBA API Documentation](https://www.thebluealliance.com/apidocs)
 - [maneuver-core Framework Design](../../../docs/FRAMEWORK_DESIGN.md)
-- [Game Integration Guide](../../../docs/INTEGRATION_GUIDE.md)
+- [Game Components](../../../docs/GAME_COMPONENTS.md)
 
 ## Questions?
 
