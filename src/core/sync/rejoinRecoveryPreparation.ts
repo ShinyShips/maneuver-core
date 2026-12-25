@@ -5,11 +5,14 @@ import { createScoutRemoteSyncClientForConnection } from './remoteSyncClientFact
 import { loadRemoteSyncConnection, type RemoteSyncConnection } from './remoteSyncConnection';
 import {
   canonicalDocumentQueue,
+  createValidPitReport,
   type MatchScoutingQueueItem,
+  type PitReportQueueItem,
   type ScoutProfileQueueItem,
 } from './canonicalDocumentQueue';
 import { createScoutingEntrySyncDocumentCandidate } from './scoutingEntryDocuments';
 import { createScoutProfileSyncDocumentCandidate } from './scoutProfileDocuments';
+import { getPitReportSyncPort } from './pitReportSyncPort';
 import { getScoutProfileSyncPort } from './scoutProfileSyncPort';
 import { resetSyncCursor } from './remoteSyncCursor';
 import { serializeRecoveryRetryDocuments } from './rejoinRecoveryModel';
@@ -76,13 +79,12 @@ export function captureRejoinRecoveryContext(connection: RemoteSyncConnection): 
       document
     );
   }
-  for (const document of (
-    canonicalDocumentQueue.list({
-      datasetId: connection.datasetId,
-      deviceId: connection.deviceId,
-      documentType: 'match-scouting-entry',
-    }) as MatchScoutingQueueItem[]
-  ).map(item => item.document)) {
+  for (const { document } of canonicalDocumentQueue
+    .list({ datasetId: connection.datasetId, deviceId: connection.deviceId })
+    .filter(item => item.documentType !== 'scout-profile') as (
+    | MatchScoutingQueueItem
+    | PitReportQueueItem
+  )[]) {
     queuedDocuments.set(
       createCanonicalDocumentKey(document.documentType, document.documentId),
       document
@@ -175,6 +177,13 @@ async function preserveAndIsolatePostRejoinRecoveryData(connection: RemoteSyncCo
     documents.set(createCanonicalDocumentKey(document.documentType, document.documentId), document);
   }
 
+  for (const report of (await getPitReportSyncPort()?.loadAll()) ?? []) {
+    if (report.timestamp < context.detectedAt) continue;
+    const document = createValidPitReport(report);
+    if (!document) continue;
+    documents.set(createCanonicalDocumentKey(document.documentType, document.documentId), document);
+  }
+
   const queuedScoutNames = new Set(
     context.queuedScoutNames.map(normalizeScoutProfileName)
   );
@@ -240,6 +249,20 @@ async function isolateRecoveryDocuments(
       createCanonicalDocumentKey(document.documentType, document.documentId)
     )));
   });
+  const pitDocumentIds = context.queuedDocuments
+    .filter(document => document.documentType === 'pit-scouting-entry')
+    .map(document => document.documentId);
+  if (pitDocumentIds.length) {
+    await getPitReportSyncPort()?.remove(
+      pitDocumentIds,
+      reports =>
+        archiveCurrent(
+          reports.flatMap(report => createValidPitReport(report) ?? []),
+          new Set(pitDocumentIds.map(id => createCanonicalDocumentKey('pit-scouting-entry', id)))
+        ),
+      { holdPhotos: true }
+    );
+  }
   for (const document of context.queuedDocuments) {
     if (document.documentType === 'scout-profile') {
       await getScoutProfileSyncPort().archiveProfile(document.documentId, payload => {

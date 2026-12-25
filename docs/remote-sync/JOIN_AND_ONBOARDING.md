@@ -14,19 +14,27 @@ its place in the shared history. Firebase signs it in anonymously, so scouts don
 
 ## What gets shared
 
-When a device joins, its existing match reports for the selected events and its scout profiles are sent
-to the team. These stay on the device:
+When a device joins, its existing match and pit reports for the selected events, and its scout
+profiles, are sent to the team. These stay on the device:
 
 - records that came from another team space;
 - work waiting for review after a disconnection;
-- incomplete or damaged records;
-- pit scouting records, which the app shares through **JSON Data Transfer** instead.
+- incomplete or damaged records.
 
 From then on, new reports are saved on the device first and sent when it is online. The app syncs while
 it is open: when it starts, when there is new work, when the connection returns and when the user comes
 back to it. **Sync now** syncs right away.
 
 Reports imported through JSON or QR are sent to the team too.
+
+## Pit reports and robot photos
+
+The team has one pit report for each robot at each event. If two scouts report on the same robot, the
+reports are combined: the newer answers win, and the older report fills in anything missing.
+
+Photos are made smaller and sent after the reports, so they never hold reports up. A photo can take
+until the next sync to reach other devices. A report without a photo never removes one that is already
+on a device.
 
 ## Choosing events
 

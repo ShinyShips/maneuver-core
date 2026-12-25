@@ -8,6 +8,7 @@ import type {
   PushDocumentsResult,
 } from './types';
 import { applyRemoteScoutingEntryChanges, applyRemoteScoutingEntryIfNewer } from '@/core/db/database';
+import type { PitScoutingEntryBase } from '@/core/types/pit-scouting';
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
 import { loadRemoteSyncConnection, type RemoteSyncConnection } from './remoteSyncConnection';
 import {
@@ -15,11 +16,24 @@ import {
   sameQueuedWrite,
   type CanonicalDocumentQueueItem,
   type MatchScoutingQueueItem,
+  type PitReportQueueItem,
   type ScoutProfileQueueItem,
 } from './canonicalDocumentQueue';
 import type { ScoutingEntrySyncDocument } from './scoutingEntryDocuments';
+import {
+  createPitReportDocumentCandidate,
+  mergePitReportPayloads,
+  pitReportPayloadsEqual,
+  toLocalPitReport,
+  type PitReportPayload,
+} from './pitReportDocuments';
+import { getPitReportSyncPort, type PitReportSyncPort } from './pitReportSyncPort';
 import { loadSyncCursor, loadSyncCursorEpoch, saveSyncCursor } from './remoteSyncCursor';
-import { markRemoteSyncDocumentsSynced, rememberAppliedDocument } from './remoteSyncDocumentStatus';
+import {
+  isAppliedCopy,
+  markRemoteSyncDocumentsSynced,
+  rememberAppliedDocument,
+} from './remoteSyncDocumentStatus';
 import { createScoutRemoteSyncClientForConnection } from './remoteSyncClientFactory';
 import {
   BrokenTeamRecordsError,
@@ -110,12 +124,17 @@ export async function syncScoutingEntries(
       connection, adapter, assertCurrentScope
     );
     assertCurrentScope();
-    const pushedCount = entries.count + pushedScoutProfileCount;
+    const pushedPitReportCount = await pushQueuedPitReports(
+      connection, adapter, assertCurrentScope
+    );
+    assertCurrentScope();
+    const pushedCount = entries.count + pushedScoutProfileCount + pushedPitReportCount;
     // Skip the second download if our upload was the only change since the first one.
     // Otherwise, download again to pick up everything else.
     const acknowledgedCursor =
       !initialPullResult.needsFollowUp &&
       pushedScoutProfileCount === 0 &&
+      pushedPitReportCount === 0 &&
       entries.nextCursor !== undefined &&
       loadSyncCursor(connection.datasetId) === initialPullResult.cursor
         ? entries.nextCursor
@@ -219,6 +238,50 @@ async function pushMatchBatch(
     return { count: 1, nextCursor: result.cursor };
   }
   return { count: queueItems.length };
+}
+
+async function pushQueuedPitReports(
+  connection: RemoteSyncConnection,
+  adapter: JoinedDatasetClient,
+  assertCurrentScope: () => void
+): Promise<number> {
+  const port = getPitReportSyncPort();
+  if (!port) return 0;
+  const { datasetId, deviceId } = connection;
+  const queued = () =>
+    canonicalDocumentQueue.list({
+      datasetId, deviceId, documentType: 'pit-scouting-entry',
+    }) as PitReportQueueItem[];
+
+  let count = 0;
+  for (const item of queued()) {
+    assertCurrentScope();
+    // Leave a newer edit for the next sync instead of sending this one.
+    if (!sameQueuedWrite(queued().find(row => row.id === item.id), item)) continue;
+    canonicalDocumentQueue.markAttempted([item.id]);
+    const { document, rescoutAfterRevision, basedOnRevision } = item;
+    const result = await adapter.pushDocuments<PitReportPayload>({
+      datasetId,
+      deviceId,
+      documents: [{ ...document, rescoutAfterRevision, basedOnRevision }],
+    });
+    assertCurrentScope();
+    await settleUploads(connection, [item], result, async committed => {
+      let wasUnchanged = false;
+      await port.update(committed.documentId, current => {
+        if (!current) return undefined;
+        const local = createPitReportDocumentCandidate(current).payload;
+        wasUnchanged = pitReportPayloadsEqual(local, document.payload);
+        return toLocalPitReport(
+          current,
+          wasUnchanged ? committed.payload : mergePitReportPayloads(committed.payload, local)
+        );
+      });
+      return wasUnchanged;
+    });
+    count += 1;
+  }
+  return count;
 }
 
 async function pushQueuedScoutProfiles(
@@ -632,6 +695,10 @@ async function applyRemoteChange(
     );
   }
 
+  if (change.documentType === 'pit-scouting-entry') {
+    return applyRemotePitReportChange(connection, change as CanonicalSyncChange<PitReportPayload>);
+  }
+
   if (change.documentType === 'scout-profile') {
     return applyRemoteScoutProfileChange(
       connection,
@@ -668,6 +735,65 @@ async function applyRemoteScoutingEntryChange(
   }
 
   return false;
+}
+
+/** The photo of a report that was held for review and has now been approved. */
+async function takeHeldPhoto(
+  port: PitReportSyncPort,
+  { documentId, payload }: CanonicalSyncDocument
+): Promise<string | undefined> {
+  const { robotPhotoId, timestamp } = payload as PitReportPayload;
+  return robotPhotoId ? undefined : port.takeHeldPhoto(documentId, timestamp);
+}
+
+function withPhoto(report: PitScoutingEntryBase, photo: string | undefined): PitScoutingEntryBase {
+  return photo && !report.robotPhoto ? { ...report, robotPhoto: photo } : report;
+}
+
+async function applyRemotePitReportChange(
+  connection: RemoteSyncConnection,
+  change: CanonicalSyncChange<PitReportPayload>
+): Promise<boolean> {
+  const port = getPitReportSyncPort();
+  const { document } = change;
+  const { documentId, payload } = document;
+  if (!port || !eventSyncScopeIncludes(connection.eventSyncScope, document.scopeKey ?? '')) {
+    return false;
+  }
+  if (change.authoritativeReplacement || document.tombstone) {
+    return applyReplacement(connection, document, change.cursor);
+  }
+
+  const { datasetId, deviceId } = connection;
+  const isPending = () =>
+    canonicalDocumentQueue
+      .list({ datasetId, deviceId, documentType: 'pit-scouting-entry' })
+      .some(item => item.documentId === documentId);
+  const before = await port.load(documentId);
+  const beforePayload = before && createPitReportDocumentCandidate(before).payload;
+  // If this device has nothing of its own to add, take the team's copy exactly as it is, so
+  // answers a teammate cleared are cleared here too.
+  const hasOwnWork =
+    isPending() ||
+    (beforePayload !== undefined && !(await isAppliedCopy(connection, document, beforePayload)));
+  const heldPhoto = await takeHeldPhoto(port, document);
+
+  await port.update(documentId, current => {
+    if (!current) return withPhoto(toLocalPitReport(undefined, payload), heldPhoto);
+    const local = createPitReportDocumentCandidate(current).payload;
+    const isSameAsBefore =
+      beforePayload !== undefined && pitReportPayloadsEqual(local, beforePayload);
+    return withPhoto(
+      toLocalPitReport(
+        current,
+        hasOwnWork || !isSameAsBefore ? mergePitReportPayloads(payload, local) : payload
+      ),
+      heldPhoto
+    );
+  });
+  await rememberAppliedDocument(connection, document);
+  if (!isPending()) markRemoteSyncDocumentsSynced(datasetId, [documentId]);
+  return true;
 }
 
 function hasPendingProfile(connection: RemoteSyncConnection, documentId: string) {
@@ -741,6 +867,16 @@ async function applyReplacement(
             ? { operation: 'delete', documentId: document.documentId }
             : { operation: 'upsert', entry: (document as ScoutingEntrySyncDocument).payload },
         ]);
+        return;
+      }
+      if (document.documentType === 'pit-scouting-entry') {
+        const port = getPitReportSyncPort();
+        if (!port) return;
+        const payload = document.payload as PitReportPayload;
+        const heldPhoto = document.tombstone ? undefined : await takeHeldPhoto(port, document);
+        await port.update(document.documentId, current =>
+          document.tombstone ? null : withPhoto(toLocalPitReport(current, payload), heldPhoto)
+        );
         return;
       }
       const profiles = getScoutProfileSyncPort();

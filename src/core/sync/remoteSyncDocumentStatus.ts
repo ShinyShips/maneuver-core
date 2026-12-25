@@ -38,9 +38,17 @@ function appliedDocument(key: string): AppliedDocument | undefined {
   return undefined;
 }
 
-async function payloadDigest(payload: unknown) {
+async function payloadDigest(
+  documentType: CanonicalSyncDocument['documentType'],
+  payload: unknown
+) {
   if (!globalThis.crypto?.subtle) return;
-  const bytes = new TextEncoder().encode(stableJsonStringify(payload));
+  // Photos sync separately, so a different photo doesn't make a pit report different.
+  const content =
+    documentType === 'pit-scouting-entry' && payload && typeof payload === 'object'
+      ? { ...payload, robotPhotoId: undefined }
+      : payload;
+  const bytes = new TextEncoder().encode(stableJsonStringify(content));
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
 }
@@ -51,7 +59,7 @@ export async function rememberAppliedDocument(
 ) {
   const key = appliedKey(connection, document);
   const { revision, tombstone } = document;
-  const digest = tombstone ? undefined : await payloadDigest(document.payload);
+  const digest = tombstone ? undefined : await payloadDigest(document.documentType, document.payload);
   const previous = appliedDocument(key);
   if (previous && previous.revision >= revision) return;
   window.localStorage.setItem(
@@ -70,10 +78,10 @@ export async function isAppliedCopy(
   local: unknown
 ) {
   const previous = appliedDocument(appliedKey(connection, document));
-  return !!previous?.payloadDigest && previous.payloadDigest === (await payloadDigest(local));
+  return !!previous?.payloadDigest && previous.payloadDigest === (await payloadDigest(document.documentType, local));
 }
 
-export interface MatchRescout {
+export interface Rescout {
   datasetId: string;
   deviceId: string;
   documentId: string;
@@ -81,21 +89,31 @@ export interface MatchRescout {
 }
 
 /**
- * A newly scouted match names the deletion it replaces. An edit to that report before
+ * A newly scouted report names the deletion it replaces. An edit to that report before
  * it uploads keeps whatever the pending write already had. It never gains new evidence.
  */
-export type RescoutEvidence = MatchRescout | 'keep-pending';
+export type RescoutEvidence = Rescout | 'keep-pending';
 
 /** Capture before the first asynchronous save. Imports and scope replay never call this. */
-export function captureMatchRescout(documentId: string): MatchRescout | undefined {
+export function captureRescout(
+  documentId: string,
+  documentType: 'match-scouting-entry' | 'pit-scouting-entry' = 'match-scouting-entry'
+): Rescout | undefined {
   const connection = loadRemoteSyncConnection();
   if (!connection) return;
-  const applied = appliedDocument(
-    appliedKey(connection, { documentType: 'match-scouting-entry', documentId })
-  );
+  const applied = appliedDocument(appliedKey(connection, { documentType, documentId }));
   if (!applied?.tombstone) return;
   const { datasetId, deviceId } = connection;
   return { datasetId, deviceId, documentId, revision: applied.revision };
+}
+
+/** The team version this device's copy came from. Undefined if it was deleted or never received. */
+export function loadAppliedRevision(
+  connection: RemoteSyncConnection,
+  target: Target
+): number | undefined {
+  const applied = appliedDocument(appliedKey(connection, target));
+  return applied?.tombstone ? undefined : applied?.revision;
 }
 
 export function isRemoteSyncDocumentKnownSynced(datasetId: string, documentId: string): boolean {
@@ -148,7 +166,7 @@ export function createLocalCopyHistory(datasetId: string) {
   }: Target & { payload: unknown }): Promise<LocalCopyHistory> => {
     const id = statusId(documentType, documentId);
     const known = digests.get(id);
-    const matches = !!known?.has((await payloadDigest(payload)) ?? '');
+    const matches = !!known?.has((await payloadDigest(documentType, payload)) ?? '');
     return {
       sharedElsewhere: elsewhere.has(id),
       alreadyShared: matches || (synced.has(id) && !known),

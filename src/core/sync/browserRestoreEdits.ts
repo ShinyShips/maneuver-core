@@ -60,7 +60,8 @@ export async function applyPreservingPendingEdit(
   // must not consume the rescout that was made in response to it.
   if (
     !submitted &&
-    item?.documentType === 'match-scouting-entry' &&
+    item &&
+    item.documentType !== 'scout-profile' &&
     document.tombstone &&
     item.rescoutAfterRevision === document.revision
   )
@@ -75,7 +76,7 @@ export async function applyPreservingPendingEdit(
   };
   if (item) {
     const token = JSON.stringify([item.id, item.writeToken, item.queuedAt]);
-    const local = item.documentType === 'match-scouting-entry' ? item.document.payload : profile;
+    const local = item.documentType === 'scout-profile' ? profile : item.document.payload;
     const restored = document.tombstone ? null : document.payload;
     const unchanged =
       stableJsonStringify(local) === stableJsonStringify(restored) ||
@@ -96,7 +97,7 @@ export async function applyPreservingPendingEdit(
         local,
         restored,
         submissionId: item.writeToken ?? crypto.randomUUID(),
-        scopeKey: item.documentType === 'match-scouting-entry' ? item.document.scopeKey : undefined,
+        scopeKey: item.documentType === 'scout-profile' ? undefined : item.document.scopeKey,
       });
       window.localStorage.setItem(storageKey(datasetId, deviceId), JSON.stringify(edits));
       window.dispatchEvent(new Event(preservedEditsChanged));

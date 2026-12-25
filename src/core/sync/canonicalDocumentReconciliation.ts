@@ -3,6 +3,11 @@ import type { CanonicalSyncDocument, PushDocumentsInput } from './types';
 import { isCanonicalDocumentPayloadValid } from './canonicalDocumentValidation';
 import { stableJsonStringify } from './portableDatasetRestorePlan';
 import { shouldApplyRemoteScoutingEntry } from './scoutingEntryDocuments';
+import {
+  mergePitReportPayloads,
+  pitReportPayloadsEqual,
+  type PitReportPayload,
+} from './pitReportDocuments';
 import { reconcileScoutProfile, type ScoutProfileSyncPayload } from './scoutProfileDocuments';
 
 export type CanonicalSyncDocumentCandidate<TPayload = unknown> = Omit<
@@ -34,16 +39,20 @@ export class CanonicalDocumentManualConflictError extends Error {
   }
 }
 
-// Decides ordinary uploads, which can't replace a deletion unless the match was scouted again.
+// Decides ordinary uploads, which can't replace a deletion unless it was scouted again.
 // Approved rejoin reviews call the merge function below directly.
 export function reconcileCanonicalDocumentCandidate<TPayload>(
   existing: CanonicalSyncDocument<TPayload> | undefined,
-  { rescoutAfterRevision, ...candidate }: PushDocumentsInput<TPayload>['documents'][number],
+  {
+    rescoutAfterRevision,
+    basedOnRevision,
+    ...candidate
+  }: PushDocumentsInput<TPayload>['documents'][number],
   deviceId?: string
 ) {
   if (existing?.tombstone) {
     if (
-      candidate.documentType !== 'match-scouting-entry' ||
+      candidate.documentType === 'scout-profile' ||
       candidate.scopeKey !== existing.scopeKey ||
       !Number.isSafeInteger(rescoutAfterRevision) ||
       rescoutAfterRevision !== existing.revision
@@ -60,6 +69,14 @@ export function reconcileCanonicalDocumentCandidate<TPayload>(
       existing.updatedByDeviceId === deviceId &&
       existing.revision > rescoutAfterRevision;
     if (!ownRescout) return { status: 'blocked-by-cleanup', document: existing } as const;
+  }
+  if (
+    candidate.documentType === 'pit-scouting-entry' &&
+    existing &&
+    !existing.tombstone &&
+    existing.revision === basedOnRevision
+  ) {
+    return { status: 'commit', documentCandidate: candidate } as const;
   }
   return mergeCanonicalDocumentCandidate(existing, candidate);
 }
@@ -128,6 +145,24 @@ export function mergeCanonicalDocumentCandidate<TPayload = unknown>(
         payload: reconciliation.payload as TPayload,
       },
     };
+  }
+
+  if (
+    existingDocument.documentType === 'pit-scouting-entry' &&
+    documentCandidate.documentType === 'pit-scouting-entry' &&
+    isCanonicalDocumentPayloadValid(existingDocument)
+  ) {
+    const existing = existingDocument.payload as PitReportPayload;
+    const payload = mergePitReportPayloads(
+      existing,
+      documentCandidate.payload as PitReportPayload
+    );
+    return pitReportPayloadsEqual(existing, payload)
+      ? { status: 'no-op' }
+      : {
+          status: 'commit',
+          documentCandidate: { ...documentCandidate, payload: payload as TPayload },
+        };
   }
 
   return {

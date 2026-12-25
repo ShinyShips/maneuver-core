@@ -1,11 +1,14 @@
 import {
   collection,
   doc,
+  getDocFromServer,
+  setDoc,
   type DocumentSnapshot,
   type Firestore,
   type Timestamp,
   type Transaction,
 } from 'firebase/firestore';
+import type { BackupPhoto } from '../browserBackup';
 import type { CleanupCapabilityProjection } from '../datasetOverview';
 import type {
   CanonicalSyncChange,
@@ -17,6 +20,7 @@ import type {
 } from '../types';
 
 export const firestoreDatasetCollections = {
+  pitPhotos: 'pit_photos',
   datasets: 'datasets',
   documents: 'documents',
   changes: 'document_changes',
@@ -360,6 +364,28 @@ export function changesCollection(firestore: Firestore, datasetId: string, versi
 
 export function deviceRef(firestore: Firestore, datasetId: string, deviceId: string) {
   return doc(datasetRef(firestore, datasetId), firestoreDatasetCollections.devices, deviceId);
+}
+
+export function pitPhotoRef(firestore: Firestore, datasetId: string, photoId: string) {
+  return doc(pitPhotosCollection(firestore, datasetId), photoId);
+}
+
+export function pitPhotosCollection(firestore: Firestore, datasetId: string) {
+  return datasetSubcollection(firestore, datasetId, firestoreDatasetCollections.pitPhotos);
+}
+
+/** Stores a photo unless the space already has it. Photos never change once stored. */
+export async function savePitPhoto(
+  firestore: Firestore,
+  datasetId: string,
+  { photoId, scopeKey, teamNumber, data }: BackupPhoto,
+  uploadedByDeviceId: string
+): Promise<void> {
+  const reference = pitPhotoRef(firestore, datasetId, photoId);
+  if ((await getDocFromServer(reference)).exists()) return;
+  await setDoc(reference, {
+    photoId, scopeKey, teamNumber, data, uploadedByDeviceId, uploadedAt: Date.now(),
+  });
 }
 
 export function devicesCollection(firestore: Firestore, datasetId: string) {

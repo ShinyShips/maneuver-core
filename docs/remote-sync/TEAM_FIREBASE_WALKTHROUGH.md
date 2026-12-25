@@ -52,8 +52,7 @@ Remote Sync** opens **My Device** directly.
 
 To see a teammate’s report, sync the device that recorded it first, then sync the
 device you’re viewing it on. Open **Strategy → Team Stats** and choose the same event
-and team. Pit scouting records stay on the device. Use **JSON Data Transfer** to
-share them, including robot photos.
+and team. Pit reports sync too, and robot photos follow shortly after them.
 
 ### Change events
 
@@ -282,7 +281,7 @@ review and merge the rules before publishing. Never allow everyone to read and w
 </details>
 
 **Check** — Reopen the [Rules editor](https://firebase.google.com/docs/rules/manage-deploy).
-The published rules include `owner_invites` and `join_proofs`.
+The published rules include `owner_invites`, `join_proofs` and `pit_photos`.
 
 ## 4. Connect Maneuver
 

@@ -28,7 +28,7 @@ export interface CanonicalSyncChange<TPayload = unknown> {
     | { kind: 'restore'; sourceId: string }
     | { kind: 'restore-review'; sourceId: string; entryId: string }
     | { kind: 'rejoin-review'; sourceId: string; entryId: string };
-  /** The deletion revision that a newly scouted match replaced. The backend verifies it. */
+  /** The deletion revision that a newly scouted report replaced. The backend verifies it. */
   rescoutAfterRevision?: number;
   document: CanonicalSyncDocument<TPayload>;
 }
@@ -270,8 +270,11 @@ export interface PushDocumentsInput<TPayload = unknown> {
       CanonicalSyncDocument<TPayload>,
       'datasetId' | 'revision' | 'updatedAt' | 'updatedByDeviceId'
     > & {
-      /** Only a newly scouted match can reference the deletion applied before submission. */
+      /** Only a newly scouted report can reference the deletion applied before submission. */
       rescoutAfterRevision?: number;
+      /** For a pit report: the version it was edited from. If that's still the latest, the edit
+       * replaces it, so cleared answers stay cleared. Otherwise the two are combined. */
+      basedOnRevision?: number;
     }
   >;
 }
@@ -387,6 +390,20 @@ export interface ReconsiderRejectedRejoinEntriesInput extends PreviewRejoinRecov
   entryIds: string[];
 }
 
+export interface PitPhotoRequest {
+  datasetId: string;
+  deviceId: string;
+  /** SHA-256 of `data`, so a photo never changes once it's stored. */
+  photoId: string;
+}
+
+export interface PitPhoto extends PitPhotoRequest {
+  scopeKey: string;
+  teamNumber: number;
+  /** A JPEG data URL. */
+  data: string;
+}
+
 export interface DatasetAdmissionClient {
   joinDataset(input: JoinDatasetInput): Promise<JoinedDeviceIdentity>;
 }
@@ -395,6 +412,10 @@ export type RestoreEdit = Pick<CanonicalSyncDocument, 'documentType'|'documentId
 
 export interface JoinedDatasetClient {
   submitRestoreEdit?(datasetId:string,deviceId:string,edit:RestoreEdit):Promise<void>;
+  /** Stores a robot photo once. Does nothing if the team already has it. */
+  uploadPitPhoto?(photo: PitPhoto): Promise<void>;
+  /** Undefined if the team doesn't have this photo. */
+  downloadPitPhoto?(input: PitPhotoRequest): Promise<string | undefined>;
   pushDocuments<TPayload = unknown>(
     input: PushDocumentsInput<TPayload>
   ): Promise<PushDocumentsResult<TPayload>>;

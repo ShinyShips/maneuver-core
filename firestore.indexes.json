@@ -29,5 +29,11 @@
       ]
     }
   ],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    {
+      "collectionGroup": "pit_photos",
+      "fieldPath": "data",
+      "indexes": []
+    }
+  ]
 }

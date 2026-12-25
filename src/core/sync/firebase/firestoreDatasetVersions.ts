@@ -2,7 +2,13 @@ import { backupDigest, type ResumePoint, type UnfinishedRestore } from '../brows
 import { FirestoreRestoreReviews } from './firestoreRestoreReviews';
 import { getAuth } from 'firebase/auth';
 import { FirebaseAuthenticatedAccess } from './firebaseAuthenticatedAccess';
-import { parseBackup, type BrowserBackup, type BackupCapture } from '../browserBackup';
+import {
+  listPitPhotoIds,
+  parseBackup,
+  type BackupPhoto,
+  type BrowserBackup,
+  type BackupCapture,
+} from '../browserBackup';
 import {
   doc,
   deleteField,
@@ -33,7 +39,10 @@ import {
   type FirestoreCanonicalChangeRecord,
   operatorRef,
   ownerActorId,
+  pitPhotoRef,
+  pitPhotosCollection,
   readCurrentCursor,
+  savePitPhoto,
   sharedRestoreEventRef,
   toFirestoreCanonicalChange,
   versionRoot,
@@ -48,6 +57,9 @@ interface VersionSnapshot {
   version: string | null;
   documents: CanonicalSyncDocument[];
 }
+
+/** How many photos to transfer at once. */
+const PHOTO_BATCH_SIZE = 5;
 
 interface Attempt {
   datasetId: string;
@@ -106,10 +118,38 @@ export class FirestoreDatasetVersions {
       throw new Error('The team space changed during backup. Try again.');
     return {
       ...snapshot,
+      photos: await this.readPhotos(datasetId, listPitPhotoIds(snapshot.documents)),
       source: this.source,
       cutoff: Math.floor(receipt.get('cutoff').toMillis()),
       dataset: toPortableTeamDataset(dataset.data() as FirestoreTeamDatasetRecord),
     };
+  }
+
+  private async readPhotos(datasetId: string, photoIds: readonly string[]): Promise<BackupPhoto[]> {
+    const photos: BackupPhoto[] = [];
+    for (let start = 0; start < photoIds.length; start += PHOTO_BATCH_SIZE) {
+      const rows = await Promise.all(
+        photoIds
+          .slice(start, start + PHOTO_BATCH_SIZE)
+          .map(photoId => getDocFromServer(pitPhotoRef(this.db, datasetId, photoId)))
+      );
+      for (const row of rows) {
+        if (!row.exists()) continue;
+        const { photoId, scopeKey, teamNumber, data } = row.data() as BackupPhoto;
+        photos.push({ photoId, scopeKey, teamNumber, data });
+      }
+    }
+    return photos;
+  }
+
+  async savePhotos(datasetId: string, photos: readonly BackupPhoto[]): Promise<void> {
+    for (let start = 0; start < photos.length; start += PHOTO_BATCH_SIZE) {
+      await Promise.all(
+        photos
+          .slice(start, start + PHOTO_BATCH_SIZE)
+          .map(photo => savePitPhoto(this.db, datasetId, photo, ownerActorId))
+      );
+    }
   }
 
   async read(datasetId: string): Promise<VersionSnapshot> {
@@ -374,6 +414,15 @@ export class FirestoreDatasetVersions {
       tx.update(root, { importKey: 'discarding' });
     });
     for (const item of await this.unfinished(datasetId)) await this.discard(item);
+    while (true) {
+      const page = await getDocsFromServer(
+        query(pitPhotosCollection(this.db, datasetId), limit(20))
+      );
+      if (page.empty) break;
+      const batch = writeBatch(this.db);
+      for (const row of page.docs) batch.delete(row.ref);
+      await batch.commit();
+    }
     await runTransaction(this.db, async tx => {
       if ((await tx.get(root)).get('importKey') !== 'discarding')
         throw new Error('This import is no longer pending.');
@@ -419,6 +468,7 @@ export class FirestoreDatasetVersions {
       updatedAt: createdAt,
       updatedByDeviceId: ownerActorId,
     }));
+    await this.savePhotos(datasetId, file.photos);
     const attempt = await this.stage(
       { datasetId, version: null, cursor: 0, documents: [] },
       'browser-' + snapshot.snapshotId,

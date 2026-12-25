@@ -11,7 +11,7 @@ For anyone changing the Remote sync code. The code lives in [`src/core/sync`](..
 | Team dataset | What the app calls a **team space**: one team's shared records |
 | Operator | A lead signed in to Manage Sync. The one who created a dataset is its **owner**. |
 | Join artifact | An invite: the QR code, text or file a device joins with |
-| Canonical document | The team's shared copy of one match report or scout profile, with a revision number. The format also allows pit reports, but the app doesn't send them yet. |
+| Canonical document | The team's shared copy of one match report, pit report or scout profile, with a revision number. |
 | Tombstone | A canonical document that records a deletion. Its contents are empty. |
 | Cursor | The number of a change in the dataset's history. A device asks for everything after its last cursor. |
 | Local replica | The records saved on one device |
@@ -55,6 +55,29 @@ The app is at `http://localhost:5173`, with Remote sync at `/remote-sync`. The e
 Devices catch up by reading the change history in order. Notifications from the backend may trigger a
 sync, but nothing depends on them arriving.
 
+### Pit reports
+
+`savePitScoutingEntry` in `database.ts` keeps one report per team and event. Every save and synced change
+uses `mergePitReports`, except an edit of the latest version, which replaces it so that answers can be
+cleared. For uploads, `basedOnRevision` is how the backend knows which version was edited.
+
+### Robot photos
+
+Photos are not part of the change history. Every revision would store the photo again, and every device
+would have to download it before applying any report.
+
+1. `robotPhoto.ts` shrinks a photo when it is taken: 1024 pixels at most, and usually under 100 KB.
+2. After a sync, `pitPhotoSync.ts` uploads it to `pit_photos`, named by the SHA-256 of its contents, so a
+   stored photo never changes.
+3. The report is sent again with that name in `robotPhotoId`.
+4. Other devices save the name as `pendingPhotoId`, then download the photo after their next sync.
+
+Only photos of reports the space already has are sent. A failed photo is retried after the next sync and
+never fails the sync itself.
+
+Backups include the photos their reports use. Restoring or copying a backup saves any that are missing
+before it stages the reports.
+
 ### Bad data
 
 Every record is checked before it is sent, restored or applied (`canonicalDocumentValidation.ts`). The
@@ -68,7 +91,7 @@ over lists or normalize Unicode names, so devices check again.
 
 ### Deletions and rescouts
 
-A late upload must never bring back a deleted report. When a scout submits a match again, the device
+A late upload must never bring back a deleted report. When a scout submits a match or pit report again, the device
 records which deletion it has seen in `rescoutAfterRevision`. An upload replaces a deletion only if that
 matches the current one, and `firestore.rules` enforces the same check. Anything else comes back in
 `blockedByCleanup`, and `browserRestoreEdits.ts` saves it for review. The logic is in

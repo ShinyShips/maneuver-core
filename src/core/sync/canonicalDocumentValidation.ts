@@ -105,7 +105,15 @@ function assertPitScoutingPayload(
   stringValue(payload.scoutName, 'pit scoutName');
   finiteNumber(payload.timestamp, 'pit timestamp');
   if (!isRecord(payload.gameData)) invalid('pit gameData must be an object');
-  optionalString(payload.robotPhoto, 'pit robotPhoto');
+  if (payload.robotPhoto !== undefined) {
+    invalid('pit robotPhoto must be shared separately, not inside the report');
+  }
+  if (
+    payload.robotPhotoId !== undefined &&
+    !(typeof payload.robotPhotoId === 'string' && /^[0-9a-f]{64}$/.test(payload.robotPhotoId))
+  ) {
+    invalid('pit robotPhotoId must be a SHA-256 fingerprint');
+  }
   optionalFiniteNumber(payload.weight, 'pit weight');
   optionalString(payload.drivetrain, 'pit drivetrain');
   optionalString(payload.programmingLanguage, 'pit programmingLanguage');
