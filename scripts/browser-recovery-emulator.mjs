@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { deleteApp, getApp, getApps } from 'firebase/app';
+import { createHash } from 'node:crypto';
 import { getAuth } from 'firebase/auth';
-import { doc, getFirestore, runTransaction } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocs, getFirestore, runTransaction } from 'firebase/firestore';
 import { createServer } from 'vite';
 import { matchScoutingPayload } from './remote-sync-document-fixtures.mjs';
 
@@ -699,6 +700,71 @@ try {
     assert.ok(!(await reviews.list(datasetId)).some(row => row.proposed.documentId === id));
   });
 
+  await test('robot photos survive a backup, a restore and a copy into a new space', async () => {
+    const space = await owner.operator.createDataset({
+      displayName: 'Photo space', operatorDeviceId,
+    });
+    const credential = await owner.operator.createJoinCredential({
+      datasetId: space.datasetId, operatorDeviceId,
+    });
+    const phone = createFirebaseScoutRemoteSyncClient({ ...config, appName: 'photo-scout' });
+    const device = { datasetId: space.datasetId, deviceId: 'photo-device' };
+    await phone.joinDataset({
+      ...device,
+      deviceDisplayName: 'Photographer',
+      credentialId: credential.credentialId,
+      credentialSecret: credential.secret,
+    });
+    const data = 'data:image/jpeg;base64,' + 'A'.repeat(1000);
+    const photoId = createHash('sha256').update(data).digest('hex');
+    await phone.uploadPitPhoto({ ...device, photoId, scopeKey: '2026miket', teamNumber: 3314, data });
+    const target = { documentType: 'pit-scouting-entry', documentId: '2026miket:3314' };
+    await phone.pushDocuments({
+      ...device,
+      documents: [{
+        ...target,
+        scopeKey: '2026miket',
+        tombstone: false,
+        payload: {
+          id: target.documentId, teamNumber: 3314, eventKey: '2026miket', scoutName: 'Alex',
+          timestamp: 1, gameData: {}, robotPhotoId: photoId,
+        },
+      }],
+    });
+    const file = parseBackup(serializeBackup(makeBackup(await restarted.capture(space.datasetId))));
+    assert.deepEqual(file.photos, [{ photoId, scopeKey: '2026miket', teamNumber: 3314, data }]);
+
+    // Lose the report and its photo, then restore both from the file.
+    await owner.ownerAccess.client.cleanupCanonicalDocuments({
+      datasetId: space.datasetId, deviceId: 'team-owner', targets: [target],
+    });
+    const ownerDb = getFirestore(getApp('owner'));
+    const photosIn = id => collection(ownerDb, 'datasets', id, 'pit_photos');
+    await deleteDoc(doc(photosIn(space.datasetId), photoId));
+    assert.equal(await phone.downloadPitPhoto({ ...device, photoId }), undefined);
+    const restore = await prepareRestore(restarted, space, file, 'Photo space');
+    assert.deepEqual(restore.safety.photos, []);
+    await restore.commit('saved');
+    assert.equal(await phone.downloadPitPhoto({ ...device, photoId }), data);
+    const { documents } = await restarted.read(space.datasetId);
+    assert.equal(documents[0].payload.robotPhotoId, photoId);
+
+    const copy = await restarted.createFromBackup(file, operatorDeviceId);
+    assert.notEqual(copy.datasetId, space.datasetId);
+    assert.deepEqual((await getDocs(photosIn(copy.datasetId))).docs.map(row => row.id), [photoId]);
+
+    // Discarding an unfinished copy leaves no photos behind.
+    const interrupted = new restarted.constructor(ownerDb);
+    interrupted.reviews.stage = async () => {
+      throw new Error('Interrupted copy');
+    };
+    await assert.rejects(interrupted.createFromBackup(file, operatorDeviceId), /Interrupted copy/);
+    const [pending] = await restarted.pendingImports();
+    assert.equal((await getDocs(photosIn(pending.datasetId))).size, 1);
+    const leftovers = photosIn(pending.datasetId);
+    await restarted.discardImport(pending.datasetId);
+    await assert.rejects(getDocs(leftovers), /permission/i, 'the discarded space is gone');
+  });
   await test('a Scout profile retry cannot recreate a cleaned profile or its rewards', async () => {
     await pull(0);
     const profile = await current('test scout');

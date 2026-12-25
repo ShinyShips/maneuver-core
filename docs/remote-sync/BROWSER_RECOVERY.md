@@ -17,12 +17,12 @@ the browser and needs no extra software.
 2. Choose **Download backup** and check that the JSON file was saved.
 3. Compare the record counts and events with what you expect.
 
-The file contains every synced match report and scout profile, across all events. Pit scouting
-records stay on each device, so share those with **JSON Data Transfer**. Invites, devices and
-permissions are not included.
+The file contains every synced match report, pit report, robot photo and scout profile, across all
+events. Invites, devices and permissions are not included.
 
 Anyone with the file can read the team's data. Keep it private. Files are named like
-`maneuver-backup-3314-2026-12-24-1430.json` and can be up to 50 MB. Maneuver does not keep a
+`maneuver-backup-3314-2026-12-24-1430.json` and can be up to 200 MB, with up
+to 50 MB of records. Photos add about 8 MB for a 60-team event. Maneuver does not keep a
 copy or a list of past backups.
 
 ## Restore a space

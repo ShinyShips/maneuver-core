@@ -108,6 +108,25 @@ try {
     assert.throws(() => parseBackup(JSON.stringify(b)));
   }
   assert.throws(() => parseBackup('{'));
+
+  const photo = {
+    photoId: 'f'.repeat(64), scopeKey: '2026other', teamNumber: 1,
+    data: 'data:image/jpeg;base64,AAAA',
+  };
+  const withPhoto = structuredClone(capture);
+  withPhoto.documents[1].payload.robotPhotoId = photo.photoId;
+  withPhoto.photos = [photo];
+  assert.deepEqual(parseBackup(serializeBackup(makeBackup(withPhoto))).photos, [photo]);
+  assert.deepEqual(parseBackup(serializeBackup(makeBackup({ ...withPhoto, photos: [] }))).photos, [],
+    'a photo that was not uploaded yet does not stop a backup');
+  for (const photos of [
+    [photo, photo],
+    [{ ...photo, photoId: 'unused' }],
+    [{ ...photo, data: 'data:image/svg+xml;base64,AAAA' }],
+    [null],
+    'photos',
+  ])
+    assert.throws(() => makeBackup({ ...withPhoto, photos }), /Invalid robot photos/);
   if (process.argv.includes('--size-limit')) {
     const limit = 50 * 1024 * 1024;
     // Spread the bytes across many realistic Firestore-sized documents. Include
@@ -126,13 +145,14 @@ try {
         };
       }),
     });
-    const remaining = limit - Buffer.byteLength(JSON.stringify(large));
+    const remaining = limit - Buffer.byteLength(JSON.stringify(large.snapshot));
     assert.ok(remaining >= 0 && remaining < 900000);
     large.snapshot.documents[0].payload.gameData.notes += 'x'.repeat(remaining);
     const encoded = serializeBackup(large);
-    assert.equal(Buffer.byteLength(encoded), limit);
+    assert.equal(Buffer.byteLength(JSON.stringify(large.snapshot)), limit);
     assert.equal(parseBackup(encoded).counts.matches, 600);
-    assert.throws(() => parseBackup(encoded + ' '), /50 MiB/);
+    large.snapshot.documents[0].payload.gameData.notes += 'x';
+    assert.throws(() => serializeBackup(large), /50 MiB/);
     console.log('600 records at 52,428,800 UTF-8 bytes passed. One additional byte rejected.');
   }
   const { prepareRestore } = await vite.ssrLoadModule('/src/core/sync/browserRestore.ts');

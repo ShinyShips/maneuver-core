@@ -14,11 +14,14 @@ Use this for records that should disappear from every device, such as duplicates
    Check the event, scout and time on each one.
 3. Enter a reason, confirm the warning and choose **Delete shared records**.
 
+Deleting a pit report removes its photo from every device. The team's Firebase project keeps the photo, so
+that restoring a backup can bring it back. An administrator can delete it from the `pit_photos` collection.
+
 Records are deleted in groups of up to five. If deletion stops partway, the finished groups stay
 deleted. Review what is still selected before you retry.
 
 Each device removes the records the next time it syncs. An old upload can't bring a deleted report
-back, but a scout who received the deletion can scout that match again. See
+back, but a scout who received the deletion can scout that match or robot again. See
 [what happens to deleted reports](BROWSER_RECOVERY.md#what-happens-to-deleted-reports).
 
 ## Disconnect one device

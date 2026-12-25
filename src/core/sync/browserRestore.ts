@@ -1,4 +1,10 @@
-import { makeBackup, parseBackup, type BackupCapture, type BrowserBackup } from './browserBackup';
+import {
+  makeBackup,
+  parseBackup,
+  type BackupCapture,
+  type BackupPhoto,
+  type BrowserBackup,
+} from './browserBackup';
 import {
   createPortableDatasetRestorePlan,
   stableJsonStringify,
@@ -29,6 +35,8 @@ export interface BrowserRestoreStore {
   readonly operatorId: string | undefined;
   capture(datasetId: string): Promise<BackupCapture>;
   read(datasetId: string): Promise<Snapshot>;
+  /** Adds photos the space no longer has. */
+  savePhotos?(datasetId: string, photos: readonly BackupPhoto[]): Promise<void>;
   readChanges(snapshot: Snapshot, afterCursor: number): Promise<CanonicalSyncDocument[]>;
   repair?(
     source: Snapshot,
@@ -221,6 +229,9 @@ export async function prepareRestore(
       if (used || !['saved', 'emergency'].includes(confirm))
         throw new Error('Start a new restore and confirm the safety backup.');
       used = true;
+      checkSession();
+      // First, so that no restored report names a photo the space doesn't have.
+      await store.savePhotos?.(datasetId, file.photos);
       if (!resume && store.repair) {
         checkSession();
         const match = singleDeletedMatch(boundary, file);

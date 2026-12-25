@@ -45,6 +45,8 @@ import type {
   JoinDatasetInput,
   JoinedDeviceIdentity,
   ListRejoinRecoveryBatchesInput,
+  PitPhoto,
+  PitPhotoRequest,
   PullChangesInput,
   PullChangesResult,
   PreviewRejoinRecoveryBatchInput,
@@ -91,6 +93,8 @@ import {
   devicesCollection,
   fromFirestoreCanonicalChange,
   fromFirestoreCanonicalDocument,
+  pitPhotoRef,
+  savePitPhoto,
   type FirestoreCanonicalDocumentRecord,
   publicCleanupDevicesCollection,
   sharedCleanupEventRef,
@@ -166,6 +170,8 @@ function createScoutRemoteSyncClientFacade(
       implementation.reviews.submit(datasetId, deviceId, edit),
     pushDocuments: input => implementation.pushDocuments(input),
     pullChanges: input => implementation.pullChanges(input),
+    uploadPitPhoto: photo => implementation.uploadPitPhoto(photo),
+    downloadPitPhoto: input => implementation.downloadPitPhoto(input),
     submitRejoinRecoveryBatch: input => implementation.submitRejoinRecoveryBatch(input),
     getSubmittedRejoinRecoveryBatch: input => implementation.getSubmittedRejoinRecoveryBatch(input),
     getDatasetHealth: datasetId => implementation.getDatasetHealth(datasetId),
@@ -579,6 +585,38 @@ class FirebaseRemoteSyncAdapter implements ScoutRemoteSyncClient, DatasetOperato
       hasMore,
       scannedThrough,
     };
+  }
+
+  async uploadPitPhoto({ datasetId, deviceId, photoId, ...photo }: PitPhoto): Promise<void> {
+    await this.withPhotoAccess(datasetId, deviceId, async () => {
+      await savePitPhoto(this.firestore, datasetId, { photoId, ...photo }, deviceId);
+    });
+  }
+
+  async downloadPitPhoto({
+    datasetId,
+    deviceId,
+    photoId,
+  }: PitPhotoRequest): Promise<string | undefined> {
+    return this.withPhotoAccess(datasetId, deviceId, async () => {
+      const snapshot = await getDocFromServer(pitPhotoRef(this.firestore, datasetId, photoId));
+      const data: unknown = snapshot.data()?.data;
+      return typeof data === 'string' ? data : undefined;
+    });
+  }
+
+  private async withPhotoAccess<T>(
+    datasetId: string,
+    deviceId: string,
+    work: () => Promise<T>
+  ): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      // Say so if this device was disconnected, instead of only that access was denied.
+      if (isPermissionDenied(error)) await assertJoinedDevice(this.firestore, datasetId, deviceId);
+      throw error;
+    }
   }
 
   async getDatasetHealth(datasetId: string): Promise<DatasetHealth> {

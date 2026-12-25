@@ -23,7 +23,8 @@ export function BackupSummary({ file }: { file: BrowserBackup }) {
       </p>
       <p>
         {file.counts.matches} match reports · {file.counts.pits} pit reports ·{' '}
-        {file.counts.profiles} scout profiles · {file.counts.deleted} deletions
+        {file.photos.length} robot photos · {file.counts.profiles} scout profiles ·{' '}
+        {file.counts.deleted} deletions
       </p>
       <p>Events: {file.events.join(', ') || 'None'}</p>
     </div>

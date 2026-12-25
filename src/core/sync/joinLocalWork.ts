@@ -3,9 +3,12 @@ import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
 import { createCanonicalDocumentKey } from './canonicalDocumentIdentity';
 import {
   canonicalDocumentQueue,
+  createValidPitReport,
   type CanonicalDocumentQueueIntent,
 } from './canonicalDocumentQueue';
 import { assertCanonicalDocumentPayload } from './canonicalDocumentValidation';
+import { eventSyncScopeIncludes } from './eventSyncScopeModel';
+import { getPitReportSyncPort } from './pitReportSyncPort';
 import { loadRejoinRecoveryContext } from './rejoinRecoveryPreparation';
 import type { RemoteSyncConnection } from './remoteSyncConnection';
 import { createLocalCopyHistory } from './remoteSyncDocumentStatus';
@@ -57,6 +60,24 @@ export async function collectLocalWorkForJoin(
       deviceId,
       documentId: document.documentId,
       documentType: 'match-scouting-entry',
+      operation: 'upsert',
+      document,
+    });
+  }
+
+  for (const report of (await getPitReportSyncPort()?.loadAll()) ?? []) {
+    const document = createValidPitReport(report);
+    if (
+      !document ||
+      !eventSyncScopeIncludes(connection.eventSyncScope, report.eventKey) ||
+      !(await isUnshared(document))
+    )
+      continue;
+    intents.push({
+      datasetId,
+      deviceId,
+      documentId: document.documentId,
+      documentType: 'pit-scouting-entry',
       operation: 'upsert',
       document,
     });

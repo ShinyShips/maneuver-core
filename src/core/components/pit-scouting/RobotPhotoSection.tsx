@@ -2,7 +2,11 @@ import { useState, useRef } from "react";
 import { Button } from "@/core/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/core/components/ui/card";
 import { Camera, Upload, X, Image } from "lucide-react";
+import { shrinkPhoto, shrinkPhotoFrom } from "@/core/lib/robotPhoto";
 import { toast } from "sonner";
+
+/** Phone photos are often 5 to 12 MB. They are shrunk before they are saved. */
+const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
 interface RobotPhotoSectionProps {
   robotPhoto?: string;
@@ -17,7 +21,6 @@ export function RobotPhotoSection({
   const [isStreamReady, setIsStreamReady] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
   const startCamera = async () => {
@@ -86,37 +89,35 @@ export function RobotPhotoSection({
   };
 
   const capturePhoto = () => {
-    if (videoRef.current && canvasRef.current) {
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      const context = canvas.getContext("2d");
-      if (context) {
-        context.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const photoDataUrl = canvas.toDataURL("image/jpeg", 0.8);
-        onRobotPhotoChange(photoDataUrl);
-        stopCamera();
-        toast.success("Photo captured!");
-      }
+    const video = videoRef.current;
+    if (!video) return;
+    try {
+      onRobotPhotoChange(shrinkPhoto(video, video.videoWidth, video.videoHeight));
+      stopCamera();
+      toast.success("Photo captured!");
+    } catch (error) {
+      console.error("Error capturing photo:", error);
+      toast.error("The photo couldn't be saved. Please try again.");
     }
   };
 
-  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (file) {
-      if (file.size > 5 * 1024 * 1024) {
-        toast.error("File size must be less than 5MB");
-        return;
-      }
+    if (!file) return;
+    if (file.size > MAX_UPLOAD_BYTES) {
+      toast.error("File size must be less than 25MB");
+      return;
+    }
 
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const result = e.target?.result as string;
-        onRobotPhotoChange(result);
-        toast.success("Photo uploaded!");
-      };
-      reader.readAsDataURL(file);
+    const url = URL.createObjectURL(file);
+    try {
+      onRobotPhotoChange(await shrinkPhotoFrom(url));
+      toast.success("Photo uploaded!");
+    } catch (error) {
+      console.error("Error reading photo:", error);
+      toast.error("That file couldn't be opened as a photo.");
+    } finally {
+      URL.revokeObjectURL(url);
     }
   };
 
@@ -145,9 +146,6 @@ export function RobotPhotoSection({
           onChange={handleFileUpload}
           className="hidden"
         />
-
-        {/* Hidden canvas for photo capture */}
-        <canvas ref={canvasRef} className="hidden" />
 
         {/* Camera view (shown when capturing) */}
         {isCapturing && (
@@ -229,7 +227,7 @@ export function RobotPhotoSection({
         )}
 
         <p className="text-sm text-muted-foreground">
-          Optional: Take or upload a photo of the robot (max 5MB)
+          Optional: Take or upload a photo of the robot. It's made smaller to save space.
         </p>
       </CardContent>
     </Card>

@@ -565,6 +565,7 @@ async function runContract(): Promise<void> {
         scopeKey: '2026miket',
         tombstone: false,
         payload: pitEntry('replacement version'),
+        basedOnRevision: 1,
       },
     ],
   });

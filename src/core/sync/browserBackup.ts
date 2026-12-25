@@ -1,8 +1,15 @@
-import {
-  assertPortableDatasetSnapshotJsonSize,
-  decodePortableDatasetSnapshot,
-} from './portableDatasetSnapshot';
-import type { CanonicalSyncDocument, PortableDatasetSnapshot, TeamDataset } from './types';
+import { decodePortableDatasetSnapshot } from './portableDatasetSnapshot';
+import type {
+  CanonicalSyncDocument,
+  PitPhoto,
+  PortableDatasetSnapshot,
+  TeamDataset,
+} from './types';
+
+export type BackupPhoto = Omit<PitPhoto, 'datasetId' | 'deviceId'>;
+
+/** Records have their own 50 MiB limit. The rest leaves room for a season of robot photos. */
+const MAX_BACKUP_LENGTH = 200 * 1024 * 1024;
 
 export interface BackupCapture {
   source: string;
@@ -10,7 +17,36 @@ export interface BackupCapture {
   cutoff: number;
   version: string | null;
   documents: CanonicalSyncDocument[];
+  photos?: BackupPhoto[];
   cursor: number;
+}
+
+/** The ids of the robot photos these records use. */
+export function listPitPhotoIds(documents: readonly CanonicalSyncDocument[]): string[] {
+  const ids = documents.flatMap(({ documentType, tombstone, payload }) => {
+    if (documentType !== 'pit-scouting-entry' || tombstone) return [];
+    const id = (payload as { robotPhotoId?: unknown }).robotPhotoId;
+    return typeof id === 'string' ? [id] : [];
+  });
+  return [...new Set(ids)];
+}
+
+function parsePhotos(value: unknown, documents: readonly CanonicalSyncDocument[]): BackupPhoto[] {
+  const expected = new Set(listPitPhotoIds(documents));
+  if (!Array.isArray(value)) throw new Error('Invalid robot photos in backup.');
+  return value.map(photo => {
+    const { photoId, scopeKey, teamNumber, data } = (photo ?? {}) as BackupPhoto;
+    if (
+      // Also catches a photo that is listed twice.
+      !expected.delete(photoId) ||
+      typeof scopeKey !== 'string' ||
+      !Number.isSafeInteger(teamNumber) ||
+      typeof data !== 'string' ||
+      !data.startsWith('data:image/jpeg;base64,')
+    )
+      throw new Error('Invalid robot photos in backup.');
+    return { photoId, scopeKey, teamNumber, data };
+  });
 }
 
 function summarize(documents: CanonicalSyncDocument[]) {
@@ -39,6 +75,7 @@ export interface BrowserBackup extends ReturnType<typeof summarize> {
   formatVersion: 1;
   source: string;
   snapshot: PortableDatasetSnapshot;
+  photos: BackupPhoto[];
 }
 
 export function makeBackup({
@@ -47,6 +84,7 @@ export function makeBackup({
   cutoff,
   cursor,
   documents,
+  photos = [],
 }: BackupCapture): BrowserBackup {
   const { datasetId, displayName, createdAt, createdByDeviceId, teamNumber, season } = dataset;
   const snapshot = decodePortableDatasetSnapshot({
@@ -66,11 +104,17 @@ export function makeBackup({
     cursor,
     documents,
   });
-  return { formatVersion: 1, source, snapshot, ...summarize(snapshot.documents) };
+  return {
+    formatVersion: 1,
+    source,
+    snapshot,
+    photos: parsePhotos(photos, snapshot.documents),
+    ...summarize(snapshot.documents),
+  };
 }
 
 export function parseBackup(json: string): BrowserBackup {
-  assertPortableDatasetSnapshotJsonSize(json);
+  if (json.length > MAX_BACKUP_LENGTH) throw new Error('Backups must be 200 MiB or smaller.');
   let raw;
   try {
     raw = JSON.parse(json);
@@ -83,7 +127,7 @@ export function parseBackup(json: string): BrowserBackup {
     typeof raw.source !== 'string' ||
     !raw.source.trim() ||
     Object.keys(raw).some(
-      k => !['formatVersion', 'source', 'snapshot', 'events', 'counts'].includes(k)
+      k => !['formatVersion', 'source', 'snapshot', 'photos', 'events', 'counts'].includes(k)
     )
   )
     throw new Error('Invalid backup header.');
@@ -106,7 +150,8 @@ export function parseBackup(json: string): BrowserBackup {
     Object.entries(counts).some(([key, count]) => raw.counts[key] !== count)
   )
     throw new Error('Record counts or events do not match the backup contents.');
-  return { formatVersion: 1, source: raw.source, snapshot, counts, events };
+  const photos = parsePhotos(raw.photos ?? [], snapshot.documents);
+  return { formatVersion: 1, source: raw.source, snapshot, photos, counts, events };
 }
 
 export function serializeBackup(backup: BrowserBackup) {

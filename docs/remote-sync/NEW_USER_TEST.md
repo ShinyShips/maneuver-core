@@ -63,8 +63,14 @@ check there. **Sync now** may report no changes if automatic sync got there firs
 4. Set A's network back to normal. Choose **Sync now** in A until nothing is unsent, then in B.
 5. In B, open [Team Stats](http://localhost:5173/team-stats) and select the team and event. Sync once more.
 
-**Pass:** match 1 appears in B exactly once. Use a match report for this step, because pit reports don't
-sync.
+**Pass:** match 1 appears in B exactly once.
+
+6. In A, open **Pit Scouting**, fill in a team, add a photo and submit. Choose **Sync now** in A, wait a
+   few seconds, then choose it in B.
+7. In B, open **Pit Scouting**, enter the same team and event, and load the existing report. If the photo
+   is missing, sync B once more.
+
+**Pass:** B shows A's answers and photo.
 
 ## 6. Check events, disconnecting and small screens
 

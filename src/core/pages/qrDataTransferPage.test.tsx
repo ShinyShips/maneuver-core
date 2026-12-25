@@ -221,7 +221,9 @@ describe('receiving pit reports for a team this device already scouted', () => {
       'pit-scouting',
       { entries: [{ ...sent, id: 'their-id', notes: 'theirs', timestamp: 3_000 }] }
     );
-    expect(await reports()).toEqual([{ ...mine, notes: 'theirs', timestamp: 3_000 }]);
+    expect(await reports()).toEqual([
+      { ...mine, id: 'second', notes: 'theirs', timestamp: 3_000 },
+    ]);
   });
 
   it('never replaces a newer report with an older one', async () => {

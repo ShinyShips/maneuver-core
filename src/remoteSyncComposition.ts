@@ -17,6 +17,8 @@ import {
   serializeFirebaseJoinArtifact,
 } from '@/core/sync/firebase';
 import { firebaseSupportedRemoteSyncBackend } from '@/core/sync/firebase/firebaseSupportedBackend';
+import { createPitReportSyncAdapter } from '@/core/db/pitReportSyncAdapter';
+import { configurePitReportSyncPort } from '@/core/sync/pitReportSyncPort';
 import { configureSupportedRemoteSyncBackend } from '@/core/sync/supportedRemoteSyncBackend';
 
 export interface RemoteSyncOperatorSession {
@@ -72,6 +74,7 @@ export interface RemoteSyncUtilitiesBinding {
 
 export function configureRemoteSyncComposition(): void {
   configureSupportedRemoteSyncBackend(firebaseSupportedRemoteSyncBackend);
+  configurePitReportSyncPort(createPitReportSyncAdapter());
 }
 
 export function createRemoteSyncUtilitiesBinding(
