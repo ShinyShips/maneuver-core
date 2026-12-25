@@ -150,6 +150,12 @@ function buildFrameworkRoutes<T extends ScoutingEntryBase>({
       <Route path="/achievements" element={<AchievementsPage />} />
       <Route path="/match-validation" element={<MatchValidationPage />} />
       <Route path="/dev-utilities" element={<DevUtilitiesPage />} />
+      {import.meta.env.DEV ? (
+        <Route
+          path="/qr-benchmark"
+          lazy={async () => ({ Component: (await import('@/core/pages/QrBenchmarkPage')).default })}
+        />
+      ) : null}
       <Route path="*" element={<NotFoundPage />} />
     </Route>
   );

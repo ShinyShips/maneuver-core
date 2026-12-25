@@ -102,7 +102,6 @@ try {
     sessionId: 'remote-sync-coexistence',
     packetId: 7,
     totalPackets: 12,
-    profile: 'fast',
     data: wrapper.data,
   });
   assert.deepEqual(
@@ -112,7 +111,6 @@ try {
       sessionId: 'remote-sync-coexistence',
       packetId: 7,
       totalPackets: 12,
-      profile: 'fast',
       data: wrapper.data,
     },
     'QR transfer packets still preserve their public wire contract while Remote sync is configured'
@@ -130,7 +128,6 @@ try {
         type: 'scouting_fountain_packet',
         sessionId: 'remote-sync-fountain-outcome',
         packetId,
-        profile: 'fast',
         data: fromUint8Array(blockToBinary(nextBlock.value)),
       })
     );

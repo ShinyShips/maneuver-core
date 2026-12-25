@@ -70,8 +70,8 @@ test.describe('framework shell heavy lane', () => {
     await page.getByRole('button', { name: 'Generate Fountain Codes' }).click();
     await page.getByRole('button', { name: 'Generate & Start Auto-Cycling' }).click();
 
-    await expect(page.getByText(/Packet #1/)).toBeVisible();
-    await expect(page.getByRole('button', { name: /Generate More Packets/ })).toBeVisible();
+    await expect(page.getByText(/Showing code #\d+/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Stop Sending' })).toBeVisible();
     await page.getByRole('button', { name: 'Pause' }).click();
     await page.goto('/');
   });

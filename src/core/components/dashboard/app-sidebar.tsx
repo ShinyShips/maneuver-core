@@ -122,6 +122,10 @@ const data = {
                 title: 'Dev Utilities',
                 url: '/dev-utilities',
               },
+              {
+                title: 'QR Speed Test',
+                url: '/qr-benchmark',
+              },
             ]
           : []),
       ],

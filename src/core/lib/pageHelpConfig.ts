@@ -235,7 +235,7 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
       "2. Choose transfer speed - use slower speeds in poor lighting or for older devices",
       "3. Click 'Generate & Start Auto-Cycling' to begin the QR code sequence",
       "4. Keep the generating device steady and ensure good lighting conditions",
-      "5. The QR codes will automatically cycle - let recipients scan at their own pace",
+      "5. New QR codes keep playing until you stop. It doesn't matter if recipients miss some",
       "",
       "**Scan Fountain Codes:**",
       "1. Position your device camera to clearly see the QR codes being displayed",

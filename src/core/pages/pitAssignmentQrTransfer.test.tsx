@@ -68,12 +68,10 @@ async function captureLeadCodes(): Promise<string[]> {
   expect(screen.getByText(`Share the pit assignments for ${EVENT}`)).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Pause' }));
 
-  const total = (JSON.parse(qr.shown) as { n: number }).n;
-  const codes: string[] = [];
-  const jumpInput = screen.getByPlaceholderText('Packet #');
-  for (let packet = 1; packet <= total; packet += 1) {
-    await user.type(jumpInput, String(packet));
-    await user.click(screen.getByRole('button', { name: 'Jump' }));
+  // More than this small transfer needs. The receiver stops as soon as it has enough.
+  const codes = [qr.shown];
+  while (codes.length < 10) {
+    await user.click(screen.getByRole('button', { name: 'Next code' }));
     codes.push(qr.shown);
   }
   lead.unmount();
@@ -91,15 +89,10 @@ async function receive(codes: string[], localStorageState: Record<string, string
   await user.click(await screen.findByRole('button', { name: 'Switch to Scanner' }));
   await screen.findByTestId('camera');
 
-  // The scanner ignores codes that arrive within 50 ms of each other.
-  let now = Date.now();
-  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
   for (const rawValue of codes) {
     if (!screen.queryByTestId('camera')) break;
-    now += 100;
     await act(() => (qr.onScan as ScanHandler)([{ rawValue }]));
   }
-  clock.mockRestore();
   expect(screen.queryByTestId('camera')).not.toBeInTheDocument();
   return { ...scout, user };
 }
