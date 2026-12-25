@@ -56,6 +56,12 @@ The QR Data Transfer page can send and receive:
 
 **Filter what to send** limits scouting data, pit reports and scout profiles. Changes apply right away, and the button always shows how much will be sent, such as "Sending 12 of 30 scouting entries".
 
+### Receiving data this device already has
+
+- **Scouting entries:** the same entry is never added twice. If the two versions differ, the app may ask which to keep.
+- **Pit reports:** there is one report per team and event. The newer version is used, the older one fills in anything missing, and a photo already on the device is kept.
+- **Scout profiles:** merged with the same rules as Remote sync, so an older copy never lowers a scout's totals.
+
 ### Pit assignments
 
 **Share by QR** on the Pit Assignments page opens the code for that event directly, using the link `/qr-transfer?type=pit-assignments&event={eventKey}`. When Pit Assignments is chosen on the QR page instead, it sends the active event's assignments.

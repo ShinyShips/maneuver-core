@@ -1,9 +1,15 @@
 import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { fromUint8Array } from 'js-base64';
+import { blockToBinary, createEncoder } from 'luby-transform';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { exportScoutingData, replaceScoutingEntry } from '@/core/db/database';
+import { exportScoutingData, pitDB, replaceScoutingEntry } from '@/core/db/database';
+import { buildCompactPacketJson } from '@/core/lib/fountainPacket';
+import { createCodeStream } from '@/core/lib/fountainSolver';
+import { importPitScoutingData } from '@/core/lib/pitScoutingUtils';
 import { persistedOfflineDataFixture, type TestHarnessFixture } from '@/core/testing/fixtures';
 import { renderFrameworkShell } from '@/core/testing/renderFrameworkShell';
+import { gamificationDB } from '@/game-template/gamification/database';
 
 const qr = vi.hoisted(() => ({
   shown: '',
@@ -154,5 +160,111 @@ describe('receiving entries that differ from the ones on this device', () => {
     await user.click(await button('Replace All'));
     expect(await screen.findByText(/couldn't be saved/)).toBeInTheDocument();
     expect(screen.queryByText('Received')).not.toBeInTheDocument();
+  });
+});
+
+/** Scans data on a device that already has the fixture's records. */
+async function scanOnto(fixture: TestHarnessFixture, dataType: string, data: unknown) {
+  const encoder = createEncoder(new TextEncoder().encode(JSON.stringify(data)), 520);
+  const nextBlock = createCodeStream(encoder);
+  const shell = await renderFrameworkShell({
+    fixture,
+    initialEntries: ['/qr-transfer'],
+    online: false,
+  });
+  await userEvent.click(await screen.findByRole('button', { name: 'Scan' }));
+  for (let packetId = 0; packetId < encoder.k; packetId += 1) {
+    const rawValue = buildCompactPacketJson({
+      type: `${dataType}_fountain_packet`,
+      sessionId: 'test',
+      packetId,
+      data: fromUint8Array(blockToBinary(nextBlock())),
+    });
+    await act(() => qr.onScan!([{ rawValue }]));
+  }
+  expect(await screen.findByText('Received')).toBeInTheDocument();
+  shell.unmount();
+}
+
+describe('receiving pit reports for a team this device already scouted', () => {
+  const [report] = persistedOfflineDataFixture.pitScoutingEntries ?? [];
+  /** What the other device sends. Photos are never sent by QR code. */
+  const sent = { ...report!, notes: 'mine', timestamp: 2_000 };
+  const mine = { ...sent, robotPhoto: 'data:image/png;base64,photo', weight: 110 };
+  const reports = () => pitDB.pitScoutingData.toArray();
+
+  it('updates the same report without losing its photo', async () => {
+    await scanOnto({ pitScoutingEntries: [mine] }, 'pit-scouting', {
+      entries: [{ ...sent, notes: 'edited', timestamp: 3_000 }],
+    });
+    expect(await reports()).toEqual([{ ...mine, notes: 'edited', timestamp: 3_000 }]);
+  });
+
+  it("combines another scout's report instead of adding a second one", async () => {
+    await scanOnto({ pitScoutingEntries: [mine] }, 'pit-scouting', {
+      entries: [{ ...sent, id: 'their-id', notes: 'theirs', timestamp: 3_000 }],
+    });
+    const combined = [{ ...mine, notes: 'theirs', timestamp: 3_000 }];
+    expect(await reports()).toEqual(combined);
+
+    // Scanning or uploading it again changes nothing.
+    await importPitScoutingData({
+      entries: [{ ...sent, id: 'another-id', notes: 'theirs', timestamp: 3_000 }],
+      lastUpdated: 0,
+    });
+    expect(await reports()).toEqual(combined);
+  });
+
+  it('combines two reports that an earlier version saved for one team', async () => {
+    await scanOnto(
+      { pitScoutingEntries: [mine, { ...sent, id: 'second', notes: 'second', timestamp: 2_500 }] },
+      'pit-scouting',
+      { entries: [{ ...sent, id: 'their-id', notes: 'theirs', timestamp: 3_000 }] }
+    );
+    expect(await reports()).toEqual([{ ...mine, notes: 'theirs', timestamp: 3_000 }]);
+  });
+
+  it('never replaces a newer report with an older one', async () => {
+    await scanOnto({ pitScoutingEntries: [mine] }, 'pit-scouting', {
+      entries: [{ ...sent, id: 'their-id', notes: 'old', programmingLanguage: 'Java', timestamp: 1_000 }],
+    });
+    expect(await reports()).toEqual([{ ...mine, programmingLanguage: 'Java' }]);
+  });
+});
+
+describe('receiving an older copy of a scout profile', () => {
+  const [scout] = persistedOfflineDataFixture.scouts ?? [];
+  const [prediction] = persistedOfflineDataFixture.predictions ?? [];
+  const [achievement] = persistedOfflineDataFixture.achievements ?? [];
+  const mine = { ...scout!, stakes: 90, totalPredictions: 9, lastUpdated: scout!.lastUpdated + 1_000 };
+  const old = { ...scout!, stakes: 10, totalPredictions: 1 };
+  const device: TestHarnessFixture = {
+    scouts: [mine],
+    predictions: [{ ...prediction!, timestamp: prediction!.timestamp + 1_000, predictedWinner: 'blue' }],
+    achievements: [achievement!],
+  };
+  const oldProfile = {
+    scouts: [old, { ...old, name: 'New Scout' }],
+    predictions: [
+      { ...prediction!, id: 'old-copy' },
+      { ...prediction!, id: 'missing', matchNumber: 7 },
+    ],
+    achievements: [{ ...achievement!, achievementId: 'another' }],
+  };
+
+  it.each([
+    ['scout', oldProfile],
+    ['combined', { entries: [], scoutProfiles: oldProfile }],
+  ])('keeps newer totals and adds what is missing (%s)', async (dataType, data) => {
+    await scanOnto(device, dataType, data);
+
+    expect(await gamificationDB.scouts.get(mine.name)).toMatchObject({ stakes: 90, totalPredictions: 9 });
+    expect(await gamificationDB.scouts.get('New Scout')).toMatchObject({ stakes: 10 });
+    const predictions = await gamificationDB.predictions.toArray();
+    expect(
+      predictions.map(item => [item.matchNumber, item.predictedWinner]).sort()
+    ).toEqual([[1, 'blue'], [7, 'red']]);
+    const achievements = await gamificationDB.scoutAchievements.toArray();
+    expect(achievements.map(item => item.achievementId).sort()).toEqual(['another', 'first-prediction']);
   });
 });

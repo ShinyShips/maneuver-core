@@ -17,8 +17,8 @@ import { UniversalFountainGenerator } from "@/core/components/data-transfer/Univ
 import { UniversalFountainScanner, type ReceivableData } from "@/core/components/data-transfer/UniversalFountainScanner";
 import { DataFilteringControls } from "@/core/components/data-transfer/DataFilteringControls";
 import { exportScoutingData } from "@/core/db/database";
-import { loadPitScoutingData } from "@/core/lib/pitScoutingUtils";
-import { pitDB } from "@/core/db/database";
+import { importPitScoutingData, loadPitScoutingData, type PitScoutingEntry } from "@/core/lib/pitScoutingUtils";
+import { importScoutProfiles, type TransferredScoutProfiles } from "@/core/lib/importScoutProfiles";
 import { gamificationDB } from "@/game-template/gamification/database";
 import { handleScoutingDataUpload } from "@/core/lib/uploadHandlers/scoutingDataUploadHandler";
 import {
@@ -38,9 +38,6 @@ import ConflictResolutionDialog from "@/core/components/data-transfer/ConflictRe
 import { BatchConflictDialog } from "@/core/components/data-transfer/BatchConflictDialog";
 import type { ScoutingEntryBase } from "@/core/types/scouting-entry";
 import type { ConflictInfo } from "@/core/lib/scoutingDataUtils";
-import { normalizeTransferredScoutProfile } from "@/core/lib/normalizeTransferredScoutProfile";
-import { normalizeTransferredMatchPrediction } from "@/core/lib/normalizeTransferredMatchPrediction";
-import { normalizeTransferredScoutAchievement } from "@/core/lib/normalizeTransferredScoutAchievement";
 import { PitAssignmentImportDialog } from "@/core/components/pit-assignments/PitAssignmentImportDialog";
 import { usePitAssignmentImport } from "@/core/hooks/usePitAssignmentImport";
 import {
@@ -304,7 +301,10 @@ const QRDataTransferPage = () => {
             saveData: async (data: unknown) => {
                 const pitData = data as { entries?: unknown[] };
                 if (pitData.entries && Array.isArray(pitData.entries)) {
-                    await pitDB.pitScoutingData.bulkPut(pitData.entries as never[]);
+                    await importPitScoutingData({
+                        entries: pitData.entries as PitScoutingEntry[],
+                        lastUpdated: Date.now()
+                    });
                     toast.success(`Successfully imported ${pitData.entries.length} pit scouting entries`);
                 }
             },
@@ -383,36 +383,7 @@ const QRDataTransferPage = () => {
                 return profiles.scouts.length > 0 ? profiles : null;
             },
             saveData: async (data: unknown) => {
-                const profileData = data as { scouts?: unknown[]; predictions?: unknown[]; achievements?: unknown[] };
-                let scoutCount = 0;
-                if (profileData.scouts) {
-                    for (const scout of profileData.scouts) {
-                        const normalizedScout = normalizeTransferredScoutProfile(scout);
-                        if (!normalizedScout) continue;
-                        await gamificationDB.scouts.put(normalizedScout as never);
-                        scoutCount += 1;
-                    }
-                }
-                if (profileData.predictions) {
-                    let predictionCount = 0;
-                    for (const prediction of profileData.predictions) {
-                        const normalizedPrediction = normalizeTransferredMatchPrediction(prediction);
-                        if (!normalizedPrediction) continue;
-                        await gamificationDB.predictions.put(normalizedPrediction as never);
-                        predictionCount += 1;
-                    }
-                    console.log(`Imported ${predictionCount} predictions from QR`);
-                }
-                if (profileData.achievements) {
-                    let achievementCount = 0;
-                    for (const achievement of profileData.achievements) {
-                        const normalizedAchievement = normalizeTransferredScoutAchievement(achievement);
-                        if (!normalizedAchievement) continue;
-                        await gamificationDB.scoutAchievements.put(normalizedAchievement as never);
-                        achievementCount += 1;
-                    }
-                    console.log(`Imported ${achievementCount} achievements from QR`);
-                }
+                const scoutCount = await importScoutProfiles(data as TransferredScoutProfiles);
                 toast.success(`Successfully imported ${scoutCount} scout profiles`);
             },
             validateData: (data: unknown): boolean => {
@@ -453,37 +424,10 @@ const QRDataTransferPage = () => {
             saveData: async (data: unknown) => {
                 const combinedData = data as {
                     entries?: ScoutingEntryBase[];
-                    scoutProfiles?: { scouts?: unknown[]; predictions?: unknown[]; achievements?: unknown[] };
+                    scoutProfiles?: TransferredScoutProfiles;
                 };
 
-                // Scout profiles don't need conflict detection - just merge
-                if (combinedData.scoutProfiles?.scouts) {
-                    for (const scout of combinedData.scoutProfiles.scouts) {
-                        const normalizedScout = normalizeTransferredScoutProfile(scout);
-                        if (!normalizedScout) continue;
-                        await gamificationDB.scouts.put(normalizedScout as never);
-                    }
-                }
-                if (combinedData.scoutProfiles?.predictions) {
-                    let predictionCount = 0;
-                    for (const prediction of combinedData.scoutProfiles.predictions) {
-                        const normalizedPrediction = normalizeTransferredMatchPrediction(prediction);
-                        if (!normalizedPrediction) continue;
-                        await gamificationDB.predictions.put(normalizedPrediction as never);
-                        predictionCount += 1;
-                    }
-                    console.log(`Imported ${predictionCount} combined predictions from QR`);
-                }
-                if (combinedData.scoutProfiles?.achievements) {
-                    let achievementCount = 0;
-                    for (const achievement of combinedData.scoutProfiles.achievements) {
-                        const normalizedAchievement = normalizeTransferredScoutAchievement(achievement);
-                        if (!normalizedAchievement) continue;
-                        await gamificationDB.scoutAchievements.put(normalizedAchievement as never);
-                        achievementCount += 1;
-                    }
-                    console.log(`Imported ${achievementCount} combined achievements from QR`);
-                }
+                if (combinedData.scoutProfiles) await importScoutProfiles(combinedData.scoutProfiles);
 
                 // Last, because this waits for the user if any entries conflict
                 if (combinedData.entries?.length) {

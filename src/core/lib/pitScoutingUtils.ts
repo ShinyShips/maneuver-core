@@ -52,10 +52,17 @@ const buildImportedPitEntry = (
     priorEntry?: PitScoutingEntry;
   }
 ): PitScoutingEntry => {
-  const baseEntry = options.exactExisting ?? options.priorEntry;
+  const { exactExisting } = options;
+  if (exactExisting && incoming.timestamp < exactExisting.timestamp) {
+    // An older copy only fills in what the newer report is missing.
+    const merged = buildImportedPitEntry(exactExisting, { exactExisting: incoming });
+    return { ...merged, id: exactExisting.id, eventKey: exactExisting.eventKey };
+  }
+
+  const baseEntry = exactExisting ?? options.priorEntry;
   const mergedWithoutId: Omit<PitScoutingEntry, 'id' | 'timestamp'> = {
     teamNumber: incoming.teamNumber,
-    eventKey: incoming.eventKey,
+    eventKey: exactExisting?.eventKey ?? incoming.eventKey,
     scoutName: incoming.scoutName,
     robotPhoto: incoming.robotPhoto ?? baseEntry?.robotPhoto,
     weight: incoming.weight ?? baseEntry?.weight,
@@ -70,7 +77,7 @@ const buildImportedPitEntry = (
 
   return {
     ...mergedWithoutId,
-    id: options.exactExisting?.id || incoming.id || generatePitScoutingId(mergedWithoutId),
+    id: exactExisting?.id || incoming.id || generatePitScoutingId(mergedWithoutId),
     timestamp: Number.isFinite(incoming.timestamp) ? incoming.timestamp : Date.now(),
   };
 };
@@ -263,6 +270,10 @@ export const downloadPitScoutingImagesOnly = async (): Promise<void> => {
   }
 };
 
+/** There is one report per team and event, whichever device or id it came from. */
+const getPitReportKey = (entry: PitScoutingEntry): string =>
+  `${entry.teamNumber}-${String(entry.eventKey ?? '').trim().toLowerCase()}`;
+
 // Import pit scouting data
 export const importPitScoutingData = async (
   importData: PitScoutingData,
@@ -276,9 +287,20 @@ export const importPitScoutingData = async (
       return { imported: importData.entries.length, updated: 0, seededFromPrevious: 0, duplicatesSkipped: 0 };
     } else {
       const existingEntries = await loadAllPitScoutingEntries();
-      const existingEntriesByTeamEvent = new Map(
-        existingEntries.map((entry) => [`${entry.teamNumber}-${entry.eventKey}`, entry])
-      );
+      const existingEntriesByTeamEvent = new Map<string, PitScoutingEntry>();
+      for (const entry of existingEntries) {
+        const key = getPitReportKey(entry);
+        const other = existingEntriesByTeamEvent.get(key);
+        if (!other) {
+          existingEntriesByTeamEvent.set(key, entry);
+          continue;
+        }
+        // Earlier versions could save two reports for one team. Combine them.
+        const combined = buildImportedPitEntry(entry, { exactExisting: other });
+        await dbSavePitScoutingEntry(combined);
+        await dbDeletePitScoutingEntry(entry.id);
+        existingEntriesByTeamEvent.set(key, combined);
+      }
       const latestEntryByTeam = new Map<number, PitScoutingEntry>();
 
       existingEntries.forEach((entry) => {
@@ -293,7 +315,7 @@ export const importPitScoutingData = async (
       let seededFromPrevious = 0;
 
       for (const incomingEntry of importData.entries) {
-        const key = `${incomingEntry.teamNumber}-${incomingEntry.eventKey}`;
+        const key = getPitReportKey(incomingEntry);
         const exactExisting = existingEntriesByTeamEvent.get(key);
         const priorEntry = exactExisting ? undefined : latestEntryByTeam.get(incomingEntry.teamNumber);
         const mergedEntry = buildImportedPitEntry(incomingEntry, { exactExisting, priorEntry });
