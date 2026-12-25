@@ -38,6 +38,31 @@ The data transfer system consists of:
 - **Missing Packets**: Shows which packets still need to be scanned
 - **Offline-First**: No internet required - fully offline operation
 
+## Data types
+
+The QR Data Transfer page can send and receive:
+
+| Data type | What it sends |
+| --- | --- |
+| Combined | match scouting entries and scout profiles |
+| Scouting Data | match scouting entries |
+| Pit Scouting Data | pit reports without photos |
+| Pit Assignments | one event's pit assignments, from the lead to scouts |
+| Match Schedule | the loaded match schedule |
+| Scout Profiles | profiles, predictions and achievements |
+
+### Pit assignments
+
+**Share by QR** on the Pit Assignments page opens the code for that event directly, using the link `/qr-transfer?type=pit-assignments&event={eventKey}`. When Pit Assignments is chosen on the QR page instead, it sends the active event's assignments.
+
+After scanning, the app may ask who is scouting, or whether to replace or merge existing assignments. The scanned data is kept until the scout answers or cancels. See [PIT_ASSIGNMENTS.md](./PIT_ASSIGNMENTS.md) for the steps.
+
+## Scanning with no internet
+
+The camera scanner needs a decoder file (`zxing_reader.wasm`). By default the scanner library downloads it from a public website, which fails at an event with no internet. `src/core/lib/offlineQrDecoder.ts` makes it use a copy that ships with the app, and the service worker stores that copy with the other app files. A device needs to have opened the app online once.
+
+The `zxing-wasm` version in `package.json` must match the one the scanner library uses. `src/core/lib/offlineQrDecoder.test.ts` fails if they differ.
+
 ## Architecture
 
 - `src/core/lib/compressionUtils.ts` (150 lines) - Generic compression utilities
@@ -63,6 +88,8 @@ interface UniversalFountainGeneratorProps {
   title: string;
   description: string;
   noDataMessage: string;
+  settingsContent?: ReactNode; // extra controls, such as filters
+  autoStart?: boolean; // show the codes as soon as the data loads
 }
 ```
 

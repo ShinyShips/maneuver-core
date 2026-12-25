@@ -11,6 +11,7 @@ The Pit Assignments page is the shell-owned coordination view for distributing p
 - stores assignments per event in local storage
 - tracks completion by checking whether pit scouting entries already exist
 - refreshes team and completion status when the page regains focus
+- can share an event's assignments with scouts by QR code
 - can push assignment payloads to connected scouts over the peer-transfer channel
 
 ## Current assignment modes
@@ -43,6 +44,33 @@ pit_assignments_{eventKey}
 
 This keeps assignment planning local-first and resilient during an event.
 
+## Sharing assignments by QR code
+
+This works with no internet, and several scouts can scan the same screen.
+
+**Lead**
+
+1. Create the assignments on the Pit Assignments page.
+2. Select **Share by QR**. The code for that event starts playing right away.
+3. Leave it on screen until every scout has finished scanning.
+
+**Scout**
+
+1. Open **QR Data Transfer** and choose **Pit Assignments**.
+2. Select **Scan Fountain Codes** and point the camera at the lead's screen.
+3. If no scout is selected on the device, choose who is scouting. The list includes the names from the lead's assignments.
+4. If the device already has assignments for that event, choose what to do with them:
+   - **Replace** keeps only the lead's list.
+   - **Merge** adds the lead's list and keeps teams that aren't in it. For a team in both lists, the lead's version is used.
+   - **Cancel** changes nothing.
+5. The Pit Scouting page opens. Select **Assigned Teams** to see the list.
+
+Importing also makes the lead's event the active event on the scout's device. If none of the teams are assigned to that scout, the list shows every team.
+
+The lead's version includes whether each team is done. If a scout has finished a team and the lead's device doesn't have that pit report yet, replacing or merging shows the team as not done again. The pit report itself isn't changed.
+
+The code is in `src/core/lib/pitAssignmentTransfer.ts` (building and saving the data), `src/core/hooks/usePitAssignmentImport.ts` (the import steps) and `src/core/components/pit-assignments/PitAssignmentImportDialog.tsx` (the questions).
+
 ## Relationship to pit scouting
 
 The page is tightly linked to the Pit Scouting flow:
@@ -70,4 +98,5 @@ If data is imported after the page is already open, the page refreshes that stat
 
 - [PIT_SCOUTING.md](PIT_SCOUTING.md)
 - [SCOUT_MANAGEMENT.md](SCOUT_MANAGEMENT.md)
+- [QR_DATA_TRANSFER.md](QR_DATA_TRANSFER.md)
 - [PEER_TRANSFER.md](PEER_TRANSFER.md)

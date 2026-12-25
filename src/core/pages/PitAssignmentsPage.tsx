@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/core/components/animate-ui/radix/tabs";
 import { AlertCircle, Users, BarChart3 } from 'lucide-react';
 import { Alert, AlertDescription } from "@/core/components/ui/alert";
@@ -19,6 +20,7 @@ import type { PitAssignmentTransferPayload } from '@/core/lib/pitAssignmentTrans
 import { toast } from 'sonner';
 
 const PitAssignmentsPage: React.FC = () => {
+  const navigate = useNavigate();
   const { scoutsList } = useScoutManagement();
   const { connectedScouts, pushDataToAll } = useWebRTC();
   const [selectedEvent, setSelectedEvent] = useState<string>('');
@@ -371,6 +373,11 @@ const PitAssignmentsPage: React.FC = () => {
     ));
   };
 
+  const handleShareByQr = () => {
+    const params = new URLSearchParams({ type: 'pit-assignments', event: selectedEvent });
+    navigate(`/qr-transfer?${params}`);
+  };
+
   const handlePushAssignments = () => {
     if (!selectedEvent) {
       toast.error('No active event selected');
@@ -452,6 +459,7 @@ const PitAssignmentsPage: React.FC = () => {
             hasAssignments={hasAssignments}
             readyConnectedScoutsCount={readyConnectedScoutsCount}
             onPushAssignments={handlePushAssignments}
+            onShareByQr={handleShareByQr}
             onAssignmentModeChange={handleAssignmentModeChange}
             onAssignmentsGenerated={handleAssignmentsGenerated}
           />

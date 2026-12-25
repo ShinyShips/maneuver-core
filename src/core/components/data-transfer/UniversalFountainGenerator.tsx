@@ -64,6 +64,8 @@ export interface UniversalFountainGeneratorProps {
   description: string;
   noDataMessage: string;
   settingsContent?: ReactNode;
+  /** Show the codes as soon as the data loads, using the default settings. */
+  autoStart?: boolean;
 }
 
 type GenerationMode = 'normal' | 'stuck-simulation';
@@ -77,7 +79,8 @@ export const UniversalFountainGenerator = ({
   title,
   description,
   noDataMessage,
-  settingsContent
+  settingsContent,
+  autoStart = false
 }: UniversalFountainGeneratorProps) => {
   const [packets, setPackets] = useState<FountainPacket[]>([]);
   const [currentPacketIndex, setCurrentPacketIndex] = useState(0);
@@ -89,6 +92,7 @@ export const UniversalFountainGenerator = ({
   const [fountainProfile, setFountainProfile] = useState<FountainProfile>('fast');
   const packetDraftsRef = useRef<PacketDraft[]>([]);
   const generationSessionRef = useRef<FountainGenerationSession | null>(null);
+  const hasAutoStartedRef = useRef(false);
 
   // Speed presets
   const speedPresets = [
@@ -350,6 +354,14 @@ export const UniversalFountainGenerator = ({
       toast.success(`Generated ${generatedPackets.length} packets - cycling at ${selectedSpeed?.label}! (~${estimatedTime}s per cycle)`);
     }
   };
+
+  // Runs once, so "Stop & Generate New Packets" can still return to the settings.
+  useEffect(() => {
+    if (!autoStart || !data || hasAutoStartedRef.current) return;
+    hasAutoStartedRef.current = true;
+    generateFountainPackets();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStart, data]);
 
   const generateMorePackets = () => {
     const session = generationSessionRef.current;
