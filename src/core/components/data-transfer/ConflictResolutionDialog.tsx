@@ -8,7 +8,8 @@ import type { ConflictInfo } from '@/core/lib/scoutingDataUtils';
 
 interface ConflictResolutionDialogProps {
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  /** Leave this out if the user has to decide before the dialog closes. */
+  onOpenChange?: (open: boolean) => void;
   conflict: ConflictInfo | null;
   currentIndex: number;
   totalConflicts: number;
@@ -44,7 +45,7 @@ const ConflictResolutionDialog: React.FC<ConflictResolutionDialogProps> = ({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto" showCloseButton={Boolean(onOpenChange)}>
         {/* Processing Overlay */}
         {isProcessing && (
           <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-[100] flex items-center justify-center">

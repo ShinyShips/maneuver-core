@@ -6,7 +6,7 @@
  * Supports multiple data types with conflict resolution.
  */
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/core/components/ui/button";
 import { Separator } from "@/core/components/ui/separator";
@@ -98,45 +98,53 @@ const QRDataTransferPage = () => {
         handleBatchReviewDecision: handleBatchReviewDecisionBase
     } = useConflictResolution();
 
-    // Wrapper for conflict resolution
-    const handleConflictResolution = async (action: 'replace' | 'skip') => {
-        await handleConflictResolutionBase(action);
+    // Conflicting entries aren't saved until the user decides. The save waits for that, so the
+    // scanner only says "Received" once everything is settled.
+    const reviewRef = useRef<{ finish: () => void; fail: (error: unknown) => void } | null>(null);
 
-        // Check if all conflicts are resolved
-        if (currentConflictIndex >= currentConflicts.length - 1) {
-            // Go back to select mode after all conflicts resolved
-            setMode('select');
-        }
-    };
-
-    // Wrapper for batch resolve
-    const handleBatchResolve = async (action: 'replace' | 'skip') => {
-        await handleBatchResolveBase(action);
-        setMode('select');
-    };
-
-    // Wrapper for batch review decision
-    const handleBatchReviewDecision = async (decision: 'replace-all' | 'skip-all' | 'review-each') => {
-        const result = await handleBatchReviewDecisionBase(batchReviewEntries, pendingConflicts, decision);
-
-        if (!result.hasMoreConflicts) {
+    /** Runs one decision. It returns whether that was the last one. */
+    const decide = async (applyDecision: () => Promise<boolean>) => {
+        try {
+            if (!(await applyDecision())) return;
+            reviewRef.current?.finish();
+        } catch (error) {
             setShowBatchDialog(false);
+            setShowConflictDialog(false);
+            reviewRef.current?.fail(error);
+        }
+        reviewRef.current = null;
+    };
+
+    const handleConflictResolution = (action: 'replace' | 'skip') =>
+        decide(async () => {
+            const isLast = currentConflictIndex >= currentConflicts.length - 1;
+            await handleConflictResolutionBase(action);
+            return isLast;
+        });
+
+    const handleBatchResolve = (action: 'replace' | 'skip') =>
+        decide(async () => {
+            await handleBatchResolveBase(action);
+            return true;
+        });
+
+    const handleBatchReviewDecision = (decision: 'replace-all' | 'skip-all' | 'review-each') =>
+        decide(async () => {
+            const result = await handleBatchReviewDecisionBase(batchReviewEntries, pendingConflicts, decision);
+            setShowBatchDialog(false);
+            if (result.hasMoreConflicts) return false; // The individual conflict dialog is open now
+
             setBatchReviewEntries([]);
             setPendingConflicts([]);
-            setMode('select');
-        } else {
-            // Move to individual conflict dialog
-            setShowBatchDialog(false);
-        }
-    };
+            return true;
+        });
 
     // Save scouting data with conflict detection
     const saveScoutingDataWithConflicts = useCallback(async (data: unknown) => {
         const scoutingData = data as { entries?: ScoutingEntryBase[]; version?: string; exportedAt?: number };
 
         if (!scoutingData.entries || !Array.isArray(scoutingData.entries)) {
-            toast.error("Invalid scouting data format");
-            return;
+            throw new Error('Invalid scouting data format');
         }
 
         // Use smart-merge mode with conflict detection
@@ -149,23 +157,22 @@ const QRDataTransferPage = () => {
             'smart-merge'
         );
 
-        // Check if there are batch review entries first
         if (result.hasBatchReview && result.batchReviewEntries) {
             setBatchReviewEntries(result.batchReviewEntries);
             setPendingConflicts(result.conflicts || []);
             setShowBatchDialog(true);
-            return;
-        }
-
-        // Check if there are conflicts to resolve
-        if (result.hasConflicts && result.conflicts) {
+        } else if (result.hasConflicts && result.conflicts) {
             setCurrentConflicts(result.conflicts);
             setCurrentConflictIndex(0);
             setConflictResolutions(new Map());
             setShowConflictDialog(true);
+        } else {
             return;
         }
 
+        await new Promise<void>((finish, fail) => {
+            reviewRef.current = { finish, fail };
+        });
     }, [setCurrentConflicts, setCurrentConflictIndex, setConflictResolutions, setShowConflictDialog]);
 
     // Load scouting data for filter preview when relevant
@@ -449,30 +456,6 @@ const QRDataTransferPage = () => {
                     scoutProfiles?: { scouts?: unknown[]; predictions?: unknown[]; achievements?: unknown[] };
                 };
 
-                // Handle scouting entries with conflict detection
-                if (combinedData.entries && Array.isArray(combinedData.entries)) {
-                    // Use smart-merge for scouting data portion
-                    const result = await handleScoutingDataUpload(
-                        {
-                            entries: combinedData.entries,
-                            version: '3.0-maneuver-core',
-                            exportedAt: Date.now()
-                        },
-                        'smart-merge'
-                    );
-
-                    if (result.hasBatchReview && result.batchReviewEntries) {
-                        setBatchReviewEntries(result.batchReviewEntries);
-                        setPendingConflicts(result.conflicts || []);
-                        setShowBatchDialog(true);
-                    } else if (result.hasConflicts && result.conflicts) {
-                        setCurrentConflicts(result.conflicts);
-                        setCurrentConflictIndex(0);
-                        setConflictResolutions(new Map());
-                        setShowConflictDialog(true);
-                    }
-                }
-
                 // Scout profiles don't need conflict detection - just merge
                 if (combinedData.scoutProfiles?.scouts) {
                     for (const scout of combinedData.scoutProfiles.scouts) {
@@ -500,6 +483,11 @@ const QRDataTransferPage = () => {
                         achievementCount += 1;
                     }
                     console.log(`Imported ${achievementCount} combined achievements from QR`);
+                }
+
+                // Last, because this waits for the user if any entries conflict
+                if (combinedData.entries?.length) {
+                    await saveScoutingDataWithConflicts({ entries: combinedData.entries });
                 }
             },
             validateData: (data: unknown): boolean => {
@@ -637,7 +625,6 @@ const QRDataTransferPage = () => {
 
                 <ConflictResolutionDialog
                     open={showConflictDialog}
-                    onOpenChange={setShowConflictDialog}
                     conflict={currentConflicts[currentConflictIndex] || null}
                     currentIndex={currentConflictIndex}
                     totalConflicts={currentConflicts.length}
@@ -724,7 +711,6 @@ const QRDataTransferPage = () => {
 
             <ConflictResolutionDialog
                 open={showConflictDialog}
-                onOpenChange={setShowConflictDialog}
                 conflict={currentConflicts[currentConflictIndex] || null}
                 currentIndex={currentConflictIndex}
                 totalConflicts={currentConflicts.length}

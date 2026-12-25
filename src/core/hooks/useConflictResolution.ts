@@ -105,14 +105,13 @@ export const useConflictResolution = () => {
       }
       setConflictResolutions(newResolutions);
 
-      // Apply immediately
+      // Apply every decision, including the ones made one at a time before this
       let replaced = 0;
       let skipped = 0;
 
-      const remainingCount = currentConflicts.length - currentConflictIndex;
-      debugLog(`🔄 Batch ${action}ing ${remainingCount} conflicts...`);
+      debugLog(`🔄 Applying ${currentConflicts.length} conflict decisions...`);
 
-      for (let i = currentConflictIndex; i < currentConflicts.length; i++) {
+      for (let i = 0; i < currentConflicts.length; i++) {
         const conflict = currentConflicts[i];
         if (!conflict) continue; // Skip if undefined
         const conflictKey = getConflictKey(conflict);
@@ -126,10 +125,8 @@ export const useConflictResolution = () => {
         }
 
         // Log progress for large batches
-        if (i % 50 === 0 && i > currentConflictIndex) {
-          debugLog(
-            `📊 Progress: ${i - currentConflictIndex}/${remainingCount} conflicts processed`
-          );
+        if (i % 50 === 0 && i > 0) {
+          debugLog(`📊 Progress: ${i}/${currentConflicts.length} conflicts processed`);
         }
       }
 

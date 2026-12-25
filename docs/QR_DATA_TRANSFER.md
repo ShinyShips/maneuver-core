@@ -163,7 +163,7 @@ interface ReceivableData {
 }
 ```
 
-The scanner picks the entry in `accepts` that matches the first code. "Received" only appears after `saveData` finishes. If it throws, the scanner says the data couldn't be saved.
+The scanner picks the entry in `accepts` that matches the first code. "Received" only appears after `saveData` finishes, including any conflicts the user has to settle first. If it throws, the scanner says the data couldn't be saved.
 
 ### Usage Example
 
