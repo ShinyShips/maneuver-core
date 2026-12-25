@@ -56,8 +56,8 @@ This works with no internet, and several scouts can scan the same screen.
 
 **Scout**
 
-1. Open **QR Data Transfer** and choose **Pit Assignments**.
-2. Select **Scan Fountain Codes** and point the camera at the lead's screen.
+1. Open **QR Data Transfer** and select **Scan**.
+2. Point the camera at the lead's screen.
 3. If no scout is selected on the device, choose who is scouting. The list includes the names from the lead's assignments.
 4. If the device already has assignments for that event, choose what to do with them:
    - **Replace** keeps only the lead's list.

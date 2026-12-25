@@ -39,6 +39,8 @@ The data transfer system consists of:
 
 ## Data types
 
+The sender chooses what to send and selects **Send**, then **Start**. The receiver only selects **Scan**, because every code says what kind of data it holds.
+
 The QR Data Transfer page can send and receive:
 
 | Data type | What it sends |
@@ -49,6 +51,10 @@ The QR Data Transfer page can send and receive:
 | Pit Assignments | one event's pit assignments, from the lead to scouts |
 | Match Schedule | the loaded match schedule |
 | Scout Profiles | profiles, predictions and achievements |
+
+### Filters
+
+**Filter what to send** limits scouting data, pit reports and scout profiles. Changes apply right away, and the button always shows how much will be sent, such as "Sending 12 of 30 scouting entries".
 
 ### Pit assignments
 
@@ -140,20 +146,24 @@ import { compressScoutingData } from '@/game/compression';
 interface UniversalFountainScannerProps {
   onBack: () => void;
   onSwitchToGenerator?: () => void;
-  dataType: string;
-  expectedPacketType: string; // e.g., 'scouting_fountain_packet'
-  saveData: (data: unknown) => void | Promise<void>;
-  validateData: (data: unknown) => boolean;
-  getDataSummary: (data: unknown) => string;
-  decompressData?: (compressedData: Uint8Array) => unknown;
-  title: string;
-  description: string;
-  completionMessage: string;
-  onComplete?: () => void;
+  accepts: ReceivableData[]; // everything this scanner can receive
+  onComplete?: () => void; // "Done" on the last screen; onBack by default
   retryDelay?: number; // ms between camera checks, 50 by default
   onPacketRead?: (read: FountainPacketRead) => void; // used by the speed test
 }
+
+interface ReceivableData {
+  packetType: string; // "{dataType}_fountain_packet", using the sender's dataType
+  title: string;
+  completionMessage: string;
+  validateData: (data: unknown) => boolean;
+  saveData: (data: unknown) => void | Promise<void>;
+  getDataSummary: (data: unknown) => string;
+  decompressData?: (compressedData: Uint8Array) => unknown;
+}
 ```
+
+The scanner picks the entry in `accepts` that matches the first code. "Received" only appears after `saveData` finishes. If it throws, the scanner says the data couldn't be saved.
 
 ### Usage Example
 
@@ -178,14 +188,16 @@ function MyFountainScanner() {
     <UniversalFountainScanner
       onBack={() => navigate('/')}
       onSwitchToGenerator={() => setMode('generate')}
-      dataType="my-data"
-      expectedPacketType="my-data_fountain_packet"
-      saveData={saveMyData}
-      validateData={validateMyData}
-      getDataSummary={getDataSummary}
-      title="Scan My Data QR Codes"
-      description="Point your camera at the QR codes to receive data"
-      completionMessage="Data has been successfully reconstructed and saved"
+      accepts={[
+        {
+          packetType: 'my-data_fountain_packet',
+          title: 'My Data',
+          completionMessage: 'My data was imported.',
+          saveData: saveMyData,
+          validateData: validateMyData,
+          getDataSummary,
+        },
+      ]}
     />
   );
 }
@@ -292,7 +304,7 @@ The sender never repeats a code. It keeps making new ones until it is stopped, s
 
 Both are in `src/core/lib/fountainSolver.ts`. The progress bar shows how much of the data the scanned codes cover, so 100% always means finished.
 
-If the sender stops and sends the same data again, the receiver carries on. If the data is different, the receiver asks for **Reset Scanner** first, so two transfers are never mixed.
+If the sender stops and sends the same data again, the receiver carries on. If the data is different, the receiver asks for **Start Over** first, so two transfers are never mixed.
 
 ### Performance Optimizations
 
@@ -329,15 +341,6 @@ Compare transfer time first. A faster playback speed isn't better if it misses t
 
 ## Testing
 
-### Testing Data Size Requirements
-
-```typescript
-const MIN_FOUNTAIN_SIZE_COMPRESSED = 50; // bytes
-const MIN_FOUNTAIN_SIZE_UNCOMPRESSED = 100; // bytes
-```
-
-Data must meet minimum size requirements for fountain code generation.
-
 ### Testing Strategy
 
 1. **Unit Tests**: Test compression/decompression utilities
@@ -349,13 +352,13 @@ Data must meet minimum size requirements for fountain code generation.
 ### Test Data Generation
 
 ```typescript
-// Generate test data that meets size requirements
+// Generate test data
 const testData = {
   entries: Array.from({ length: 10 }, (_, i) => ({
     id: `test-${i}`,
     field1: `value-${i}`,
     field2: Math.random() * 100,
-    // ... more fields to meet size requirement
+    // ... more fields
   }))
 };
 ```

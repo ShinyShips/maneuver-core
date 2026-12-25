@@ -29,7 +29,7 @@ async function getCodes(count: number): Promise<string[]> {
   click('10 codes');
   click('Send Test Codes');
   await act(async () => undefined);
-  click('Generate & Start Auto-Cycling');
+  click('Start');
   const codes = [qr.shown];
   while (codes.length < count) {
     wait(250);
@@ -63,7 +63,7 @@ it('measures each attempt on its own after a reset', async () => {
   wait(60_000);
   expect(measured('Codes read')).toMatch(/^4,/);
 
-  click('Reset Scanner');
+  click('Start Over');
   await scan(codes.slice(0, 5));
   wait(1000);
   expect(measured('Codes read')).toMatch(/^5,/);

@@ -2,7 +2,11 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBenchmarkDataset } from '@/core/lib/qrBenchmark';
 import { UniversalFountainGenerator } from './UniversalFountainGenerator';
-import { UniversalFountainScanner, type UniversalFountainScannerProps } from './UniversalFountainScanner';
+import {
+  UniversalFountainScanner,
+  type ReceivableData,
+  type UniversalFountainScannerProps,
+} from './UniversalFountainScanner';
 
 const qr = vi.hoisted(() => ({
   shown: '',
@@ -43,8 +47,8 @@ async function startSending(data: unknown = dataset, dataType = 'test') {
 }
 
 /** Sends the data and returns the first codes that were shown. */
-async function getCodes(count: number, data: unknown = dataset): Promise<string[]> {
-  await startSending(data);
+async function getCodes(count: number, data: unknown = dataset, dataType = 'test'): Promise<string[]> {
+  await startSending(data, dataType);
   const codes = [qr.shown];
   while (codes.length < count) {
     wait(250);
@@ -54,21 +58,21 @@ async function getCodes(count: number, data: unknown = dataset): Promise<string[
   return codes;
 }
 
-function startScanning(props: Partial<UniversalFountainScannerProps> = {}) {
-  render(
-    <UniversalFountainScanner
-      onBack={() => undefined}
-      dataType="test"
-      expectedPacketType="test_fountain_packet"
-      saveData={() => undefined}
-      validateData={() => true}
-      getDataSummary={() => ''}
-      title="Test"
-      description="Test"
-      completionMessage=""
-      {...props}
-    />
-  );
+const receivable = (overrides: Partial<ReceivableData> = {}): ReceivableData => ({
+  packetType: 'test_fountain_packet',
+  title: 'Test data',
+  completionMessage: 'Imported',
+  validateData: () => true,
+  saveData: () => undefined,
+  getDataSummary: () => 'Summary',
+  ...overrides,
+});
+
+function startScanning(
+  accepts: ReceivableData[] = [receivable()],
+  props: Partial<UniversalFountainScannerProps> = {}
+) {
+  render(<UniversalFountainScanner onBack={() => undefined} accepts={accepts} {...props} />);
 }
 
 async function scan(codes: string[]) {
@@ -142,8 +146,49 @@ describe('sender', () => {
     const last = qr.shown;
     wait(2000);
     expect(qr.shown).toBe(last);
-    click('Generate & Start Auto-Cycling');
+    click('Start');
     expect(shown().i).toBe(0);
+  });
+});
+
+describe('settings', () => {
+  it('never sends old data while a change is loading', async () => {
+    const changed = createBenchmarkDataset(25);
+    let finishLoading: (data: unknown) => void = () => undefined;
+    const sender = (loadData: () => unknown) => (
+      <UniversalFountainGenerator
+        onBack={() => undefined}
+        dataType="test"
+        loadData={loadData}
+        title="Test"
+        description="Test"
+        noDataMessage="Nothing to send"
+      />
+    );
+    const loadOld = () => dataset;
+    const loadChanged = () => new Promise(resolve => (finishLoading = resolve));
+    const view = render(sender(loadOld));
+    await act(async () => undefined);
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled();
+
+    view.rerender(sender(loadChanged));
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled();
+    await act(async () => finishLoading(changed));
+    expect(screen.getByText(/Takes about 2\d codes/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled();
+  });
+
+  it('explains when there is nothing to send, and sends very small data', async () => {
+    await startSending(null);
+    expect(screen.getByText('None')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled();
+    cleanup();
+
+    const [code = ''] = await getCodes(1, { a: 1 });
+    const saveData = vi.fn();
+    startScanning([receivable({ saveData })]);
+    await scan([code]);
+    expect(saveData).toHaveBeenCalledWith({ a: 1 });
   });
 });
 
@@ -152,7 +197,7 @@ describe('scanner', () => {
     const data = createBenchmarkDataset(25);
     const codes = await getCodes(45, data);
     const saveData = vi.fn();
-    startScanning({ saveData });
+    startScanning([receivable({ saveData })]);
 
     await scan(codes.slice(0, 10));
     await scan(codes.slice(16));
@@ -163,14 +208,14 @@ describe('scanner', () => {
   it('counts every code, even with no gap between them', async () => {
     const codes = await getCodes(5);
     const onPacketRead = vi.fn();
-    startScanning({ onPacketRead });
+    startScanning([receivable()], { onPacketRead });
     await scan([...codes, codes[0] ?? '']);
 
     expect(onPacketRead.mock.calls.map(([read]) => [read.packetId, read.isUseful])).toEqual([
       [0, true], [1, true], [2, true], [3, true], [4, true], [0, false],
     ]);
     const { sourceBlocks } = onPacketRead.mock.calls[0]![0];
-    expect(screen.getAllByText(`${((5 / sourceBlocks) * 100).toFixed(1)}%`)).not.toHaveLength(0);
+    expect(screen.getByText(`${Math.floor((5 / sourceBlocks) * 100)}%`)).toBeInTheDocument();
 
     // Changed settings would restart the camera loop, so they must survive re-renders.
     const [first] = qr.scanner;
@@ -186,7 +231,7 @@ describe('scanner', () => {
     const before = await getCodes(5);
     const after = await getCodes(20);
     const saveData = vi.fn();
-    startScanning({ saveData });
+    startScanning([receivable({ saveData })]);
     await scan([...before, ...after]);
     expect(saveData).toHaveBeenCalledWith(dataset);
   });
@@ -197,12 +242,56 @@ describe('scanner', () => {
     const second = await getCodes(40, other);
     const saveData = vi.fn();
     const onPacketRead = vi.fn();
-    startScanning({ saveData, onPacketRead });
+    startScanning([receivable({ saveData })], { onPacketRead });
 
     await scan([...first, ...second]);
     expect(onPacketRead).toHaveBeenCalledTimes(5);
-    click('Reset Scanner');
+    click('Start Over');
     await scan(second);
     expect(saveData).toHaveBeenCalledWith(other);
+  });
+
+  it('works out the kind of data from the codes', async () => {
+    const codes = await getCodes(20, dataset, 'other');
+    const saveTest = vi.fn();
+    const saveOther = vi.fn();
+    startScanning([
+      receivable({ saveData: saveTest }),
+      receivable({ packetType: 'other_fountain_packet', title: 'Other data', saveData: saveOther }),
+    ]);
+    await scan(codes.slice(0, 1));
+    expect(screen.getByText('Other data')).toBeInTheDocument();
+    await scan(codes.slice(1));
+    expect(saveOther).toHaveBeenCalledWith(dataset);
+    expect(saveTest).not.toHaveBeenCalled();
+  });
+
+  it('only says Received once the data is saved', async () => {
+    const codes = await getCodes(20);
+    let finishSaving: () => void = () => undefined;
+    startScanning([
+      receivable({ saveData: () => new Promise<void>(resolve => (finishSaving = resolve)) }),
+    ]);
+    // The last code waits for the save, so this doesn't wait for it to finish.
+    for (const rawValue of codes) {
+      act(() => void qr.scanner.at(-1)!.onScan([{ rawValue }]));
+    }
+    expect(screen.getByRole('status')).toHaveTextContent('Saving...');
+    expect(screen.queryByText('Received')).not.toBeInTheDocument();
+    await act(async () => finishSaving());
+    expect(screen.getByText('Received')).toBeInTheDocument();
+  });
+
+  it('says so when the data cannot be saved, and can start over', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const codes = await getCodes(20);
+    const saveData = vi.fn().mockRejectedValueOnce(new Error('disk full'));
+    startScanning([receivable({ saveData })]);
+    await scan(codes);
+    expect(screen.getByRole('status')).toHaveTextContent("couldn't be saved");
+
+    click('Start Over');
+    await scan(codes);
+    expect(screen.getByText('Received')).toBeInTheDocument();
   });
 });

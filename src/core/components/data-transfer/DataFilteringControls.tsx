@@ -46,7 +46,8 @@ interface DataFilteringControlsProps {
     data?: ScoutingDataCollection;
     filters: DataFilters;
     onFiltersChange: (filters: DataFilters) => void;
-    onApplyFilters: () => void;
+    /** Not needed when the button is hidden, because changes take effect right away. */
+    onApplyFilters?: () => void;
     useCompression?: boolean;
     filteredData?: ScoutingDataCollection | null;
     hideQRStats?: boolean;

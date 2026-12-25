@@ -67,8 +67,8 @@ test.describe('framework shell heavy lane', () => {
     await loadBrowserFixture(page, 'persistedOfflineDataFixture');
     await page.goto('/qr-transfer');
 
-    await page.getByRole('button', { name: 'Generate Fountain Codes' }).click();
-    await page.getByRole('button', { name: 'Generate & Start Auto-Cycling' }).click();
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    await page.getByRole('button', { name: 'Start', exact: true }).click();
 
     await expect(page.getByText(/Showing code #\d+/)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Stop Sending' })).toBeVisible();

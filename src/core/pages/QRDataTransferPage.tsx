@@ -10,10 +10,11 @@ import { useState, useCallback, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@/core/components/ui/button";
 import { Separator } from "@/core/components/ui/separator";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/core/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/core/components/ui/collapsible";
+import { Label } from "@/core/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/core/components/ui/select";
 import { UniversalFountainGenerator } from "@/core/components/data-transfer/UniversalFountainGenerator";
-import { UniversalFountainScanner } from "@/core/components/data-transfer/UniversalFountainScanner";
+import { UniversalFountainScanner, type ReceivableData } from "@/core/components/data-transfer/UniversalFountainScanner";
 import { DataFilteringControls } from "@/core/components/data-transfer/DataFilteringControls";
 import { exportScoutingData } from "@/core/db/database";
 import { loadPitScoutingData } from "@/core/lib/pitScoutingUtils";
@@ -28,6 +29,7 @@ import {
     extractTeamNumbers,
     filterPitScoutingEntries,
     filterScoutProfilePayload,
+    validateFilters,
     type DataFilters,
     type ScoutingDataCollection
 } from "@/core/lib/dataFiltering";
@@ -46,20 +48,15 @@ import {
     getPitAssignmentShareEventKey,
     isPitAssignmentTransferPayload
 } from "@/core/lib/pitAssignmentTransfer";
+import { ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 
 type DataType = 'scouting' | 'match' | 'scout' | 'combined' | 'pit-scouting' | 'pit-assignments';
 
-interface DataTypeConfig {
+interface DataTypeConfig extends ReceivableData {
     loadData: () => Promise<unknown>;
-    saveData: (data: unknown) => Promise<void>;
-    validateData: (data: unknown) => boolean;
-    getDataSummary: (data: unknown) => string;
-    title: string;
     description: string;
     noDataMessage: string;
-    completionMessage: string;
-    expectedPacketType: string;
 }
 
 const QRDataTransferPage = () => {
@@ -70,7 +67,6 @@ const QRDataTransferPage = () => {
     const [mode, setMode] = useState<'select' | 'generate' | 'scan'>(linkedPitEventKey ? 'generate' : 'select');
     const [dataType, setDataType] = useState<DataType>(linkedPitEventKey ? 'pit-assignments' : 'scouting');
     const [filters, setFilters] = useState<DataFilters>(createDefaultFilters());
-    const [appliedFilters, setAppliedFilters] = useState<DataFilters>(createDefaultFilters());
     const [filterPreviewData, setFilterPreviewData] = useState<ScoutingDataCollection | null>(null);
     const [pitFilterPreviewData, setPitFilterPreviewData] = useState<Awaited<ReturnType<typeof loadPitScoutingData>> | null>(null);
     const [allScoutNames, setAllScoutNames] = useState<string[]>([]);
@@ -170,8 +166,6 @@ const QRDataTransferPage = () => {
             return;
         }
 
-        // No conflicts - success, go back to select
-        setMode('select');
     }, [setCurrentConflicts, setCurrentConflictIndex, setConflictResolutions, setShowConflictDialog]);
 
     // Load scouting data for filter preview when relevant
@@ -258,19 +252,14 @@ const QRDataTransferPage = () => {
         };
     }, [dataType]);
 
-    const handleApplyFilters = useCallback(() => {
-        setAppliedFilters(filters);
-        toast.success('Filters applied to QR generation');
-    }, [filters]);
-
     const pitAssignmentEventKey = linkedPitEventKey || getPitAssignmentShareEventKey();
 
     // Configuration for each data type
     const dataTypeConfigs: Record<DataType, DataTypeConfig> = {
         'scouting': {
             loadData: async () => {
-                const scoutingData = await exportScoutingData();
-                return applyFilters(scoutingData, appliedFilters);
+                const scoutingData = applyFilters(await exportScoutingData(), filters);
+                return scoutingData.entries.length > 0 ? scoutingData : null;
             },
             saveData: saveScoutingDataWithConflicts,
             validateData: (data: unknown): boolean => {
@@ -285,12 +274,13 @@ const QRDataTransferPage = () => {
             description: 'Transfer match scouting data between devices',
             noDataMessage: 'No scouting data found. Scout some matches first!',
             completionMessage: 'Scouting data imported successfully!',
-            expectedPacketType: 'scouting_fountain_packet'
+            packetType: 'scouting_fountain_packet'
         },
         'pit-scouting': {
             loadData: async () => {
                 const data = await loadPitScoutingData();
-                const filteredEntries = filterPitScoutingEntries(data.entries, appliedFilters);
+                const filteredEntries = filterPitScoutingEntries(data.entries, filters);
+                if (filteredEntries.length === 0) return null;
                 // Strip images for QR transfer to keep payload small
                 const textOnlyEntries = filteredEntries.map(entry => {
                     // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -323,7 +313,7 @@ const QRDataTransferPage = () => {
             description: 'Transfer pit scouting data (text only, no images)',
             noDataMessage: 'No pit scouting data found. Complete some pit scouting first!',
             completionMessage: 'Pit scouting data imported successfully!',
-            expectedPacketType: 'pit-scouting_fountain_packet'
+            packetType: 'pit-scouting_fountain_packet'
         },
         'pit-assignments': {
             loadData: async () => {
@@ -348,13 +338,13 @@ const QRDataTransferPage = () => {
                 ? `No pit assignments found for ${pitAssignmentEventKey}. Create them on the Pit Assignments page first!`
                 : 'No pit assignments found. Create them on the Pit Assignments page first!',
             completionMessage: 'Pit assignments received!',
-            expectedPacketType: 'pit-assignments_fountain_packet'
+            packetType: 'pit-assignments_fountain_packet'
         },
         'match': {
             loadData: async () => {
                 const matchDataStr = localStorage.getItem('matchData');
                 const matches = matchDataStr ? JSON.parse(matchDataStr) : [];
-                return { matches };
+                return matches.length > 0 ? { matches } : null;
             },
             saveData: async (data: unknown) => {
                 const matchData = data as { matches?: unknown[] };
@@ -375,14 +365,15 @@ const QRDataTransferPage = () => {
             description: 'Transfer match schedule data between devices',
             noDataMessage: 'No match data found. Load a schedule first!',
             completionMessage: 'Match schedule imported successfully!',
-            expectedPacketType: 'match_fountain_packet'
+            packetType: 'match_fountain_packet'
         },
         'scout': {
             loadData: async () => {
                 const scouts = await gamificationDB.scouts.toArray();
                 const predictions = await gamificationDB.predictions.toArray();
                 const achievements = await gamificationDB.scoutAchievements.toArray();
-                return filterScoutProfilePayload({ scouts, predictions, achievements }, appliedFilters);
+                const profiles = filterScoutProfilePayload({ scouts, predictions, achievements }, filters);
+                return profiles.scouts.length > 0 ? profiles : null;
             },
             saveData: async (data: unknown) => {
                 const profileData = data as { scouts?: unknown[]; predictions?: unknown[]; achievements?: unknown[] };
@@ -429,7 +420,7 @@ const QRDataTransferPage = () => {
             description: 'Transfer scout profiles and achievements',
             noDataMessage: 'No scout profiles found. Create some scout profiles first!',
             completionMessage: 'Scout profiles imported successfully!',
-            expectedPacketType: 'scout_fountain_packet'
+            packetType: 'scout_fountain_packet'
         },
         'combined': {
             loadData: async () => {
@@ -438,8 +429,10 @@ const QRDataTransferPage = () => {
                 const predictions = await gamificationDB.predictions.toArray();
                 const achievements = await gamificationDB.scoutAchievements.toArray();
 
-                const filteredScoutingData = applyFilters(scoutingData, appliedFilters);
-                const filteredScoutProfiles = filterScoutProfilePayload({ scouts, predictions, achievements }, appliedFilters);
+                const filteredScoutingData = applyFilters(scoutingData, filters);
+                const filteredScoutProfiles = filterScoutProfilePayload({ scouts, predictions, achievements }, filters);
+
+                if (filteredScoutingData.entries.length === 0 && filteredScoutProfiles.scouts.length === 0) return null;
 
                 return {
                     entries: filteredScoutingData.entries,
@@ -526,25 +519,55 @@ const QRDataTransferPage = () => {
             description: 'Transfer scouting data and scout profiles together',
             noDataMessage: 'No data found. Scout some matches or create profiles first!',
             completionMessage: 'Combined data imported successfully!',
-            expectedPacketType: 'combined_fountain_packet'
+            packetType: 'combined_fountain_packet'
         }
     };
 
     const config = dataTypeConfigs[dataType];
     const isSharingLinkedEvent = Boolean(linkedPitEventKey) && dataType === 'pit-assignments';
     const supportsFilters = dataType === 'scouting' || dataType === 'combined' || dataType === 'pit-scouting' || dataType === 'scout';
-    const pitFilterSummary = pitFilterPreviewData
-        ? `Available data: ${filterPitScoutingEntries(pitFilterPreviewData.entries, filters).length} pit entries`
-        : undefined;
-    const scoutFilterSummary = dataType === 'scout' || dataType === 'combined'
-        ? `Available data: ${filters.scouts.includeAll ? allScoutNames.length : filters.scouts.selectedScouts.length} ${(filters.scouts.includeAll ? allScoutNames.length : filters.scouts.selectedScouts.length) === 1 ? 'scout' : 'scouts'}`
-        : undefined;
 
-    // Memoize loadData to prevent unnecessary re-renders
-    const loadData = useCallback(() => config.loadData(), [config]);
-    const saveData = useCallback((data: unknown) => config.saveData(data), [config]);
-    const validateData = useCallback((data: unknown) => config.validateData(data), [config]);
-    const getDataSummary = useCallback((data: unknown) => config.getDataSummary(data), [config]);
+    // What will be sent, so it's clear even while the filters are folded away.
+    const describeCount = (selected: number, total: number, noun: string) =>
+        selected === total ? `all ${total} ${noun}` : `${selected} of ${total} ${noun}`;
+    const sendingParts: string[] = [];
+    if (filterPreviewData) {
+        sendingParts.push(describeCount(
+            applyFilters(filterPreviewData, filters).entries.length,
+            filterPreviewData.entries.length,
+            'scouting entries'
+        ));
+    }
+    if (pitFilterPreviewData) {
+        sendingParts.push(describeCount(
+            filterPitScoutingEntries(pitFilterPreviewData.entries, filters).length,
+            pitFilterPreviewData.entries.length,
+            'pit reports'
+        ));
+    }
+    if (dataType === 'scout' || dataType === 'combined') {
+        sendingParts.push(describeCount(
+            filters.scouts.includeAll || filters.scouts.selectedScouts.length === 0
+                ? allScoutNames.length
+                : filters.scouts.selectedScouts.length,
+            allScoutNames.length,
+            'scouts'
+        ));
+    }
+    const hasDataToFilter = Boolean(
+        filterPreviewData?.entries.length || pitFilterPreviewData?.entries.length || allScoutNames.length
+    );
+    const filterError = supportsFilters ? validateFilters(filters).error : undefined;
+    const noDataMessage = filterError
+        ?? (supportsFilters && hasDataToFilter ? 'Nothing matches the filters.' : config.noDataMessage);
+
+    // A new function here makes the sender prepare the data again, so it only changes with the
+    // things that affect what is sent.
+    const loadData = useCallback(
+        async () => (filterError ? null : config.loadData()),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [dataType, filters, filterError, pitAssignmentEventKey]
+    );
 
     if (mode === 'generate') {
         return (
@@ -556,35 +579,42 @@ const QRDataTransferPage = () => {
                 loadData={loadData}
                 title={config.title}
                 description={config.description}
-                noDataMessage={config.noDataMessage}
+                noDataMessage={noDataMessage}
                 settingsContent={
-                    supportsFilters ? (
-                        <div className="space-y-3">
-                            <div>
-                                <p className="text-sm font-medium">Filter Data for Generation (Optional)</p>
-                                <p className="text-xs text-muted-foreground">
-                                    These filters are applied when generating QR fountain codes.
-                                </p>
-                            </div>
-                            <DataFilteringControls
-                                data={(dataType === 'scouting' || dataType === 'combined') ? filterPreviewData || undefined : undefined}
-                                filters={filters}
-                                onFiltersChange={setFilters}
-                                onApplyFilters={handleApplyFilters}
-                                showMatchRange={dataType === 'scouting' || dataType === 'combined'}
-                                showEventFilter={dataType !== 'scout'}
-                                showTeamFilter={dataType === 'scouting' || dataType === 'combined' || dataType === 'pit-scouting'}
-                                showScoutFilter={dataType === 'scout' || dataType === 'combined'}
-                                availableEvents={dataType === 'pit-scouting' && pitFilterPreviewData
-                                    ? extractEventKeys({ entries: pitFilterPreviewData.entries as never[], exportedAt: Date.now(), version: '1.0' })
-                                    : undefined}
-                                availableTeams={dataType === 'pit-scouting' && pitFilterPreviewData
-                                    ? extractTeamNumbers({ entries: pitFilterPreviewData.entries as never[], exportedAt: Date.now(), version: '1.0' })
-                                    : undefined}
-                                availableScouts={dataType === 'scout' || dataType === 'combined' ? allScoutNames : undefined}
-                                summaryOverride={dataType === 'pit-scouting' ? pitFilterSummary : dataType === 'scout' ? scoutFilterSummary : undefined}
-                            />
-                        </div>
+                    supportsFilters && hasDataToFilter ? (
+                        <Collapsible>
+                            <CollapsibleTrigger asChild>
+                                <Button variant="outline" className="group w-full h-auto justify-between text-left whitespace-normal">
+                                    <span>
+                                        <span className="block">Filter what to send</span>
+                                        <span className="block text-xs text-muted-foreground">
+                                            Sending {sendingParts.join(' and ')}
+                                        </span>
+                                    </span>
+                                    <ChevronDown className="h-4 w-4 shrink-0 transition-transform group-data-[state=open]:rotate-180" />
+                                </Button>
+                            </CollapsibleTrigger>
+                            <CollapsibleContent className="pt-4">
+                                <DataFilteringControls
+                                    data={(dataType === 'scouting' || dataType === 'combined') ? filterPreviewData || undefined : undefined}
+                                    filters={filters}
+                                    onFiltersChange={setFilters}
+                                    hideApplyButton
+                                    hideQRStats
+                                    showMatchRange={dataType === 'scouting' || dataType === 'combined'}
+                                    showEventFilter={dataType !== 'scout'}
+                                    showTeamFilter={dataType === 'scouting' || dataType === 'combined' || dataType === 'pit-scouting'}
+                                    showScoutFilter={dataType === 'scout' || dataType === 'combined'}
+                                    availableEvents={dataType === 'pit-scouting' && pitFilterPreviewData
+                                        ? extractEventKeys({ entries: pitFilterPreviewData.entries as never[], exportedAt: Date.now(), version: '1.0' })
+                                        : undefined}
+                                    availableTeams={dataType === 'pit-scouting' && pitFilterPreviewData
+                                        ? extractTeamNumbers({ entries: pitFilterPreviewData.entries as never[], exportedAt: Date.now(), version: '1.0' })
+                                        : undefined}
+                                    availableScouts={dataType === 'scout' || dataType === 'combined' ? allScoutNames : undefined}
+                                />
+                            </CollapsibleContent>
+                        </Collapsible>
                     ) : undefined
                 }
             />
@@ -597,14 +627,7 @@ const QRDataTransferPage = () => {
                 <UniversalFountainScanner
                     onBack={() => setMode('select')}
                     onSwitchToGenerator={() => setMode('generate')}
-                    dataType={dataType}
-                    expectedPacketType={config.expectedPacketType}
-                    saveData={saveData}
-                    validateData={validateData}
-                    getDataSummary={getDataSummary}
-                    title={config.title}
-                    description={config.description}
-                    completionMessage={config.completionMessage}
+                    accepts={Object.values(dataTypeConfigs)}
                 />
 
                 {/* Conflict Resolution Dialogs */}
@@ -635,63 +658,55 @@ const QRDataTransferPage = () => {
                 <div className="flex flex-col items-start gap-4 max-w-md w-full">
                     <h1 className="text-2xl font-bold">QR Data Transfer</h1>
                     <p className="text-muted-foreground">
-                        Transfer large data files using fountain codes. Scan packets in any order until reconstruction is complete. Note: Pit scouting transfers include text data only - use JSON transfer for images.
+                        One device shows QR codes and the other scans them. No internet needed.
                     </p>
 
-                    {/* Data Type Selection */}
-                    <Card className="w-full">
-                        <CardHeader>
-                            <CardTitle className="text-lg">Select Data Type</CardTitle>
-                            <CardDescription>
-                                Choose what type of data you want to transfer
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            <Select value={dataType} onValueChange={(value: DataType) => setDataType(value)}>
-                                <SelectTrigger className="w-full">
-                                    <SelectValue placeholder="Select data type" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="combined">Combined (Scouting + Profiles)</SelectItem>
-                                    <SelectItem value="scouting">Scouting Data</SelectItem>
-                                    <SelectItem value="pit-scouting">Pit Scouting Data (no images)</SelectItem>
-                                    <SelectItem value="pit-assignments">Pit Assignments</SelectItem>
-                                    <SelectItem value="match">Match Schedule Data</SelectItem>
-                                    <SelectItem value="scout">Scout Profiles</SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </CardContent>
-                    </Card>
+                    <div className="space-y-2 w-full">
+                        <Label htmlFor="qr-data-type">What to send</Label>
+                        <Select value={dataType} onValueChange={(value: DataType) => setDataType(value)}>
+                            <SelectTrigger id="qr-data-type" className="w-full">
+                                <SelectValue placeholder="Choose what to send" />
+                            </SelectTrigger>
+                            <SelectContent>
+                                <SelectItem value="combined">Combined (Scouting + Profiles)</SelectItem>
+                                <SelectItem value="scouting">Scouting Data</SelectItem>
+                                <SelectItem value="pit-scouting">Pit Scouting Data</SelectItem>
+                                <SelectItem value="pit-assignments">Pit Assignments</SelectItem>
+                                <SelectItem value="match">Match Schedule Data</SelectItem>
+                                <SelectItem value="scout">Scout Profiles</SelectItem>
+                            </SelectContent>
+                        </Select>
+                        {dataType === 'pit-scouting' && (
+                            <p className="text-sm text-muted-foreground">
+                                Robot photos aren't included. Use JSON transfer to send those.
+                            </p>
+                        )}
+                    </div>
 
-                    <div className="flex flex-col gap-4 w-full">
-                        <Button
-                            onClick={() => setMode('generate')}
-                            className="w-full h-16 text-xl"
-                        >
-                            Generate Fountain Codes
-                        </Button>
+                    <Button
+                        onClick={() => setMode('generate')}
+                        className="w-full h-16 text-xl"
+                    >
+                        Send
+                    </Button>
 
-                        <div className="flex items-center gap-4">
-                            <Separator className="flex-1" />
-                            <span className="text-sm text-muted-foreground">OR</span>
-                            <Separator className="flex-1" />
-                        </div>
+                    <div className="flex items-center gap-4 w-full">
+                        <Separator className="flex-1" />
+                        <span className="text-sm text-muted-foreground">OR</span>
+                        <Separator className="flex-1" />
+                    </div>
 
+                    <div className="space-y-2 w-full">
                         <Button
                             onClick={() => setMode('scan')}
                             variant="outline"
                             className="w-full h-16 text-xl"
                         >
-                            Scan Fountain Codes
+                            Scan
                         </Button>
-                    </div>
-
-                    <div className="text-xs text-muted-foreground text-start space-y-1">
-                        <p>• Codes can be scanned in any order</p>
-                        <p>• No need to receive all codes</p>
-                        <p>• Automatic reconstruction when enough data is received</p>
-                        <p>• Smart merge with conflict detection for scouting data</p>
-                        <p>• Use JSON or Wifi Data Transfer for robot photos</p>
+                        <p className="text-sm text-center text-muted-foreground">
+                            Works for every kind of data.
+                        </p>
                     </div>
                 </div>
             </div>

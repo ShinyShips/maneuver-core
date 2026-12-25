@@ -113,15 +113,16 @@ function ReceiveTest({
     <>
       <UniversalFountainScanner
         onBack={onBack}
-        dataType={DATA_TYPE}
-        expectedPacketType={`${DATA_TYPE}_fountain_packet`}
-        saveData={handleData}
-        validateData={() => true}
-        getDataSummary={() => 'Speed test data'}
-        title="QR Speed Test"
-        description="Scan the codes from the sending device"
-        completionMessage="Speed test finished. No data was saved."
-        onComplete={onBack}
+        accepts={[
+          {
+            packetType: `${DATA_TYPE}_fountain_packet`,
+            title: 'QR Speed Test',
+            completionMessage: 'Speed test finished. No data was saved.',
+            validateData: () => true,
+            saveData: handleData,
+            getDataSummary: () => 'Speed test data',
+          },
+        ]}
         retryDelay={retryDelay}
         onPacketRead={handleRead}
       />

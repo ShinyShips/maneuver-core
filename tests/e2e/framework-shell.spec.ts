@@ -16,7 +16,7 @@ test.describe('framework shell', () => {
     await page.goto('/qr-transfer');
 
     await expect(page.getByRole('heading', { name: 'QR Data Transfer' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Generate Fountain Codes' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
     await page.goto('/');
   });
 

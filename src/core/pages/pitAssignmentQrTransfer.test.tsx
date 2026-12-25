@@ -83,10 +83,11 @@ async function receive(codes: string[], localStorageState: Record<string, string
   const user = userEvent.setup();
   const scout = await renderFrameworkShell({
     fixture: { localStorage: localStorageState },
-    initialEntries: ['/qr-transfer?type=pit-assignments&event=scan'],
+    initialEntries: ['/qr-transfer'],
     online: false,
   });
-  await user.click(await screen.findByRole('button', { name: 'Switch to Scanner' }));
+  // The scout doesn't choose a data type. The codes say what they are.
+  await user.click(await screen.findByRole('button', { name: 'Scan' }));
   await screen.findByTestId('camera');
 
   for (const rawValue of codes) {
