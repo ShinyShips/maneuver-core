@@ -373,6 +373,25 @@ describe('robot photos', () => {
     expect(await b.report()).toMatchObject({ robotPhoto: await sharePhoto('photo') });
   });
 
+  it('missing from one team space are still downloaded from another', async () => {
+    const data = await sharePhoto('photo');
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data));
+    const photoId = [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2, '0')).join('');
+    const send = () => a.save(report({ robotPhotoId: photoId }));
+    await send();
+    await a.sync();
+    await b.syncWithPhotos();
+    expect(await b.report()).toMatchObject({ pendingPhotoId: photoId });
+
+    await useNewTeamSpace('Another team');
+    a = await new Device('A2').join();
+    b = await new Device('B2').join();
+    await a.save(report({ robotPhoto: 'photo' }));
+    await a.syncWithPhotos();
+    await b.syncWithPhotos();
+    expect(await b.report()).toMatchObject({ robotPhoto: data });
+  });
+
   it('of reports from another team space are never shared', async () => {
     await a.save(report({ robotPhoto: 'photo' }));
     await a.sync();

@@ -11,8 +11,8 @@ import type { JoinedDatasetClient } from './types';
 
 type PreparePhoto = (photo: string) => Promise<string>;
 
-/** Photos the team doesn't have. Not asked for again until the app restarts. */
-const missingPhotoIds = new Set<string>();
+/** Photos a team space doesn't have. Not asked for again until the app restarts. */
+const missingPhotos = new Set<string>();
 let inFlight: Promise<void> | undefined;
 
 /**
@@ -64,10 +64,11 @@ async function downloadPhoto(
   documentId: string,
   { pendingPhotoId: photoId }: PitScoutingEntryBase
 ): Promise<void> {
-  if (!client.downloadPitPhoto || !photoId || missingPhotoIds.has(photoId)) return;
+  const missingKey = `${datasetId}:${photoId}`;
+  if (!client.downloadPitPhoto || !photoId || missingPhotos.has(missingKey)) return;
   const data = await client.downloadPitPhoto({ datasetId, deviceId, photoId });
   if (!data || (await createPhotoId(data)) !== photoId) {
-    missingPhotoIds.add(photoId);
+    missingPhotos.add(missingKey);
     return;
   }
   await port.update(documentId, current => {

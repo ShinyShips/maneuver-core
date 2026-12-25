@@ -1,4 +1,4 @@
-import { decodePortableDatasetSnapshot } from './portableDatasetSnapshot';
+import { decodePortableDatasetSnapshot, utf8ByteLength } from './portableDatasetSnapshot';
 import type {
   CanonicalSyncDocument,
   PitPhoto,
@@ -9,7 +9,7 @@ import type {
 export type BackupPhoto = Omit<PitPhoto, 'datasetId' | 'deviceId'>;
 
 /** Records have their own 50 MiB limit. The rest leaves room for a season of robot photos. */
-const MAX_BACKUP_LENGTH = 200 * 1024 * 1024;
+const MAX_BACKUP_BYTES = 200 * 1024 * 1024;
 
 export interface BackupCapture {
   source: string;
@@ -114,7 +114,8 @@ export function makeBackup({
 }
 
 export function parseBackup(json: string): BrowserBackup {
-  if (json.length > MAX_BACKUP_LENGTH) throw new Error('Backups must be 200 MiB or smaller.');
+  if (utf8ByteLength(json) > MAX_BACKUP_BYTES)
+    throw new Error('Backups must be 200 MiB or smaller.');
   let raw;
   try {
     raw = JSON.parse(json);

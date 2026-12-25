@@ -1515,6 +1515,14 @@ try {
   await assertPermissionDenied(() => getDocsFromServer(
     collection(cleanupScout.firestore, 'datasets', dataset.datasetId, 'pit_photos')
   ));
+  for (const payload of [{ robotPhotoId: 'nope' }, { robotPhotoId: 7 }, { robotPhoto: photoData }])
+    await assertPermissionDenied(() => rawRevision(
+      documentReferenceFor('pit-scouting-entry', boundaryPit.documentId),
+      { payloadOverride: { ...boundaryPit.payload, ...payload } }
+    ));
+  await rawRevision(documentReferenceFor('pit-scouting-entry', boundaryPit.documentId), {
+    payloadOverride: { ...boundaryPit.payload, robotPhotoId: photo.photoId },
+  });
   const outsider = createRawClient(uniqueAppName('photo-outsider'));
   await signInAnonymously(outsider.auth);
   await assertPermissionDenied(() => getDoc(

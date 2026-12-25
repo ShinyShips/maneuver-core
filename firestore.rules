@@ -303,7 +303,10 @@ service cloud.firestore {
         && payload.scoutName is string
         && payload.timestamp is number
         && payload.gameData is map
-        && (!('robotPhoto' in payload) || payload.robotPhoto is string)
+        // Photos are stored apart from reports, named by their fingerprint.
+        && !('robotPhoto' in payload)
+        && (!('robotPhotoId' in payload)
+          || (payload.robotPhotoId is string && payload.robotPhotoId.matches('^[0-9a-f]{64}$')))
         && (!('weight' in payload) || payload.weight is number)
         && (!('drivetrain' in payload) || payload.drivetrain is string)
         && (!('programmingLanguage' in payload) || payload.programmingLanguage is string)
@@ -1224,13 +1227,12 @@ service cloud.firestore {
           && validOfflineEdit(request.resource.data.proposed);
 
         function validOfflineEdit(edit) {
-          return (liveVersion(datasetId) != null || get(cursorPath(datasetId)).data.get('lastRepairCursor',0) > 0)
-            && edit.datasetId == datasetId && edit.updatedByDeviceId == memberDeviceId(datasetId)
+          return edit.datasetId == datasetId && edit.updatedByDeviceId == memberDeviceId(datasetId)
             && edit.keys().hasOnly(['documentId','documentType','scopeKey','datasetId','updatedByDeviceId',
                 'revision','updatedAt','tombstone','payload'])
-            && edit.documentType in ['match-scouting-entry','scout-profile']
+            && edit.documentType in ['match-scouting-entry','pit-scouting-entry','scout-profile']
             && edit.documentId is string && edit.documentId.size() > 0 && edit.documentId.size() <= 512
-            && ((edit.documentType == 'match-scouting-entry' && edit.scopeKey is string
+            && ((edit.documentType != 'scout-profile' && edit.scopeKey is string
                 && edit.scopeKey.size() > 0 && edit.scopeKey.size() <= 128)
               || (edit.documentType == 'scout-profile' && !('scopeKey' in edit)))
             && edit.revision == 1 && edit.tombstone == false

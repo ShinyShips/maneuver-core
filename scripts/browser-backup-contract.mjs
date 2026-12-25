@@ -127,6 +127,11 @@ try {
     'photos',
   ])
     assert.throws(() => makeBackup({ ...withPhoto, photos }), /Invalid robot photos/);
+  for (const payload of [{ robotPhotoId: 'nope' }, { robotPhotoId: 7 }, { robotPhoto: photo.data }]) {
+    const invalid = structuredClone(capture);
+    Object.assign(invalid.documents[1].payload, payload);
+    assert.throws(() => makeBackup(invalid), /robotPhoto/, 'reports name a photo, never contain one');
+  }
   if (process.argv.includes('--size-limit')) {
     const limit = 50 * 1024 * 1024;
     // Spread the bytes across many realistic Firestore-sized documents. Include
@@ -151,6 +156,8 @@ try {
     const encoded = serializeBackup(large);
     assert.equal(Buffer.byteLength(JSON.stringify(large.snapshot)), limit);
     assert.equal(parseBackup(encoded).counts.matches, 600);
+    // Two bytes each, so this is under the limit as characters and over it as bytes.
+    assert.throws(() => parseBackup('é'.repeat(101 * 1024 * 1024)), /200 MiB/);
     large.snapshot.documents[0].payload.gameData.notes += 'x';
     assert.throws(() => serializeBackup(large), /50 MiB/);
     console.log('600 records at 52,428,800 UTF-8 bytes passed. One additional byte rejected.');

@@ -734,6 +734,25 @@ try {
     const file = parseBackup(serializeBackup(makeBackup(await restarted.capture(space.datasetId))));
     assert.deepEqual(file.photos, [{ photoId, scopeKey: '2026miket', teamNumber: 3314, data }]);
 
+    // An unsent edit to a deleted report must reach review, even if nothing was ever restored.
+    const pitEdit = notes => ({
+      ...target, scopeKey: '2026miket', submissionId: crypto.randomUUID(),
+      payload: { ...file.snapshot.documents[0].payload, notes },
+    });
+    const matchId = '2026miket::qm1::3314::red';
+    const match = {
+      documentType: 'match-scouting-entry', documentId: matchId, scopeKey: '2026miket',
+      payload: matchScoutingPayload(matchId),
+    };
+    await phone.pushDocuments({ ...device, documents: [{ ...match, tombstone: false }] });
+    await owner.ownerAccess.client.cleanupCanonicalDocuments({
+      datasetId: space.datasetId, deviceId: 'team-owner',
+      targets: [{ documentType: match.documentType, documentId: matchId }],
+    });
+    await phone.submitRestoreEdit(space.datasetId, device.deviceId, {
+      ...match, submissionId: crypto.randomUUID(),
+    });
+
     // Lose the report and its photo, then restore both from the file.
     await owner.ownerAccess.client.cleanupCanonicalDocuments({
       datasetId: space.datasetId, deviceId: 'team-owner', targets: [target],
@@ -747,7 +766,19 @@ try {
     await restore.commit('saved');
     assert.equal(await phone.downloadPitPhoto({ ...device, photoId }), data);
     const { documents } = await restarted.read(space.datasetId);
-    assert.equal(documents[0].payload.robotPhotoId, photoId);
+    assert.equal(
+      documents.find(row => row.documentId === target.documentId).payload.robotPhotoId, photoId
+    );
+
+    await phone.submitRestoreEdit(space.datasetId, device.deviceId, pitEdit('made offline'));
+    const waiting = await restarted.reviews.list(space.datasetId);
+    const review = waiting.find(row => row.proposed.payload.notes === 'made offline');
+    assert.ok(review && !review.invalid);
+    await restarted.reviews.decide(review, 'accept');
+    const reviewed = (await restarted.read(space.datasetId)).documents;
+    assert.equal(
+      reviewed.find(row => row.documentId === target.documentId).payload.notes, 'made offline'
+    );
 
     const copy = await restarted.createFromBackup(file, operatorDeviceId);
     assert.notEqual(copy.datasetId, space.datasetId);
