@@ -55,10 +55,6 @@ const data = {
           url: '/qr-transfer',
         },
         {
-          title: 'WiFi Transfer (Beta)',
-          url: '/peer-transfer',
-        },
-        {
           title: 'Remote Sync',
           url: '/remote-sync',
         },

@@ -1,4 +1,4 @@
-import { Binoculars, Wifi, QrCode, TrendingUp, Map, Cloud } from 'lucide-react';
+import { Binoculars, QrCode, TrendingUp, Map, Cloud } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { cn } from '@/core/lib/utils';
 import { usePWA } from '@/core/hooks/usePWA';
@@ -35,11 +35,6 @@ const navItems: BottomNavItem[] = [
     icon: Cloud,
     label: 'Sync',
     href: '/remote-sync',
-  },
-  {
-    icon: Wifi,
-    label: 'WiFi',
-    href: '/peer-transfer',
   },
   {
     icon: QrCode,
