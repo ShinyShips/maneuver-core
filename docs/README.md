@@ -26,7 +26,6 @@
 | [PWA.md](PWA.md)                                 | Install/update behavior and offline-first shell support                      |
 | [QR_DATA_TRANSFER.md](QR_DATA_TRANSFER.md)       | Offline transfer via QR fountain packets                                     |
 | [JSON_DATA_TRANSFER.md](JSON_DATA_TRANSFER.md)   | File export and import flows                                                 |
-| [PEER_TRANSFER.md](PEER_TRANSFER.md)             | WebRTC room-based peer transfer                                              |
 | [remote-sync/README.md](remote-sync/README.md)   | Firebase setup, onboarding, backup and restore, operations, and developer guides for Remote sync |
 | [DATA_TRANSFORMATION.md](DATA_TRANSFORMATION.md) | How raw scouting interactions become persisted counters                      |
 | [CLEAR_DATA.md](CLEAR_DATA.md)                   | Data-reset and cleanup flows                                                 |

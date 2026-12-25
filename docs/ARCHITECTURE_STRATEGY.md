@@ -74,7 +74,7 @@ Core features must continue to work without venue internet:
 
 - IndexedDB as the persistence backbone
 - QR and local file flows as offline transfer guarantees
-- peer transfer treated as a distinct connectivity-dependent path
+- Remote sync as an optional extra for devices with internet
 
 Any future feature that weakens offline reliability needs a higher bar than a normal shell enhancement.
 

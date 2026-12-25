@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createEncoder } from 'luby-transform';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
@@ -55,8 +56,12 @@ import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
 import { JoinedDatasetOverviewPanel } from '@/core/components/remote-sync/JoinedDatasetOverviewPanel';
 import { PostRejoinRecoveryPanel } from '@/core/components/remote-sync/PostRejoinRecoveryPanel';
 import { ScoutingExportScopePanel } from '@/core/components/data-transfer/ScoutingExportScopePanel';
+import {
+  FountainSolver,
+  createCodeStream,
+  rebuildFountainData,
+} from '@/core/lib/fountainSolver';
 import { handleScoutingDataUpload } from '@/core/lib/uploadHandlers/scoutingDataUploadHandler';
-import { usePeerTransferPush } from '@/core/hooks/usePeerTransferPush';
 import {
   createInMemoryScoutProfileSyncPort,
   type InMemoryScoutProfileSyncPort,
@@ -1462,7 +1467,7 @@ async function runContract(): Promise<void> {
       })
       .some(item => item.documentId === '2026miket::qm21::3314::red'),
     true,
-    'accepted offline JSON or QR imports enter the joined device outbox'
+    'accepted offline JSON imports enter the joined device outbox'
   );
   await syncScoutingEntries(adapter);
   await attachClient('offline-import-verifier', artifact, adapter, ['2026miket']);
@@ -1473,45 +1478,38 @@ async function runContract(): Promise<void> {
   );
 
   activateClient('local-export-client');
-  let peerTransferPayload: { data: unknown; dataType: string } | undefined;
-  let peerTransfer: ReturnType<typeof usePeerTransferPush> | undefined;
-  function PeerTransferProbe() {
-    peerTransfer = usePeerTransferPush({
-      addToReceivedData: () => undefined,
-      pushDataToAll: (data, dataType) => {
-        peerTransferPayload = { data, dataType };
-      },
-    });
-    return null;
+  // Send the same export as QR codes, missing one in the middle, and import what was scanned.
+  const qrEncoder = createEncoder(new TextEncoder().encode(JSON.stringify(localExport)), 520);
+  const nextQrCode = createCodeStream(qrEncoder);
+  const qrSolver = new FountainSolver(qrEncoder.k);
+  for (let shown = 0; !qrSolver.isComplete; shown += 1) {
+    const code = nextQrCode();
+    if (shown !== 1) qrSolver.add(code.indices, code.data);
   }
-  renderToStaticMarkup(createElement(PeerTransferProbe));
-  assert.ok(peerTransfer, 'Peer transfer exposes its public push flow');
-  await peerTransfer.pushData('scouting', [
-    { name: 'Peer receiver', channel: { readyState: 'open' } as RTCDataChannel },
-  ]);
-  assert.equal(peerTransferPayload?.dataType, 'scouting');
-  assert.ok(peerTransferPayload, 'Peer transfer delivers a scouting payload to its transport');
-
-  await attachClient('peer-transfer-receiver', artifact, adapter, ['2026miket']);
-  await handleScoutingDataUpload(peerTransferPayload.data, 'overwrite');
-  const importedPeerExport = await createScoutingDataExport({ source: 'device-local' });
-  assert.deepEqual(
-    importedPeerExport.entries.map(entry => entry.id),
-    localExport.entries.map(entry => entry.id),
-    'Peer transfer push and receive/import preserve scouting records alongside Remote sync'
+  const scannedExport = JSON.parse(
+    new TextDecoder().decode(rebuildFountainData(qrSolver, qrEncoder))
   );
-  const peerImportConnection = loadRemoteSyncConnection();
-  assert.ok(peerImportConnection);
+
+  await attachClient('qr-import-client', artifact, adapter, ['2026miket']);
+  await handleScoutingDataUpload(scannedExport, 'smart-merge');
+  const importedQrExport = await createScoutingDataExport({ source: 'device-local' });
+  assert.deepEqual(
+    importedQrExport.entries.map(entry => entry.id),
+    localExport.entries.map(entry => entry.id),
+    'QR transfer preserves scouting records alongside Remote sync'
+  );
+  const qrImportConnection = loadRemoteSyncConnection();
+  assert.ok(qrImportConnection);
   assert.equal(
     canonicalDocumentQueue
       .list({
-        datasetId: peerImportConnection.datasetId,
-        deviceId: peerImportConnection.deviceId,
+        datasetId: qrImportConnection.datasetId,
+        deviceId: qrImportConnection.deviceId,
         documentType: 'match-scouting-entry',
       })
       .some(item => item.documentId === '2026miket::qm21::3314::red'),
     true,
-    'accepted Peer transfer imports enter the same durable outbox'
+    'scanned QR imports enter the same durable outbox'
   );
   await syncScoutingEntries(adapter);
 

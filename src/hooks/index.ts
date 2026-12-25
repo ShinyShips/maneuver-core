@@ -44,12 +44,6 @@ export { usePitScoutingForm } from '../core/hooks/usePitScoutingForm';
 // Pick list hooks
 export { usePickList } from '../core/hooks/usePickList';
 
-// WebRTC/Transfer hooks
-export { usePeerTransferPush } from '../core/hooks/usePeerTransferPush';
-export { usePeerTransferImport } from '../core/hooks/usePeerTransferImport';
-export { useWebRTCSignaling } from '../core/hooks/useWebRTCSignaling';
-export { useWebRTCQRTransfer } from '../core/hooks/useWebRTCQRTransfer';
-
 // Canvas hooks
 export { useCanvasDrawing } from '../core/hooks/useCanvasDrawing';
 export { useCanvasSetup } from '../core/hooks/useCanvasSetup';

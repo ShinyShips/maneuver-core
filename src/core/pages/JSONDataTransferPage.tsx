@@ -249,7 +249,7 @@ const JSONDataTransferPage = () => {
         }
         case 'pitScoutingImagesOnly': {
           alert(
-            'CSV export not available for images-only data. Use JSON or Wifi download instead.'
+            'CSV export not available for images-only data. Use JSON download instead.'
           );
           return;
         }

@@ -7,12 +7,11 @@ The Pit Assignments page is the shell-owned coordination view for distributing p
 `src/core/pages/PitAssignmentsPage.tsx` currently:
 
 - loads one active event, preferring Nexus team data over TBA team data when both exist
-- combines locally managed scouts with currently connected WebRTC scouts
+- assigns teams to the scouts on the device's scout list
 - stores assignments per event in local storage
 - tracks completion by checking whether pit scouting entries already exist
 - refreshes team and completion status when the page regains focus
 - can share an event's assignments with scouts by QR code
-- can push assignment payloads to connected scouts over the peer-transfer channel
 
 ## Current assignment modes
 
@@ -32,7 +31,6 @@ Spatial mode is only available when Nexus-provided pit location data exists for 
 | Nexus team cache | event teams, pit addresses, and pit map data |
 | Scout management | selectable scout list from local storage plus scout DB backing |
 | Pit scouting entries | completion status for assigned teams |
-| WebRTC context | currently connected scouts and assignment sync |
 
 ## Persistence
 
@@ -99,4 +97,3 @@ If data is imported after the page is already open, the page refreshes that stat
 - [PIT_SCOUTING.md](PIT_SCOUTING.md)
 - [SCOUT_MANAGEMENT.md](SCOUT_MANAGEMENT.md)
 - [QR_DATA_TRANSFER.md](QR_DATA_TRANSFER.md)
-- [PEER_TRANSFER.md](PEER_TRANSFER.md)

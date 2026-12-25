@@ -599,8 +599,6 @@ const QRDataTransferPage = () => {
                                     data={(dataType === 'scouting' || dataType === 'combined') ? filterPreviewData || undefined : undefined}
                                     filters={filters}
                                     onFiltersChange={setFilters}
-                                    hideApplyButton
-                                    hideQRStats
                                     showMatchRange={dataType === 'scouting' || dataType === 'combined'}
                                     showEventFilter={dataType !== 'scout'}
                                     showTeamFilter={dataType === 'scouting' || dataType === 'combined' || dataType === 'pit-scouting'}

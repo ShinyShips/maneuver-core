@@ -3,13 +3,13 @@
  * Framework context - game-agnostic
  * 
  * Manages the state of data synchronization operations
- * (QR codes, WebRTC, API sync, etc.)
+ * (QR codes, API sync, etc.)
  */
 
 import { createContext, useContext, useState, useCallback, type ReactNode } from 'react';
 
 export type SyncStatus = 'idle' | 'syncing' | 'success' | 'error';
-export type SyncMethod = 'qr' | 'webrtc' | 'api' | 'manual';
+export type SyncMethod = 'qr' | 'api' | 'manual';
 
 export interface SyncOperation {
   id: string;

@@ -4,7 +4,7 @@
 
 This document describes the QR code data transfer system using Luby Transform fountain codes for reliable offline data exchange.
 
-> **💡 Looking for WiFi transfer?** See [PEER_TRANSFER.md](./PEER_TRANSFER.md) for real-time WebRTC device-to-device transfer.
+> **WiFi transfer was removed.** Use [Remote sync](./remote-sync/README.md) when devices have internet, and QR codes when they don't.
 
 ## Overview
 

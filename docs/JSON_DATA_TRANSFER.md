@@ -2,7 +2,7 @@
 
 ## Overview
 
-> **💡 Looking for real-time WiFi transfer?** See [PEER_TRANSFER.md](./PEER_TRANSFER.md) for WebRTC device-to-device sync.
+> **WiFi transfer was removed.** Use [Remote sync](./remote-sync/README.md) when devices have internet, and [QR codes](./QR_DATA_TRANSFER.md) or JSON files when they don't.
 
 The JSON Data Transfer system provides a complete solution for importing and exporting scouting data between devices, creating backups, and analyzing data in external tools like Excel or Google Sheets.
 

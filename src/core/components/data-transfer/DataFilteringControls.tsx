@@ -4,9 +4,6 @@
  */
 
 import React, { useMemo } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from "@/core/components/ui/card";
-import { Button } from "@/core/components/ui/button";
-import { Badge } from "@/core/components/ui/badge";
 import { Alert, AlertDescription, AlertTitle } from "@/core/components/ui/alert";
 import { GenericSelector } from "@/core/components/ui/generic-selector";
 import { Label } from "@/core/components/ui/label";
@@ -18,26 +15,17 @@ import {
     SelectValue
 } from "@/core/components/ui/select";
 import { Checkbox } from "@/core/components/ui/checkbox";
-import {
-    AlertTriangle,
-    CheckCircle,
-    AlertCircle,
-    Clock,
-    QrCode
-} from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import {
     type DataFilters,
-    type FilteredDataStats,
     type ScoutingDataCollection,
     extractEventKeys,
     extractMatchOptions,
     extractMatchCount,
     extractTeamNumbers,
-    extractMatchRange,
     extractScoutNames,
     formatTransferMatchLabel,
     applyFilters,
-    calculateFilterStats,
     validateFilters,
     getLastExportedMatch
 } from "@/core/lib/dataFiltering";
@@ -46,12 +34,6 @@ interface DataFilteringControlsProps {
     data?: ScoutingDataCollection;
     filters: DataFilters;
     onFiltersChange: (filters: DataFilters) => void;
-    /** Not needed when the button is hidden, because changes take effect right away. */
-    onApplyFilters?: () => void;
-    useCompression?: boolean;
-    filteredData?: ScoutingDataCollection | null;
-    hideQRStats?: boolean;
-    hideApplyButton?: boolean;
     showMatchRange?: boolean;
     showEventFilter?: boolean;
     showTeamFilter?: boolean;
@@ -66,11 +48,6 @@ export const DataFilteringControls: React.FC<DataFilteringControlsProps> = ({
     data,
     filters,
     onFiltersChange,
-    onApplyFilters,
-    useCompression = true,
-    filteredData,
-    hideQRStats = false,
-    hideApplyButton = false,
     showMatchRange = true,
     showEventFilter = true,
     showTeamFilter = true,
@@ -93,14 +70,13 @@ export const DataFilteringControls: React.FC<DataFilteringControlsProps> = ({
     const events = availableEvents ?? (data ? extractEventKeys(data) : []);
     const teams = availableTeams ?? (data ? extractTeamNumbers(data) : []);
     const scouts = availableScouts ?? (showScoutFilter ? extractScoutNames([]) : []);
-    const matchRange = matchRangeBaseData ? extractMatchRange(matchRangeBaseData) : { min: 1, max: 1 };
     const availableMatchOptions = matchRangeBaseData ? extractMatchOptions(matchRangeBaseData) : [];
     const previewFilteredData = useMemo(() => {
         if (!data) return null;
         return applyFilters(data, filters);
     }, [data, filters]);
 
-    const currentData = filteredData || previewFilteredData || data;
+    const currentData = previewFilteredData || data;
     const currentMatchCount = showMatchRange && currentData ? extractMatchCount(currentData) : 0;
     const currentMatchOptions = showMatchRange && currentData ? extractMatchOptions(currentData) : [];
     const currentRangeLabel = currentMatchOptions.length === 0
@@ -108,7 +84,6 @@ export const DataFilteringControls: React.FC<DataFilteringControlsProps> = ({
         : currentMatchOptions.length === 1
             ? currentMatchOptions[0]?.label ?? '1 match'
             : `${currentMatchOptions[0]?.label ?? 'First'} - ${currentMatchOptions[currentMatchOptions.length - 1]?.label ?? 'Last'}`;
-    const stats = data && currentData ? calculateFilterStats(data, currentData, useCompression) : null;
     const filterValidation = validateFilters(filters);
 
     const handleMatchRangeChange = (type: 'preset' | 'custom', value?: string) => {
@@ -231,21 +206,10 @@ export const DataFilteringControls: React.FC<DataFilteringControlsProps> = ({
             {showMatchRange && <Label className="flex flex-col text-base font-medium items-start">Match Range Filter</Label>}
 
             {showMatchRange && <div className="space-y-2">
-                {!hideQRStats && stats && currentData && (
-                    <Label className="flex flex-col text-green-400 text-sm items-start gap-0">
-                        Current dataset: ~{stats.estimatedQRCodes} QR codes from {currentData.entries.length} entries
-                        {filteredData && data && (
-                            <span className="text-muted-foreground"> Original: {data.entries.length} entries</span>
-                        )}
-                    </Label>
-                )}
                 <div className="space-y-2">
                     {currentData && (
                         <Label className="flex flex-col text-green-400 text-sm items-start gap-0">
-                            {hideQRStats ? 'Available data:' : 'Data range:'} {currentRangeLabel} ({currentMatchCount} {currentMatchCount === 1 ? 'match' : 'matches'}, {currentData.entries.length} entries)
-                            {filteredData && (
-                                <span className="text-muted-foreground">Original: Match {matchRange.min} - {matchRange.max}</span>
-                            )}
+                            Available data: {currentRangeLabel} ({currentMatchCount} {currentMatchCount === 1 ? 'match' : 'matches'}, {currentData.entries.length} entries)
                         </Label>
                     )}
 
@@ -465,121 +429,6 @@ export const DataFilteringControls: React.FC<DataFilteringControlsProps> = ({
                 </Alert>
             )}
 
-            {!hideApplyButton && (
-                <Button
-                    onClick={onApplyFilters}
-                    disabled={!filterValidation.valid}
-                    className="w-full mt-4"
-                >
-                    {filteredData ? 'Update Filter' : 'Apply Filters'}
-                </Button>
-            )}
         </div>
-    );
-};
-
-interface FilteredDataStatsProps {
-    stats: FilteredDataStats;
-    originalCount: number;
-}
-
-export const FilteredDataStatsDisplay: React.FC<FilteredDataStatsProps> = ({
-    stats,
-    originalCount
-}) => {
-    const getWarningIcon = () => {
-        switch (stats.warningLevel) {
-            case 'safe':
-                return <CheckCircle className="h-5 w-5 text-green-600" />;
-            case 'warning':
-                return <AlertTriangle className="h-5 w-5 text-yellow-600" />;
-            case 'danger':
-                return <AlertCircle className="h-5 w-5 text-red-600" />;
-        }
-    };
-
-    const getWarningMessage = () => {
-        switch (stats.warningLevel) {
-            case 'safe':
-                return 'Excellent for real-time scanning';
-            case 'warning':
-                return 'Manageable but consider additional filtering';
-            case 'danger':
-                return 'Too many codes for practical real-time scanning';
-        }
-    };
-
-    const getWarningVariant = (): "default" | "destructive" => {
-        switch (stats.warningLevel) {
-            case 'safe':
-                return 'default';
-            case 'warning':
-                return 'default';
-            case 'danger':
-                return 'destructive';
-        }
-    };
-
-    return (
-        <Card className="mb-4">
-            <CardHeader>
-                <CardTitle className="flex items-center justify-between">
-                    <span className="flex items-center gap-2">
-                        <QrCode className="h-5 w-5" />
-                        Filtered Data Preview
-                    </span>
-                    {getWarningIcon()}
-                </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-
-                <div className="grid grid-cols-2 gap-4">
-                    <div className="text-center">
-                        <div className="text-2xl font-bold">{stats.filteredEntries}</div>
-                        <div className="text-sm text-muted-foreground">
-                            Entries (from {originalCount})
-                        </div>
-                    </div>
-                    <div className="text-center">
-                        <div className="text-2xl font-bold">{stats.estimatedQRCodes}</div>
-                        <div className="text-sm text-muted-foreground">
-                            QR Codes
-                        </div>
-                    </div>
-                </div>
-
-                <div className="flex items-center justify-center gap-2 text-muted-foreground">
-                    <Clock className="h-4 w-4" />
-                    <span className="text-sm">
-                        Estimated scan time: {stats.scanTimeEstimate}
-                    </span>
-                </div>
-
-                {stats.compressionReduction && (
-                    <div className="text-center">
-                        <Badge variant="outline" className="text-xs">
-                            🗜️ {stats.compressionReduction}
-                        </Badge>
-                    </div>
-                )}
-
-                <Alert variant={getWarningVariant()}>
-                    {getWarningIcon()}
-                    <AlertTitle>
-                        {stats.warningLevel === 'safe' && 'Ready for Transfer'}
-                        {stats.warningLevel === 'warning' && 'Caution Recommended'}
-                        {stats.warningLevel === 'danger' && 'Additional Filtering Recommended'}
-                    </AlertTitle>
-                    <AlertDescription>
-                        {getWarningMessage()}
-                        {stats.warningLevel === 'danger' && (
-                            <div className="mt-2 text-sm">
-                                Consider selecting specific events, selecting specific teams, or using "Last 15 matches" to reduce the QR code count.
-                            </div>
-                        )}
-                    </AlertDescription>
-                </Alert>
-            </CardContent>
-        </Card>
     );
 };

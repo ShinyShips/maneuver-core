@@ -26,7 +26,7 @@ From then on, new reports are saved on the device first and sent when it is onli
 it is open: when it starts, when there is new work, when the connection returns and when the user comes
 back to it. **Sync now** syncs right away.
 
-Reports imported through JSON, QR or peer transfer are sent to the team too.
+Reports imported through JSON or QR are sent to the team too.
 
 ## Choosing events
 

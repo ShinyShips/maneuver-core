@@ -17,6 +17,11 @@ test.describe('framework shell', () => {
 
     await expect(page.getByRole('heading', { name: 'QR Data Transfer' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
+
+    // WiFi transfer was removed, so its old address opens QR transfer.
+    await page.goto('/peer-transfer');
+    await expect(page).toHaveURL(/\/qr-transfer$/);
+    await expect(page.getByRole('heading', { name: 'QR Data Transfer' })).toBeVisible();
     await page.goto('/');
   });
 

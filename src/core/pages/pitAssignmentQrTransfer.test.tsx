@@ -59,7 +59,6 @@ async function captureLeadCodes(): Promise<string[]> {
       },
     },
     initialEntries: ['/pit-assignments'],
-    runtime: { enableWebRtcShell: true },
     online: false,
   });
 
