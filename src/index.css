@@ -354,6 +354,19 @@ h1 {
   }
 }
 
+/* Keep long Remote sync JSON inside the field in both app entry points. */
+textarea.artifact-json {
+  field-sizing: fixed;
+  min-width: 0;
+  max-width: 100%;
+  height: clamp(6rem, 28dvh, 10rem);
+  max-height: 50dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  scrollbar-gutter: stable;
+  resize: vertical;
+}
+
 @media (display-mode: standalone) {
   html,
   body {

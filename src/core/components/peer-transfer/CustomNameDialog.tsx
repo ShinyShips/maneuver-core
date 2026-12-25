@@ -5,6 +5,7 @@
 
 import { Button } from '@/core/components/ui/button';
 import { Input } from '@/core/components/ui/input';
+import { MAX_SCOUT_NAME_LENGTH } from '@/core/sync/canonicalDocumentIdentity';
 import {
     Dialog,
     DialogContent,
@@ -49,6 +50,7 @@ export function CustomNameDialog({
                 <div className="py-4">
                     <Input
                         placeholder="Scout name..."
+                        maxLength={MAX_SCOUT_NAME_LENGTH}
                         value={customNameInput}
                         onChange={(e) => onCustomNameInputChange(e.target.value)}
                         onKeyDown={handleKeyDown}

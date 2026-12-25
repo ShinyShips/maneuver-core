@@ -28,6 +28,7 @@ export default tseslint.config(
   },
   {
     files: [
+      'scripts/contracts/**/*.{ts,tsx}',
       'src/core/app/frameworkShell.tsx',
       'src/core/components/animate-ui/effects/motion-highlight.tsx',
       'src/core/components/theme-provider.tsx',

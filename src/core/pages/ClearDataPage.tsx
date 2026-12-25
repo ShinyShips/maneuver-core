@@ -134,7 +134,7 @@ const ClearDataPage = () => {
   ]);
 
   return (
-    <div className="min-h-screen w-full px-4 pt-12 pb-24">
+    <div className="min-h-screen w-full px-4 pt-4 2xl:pt-12 pb-24">
       <div className="max-w-7xl mx-auto">
         {/* Header Section */}
         <div className="flex flex-col items-start gap-4 max-w-2xl mb-6">

@@ -1,11 +1,13 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const port = 4173;
+// Keep the test server separate from Vite's default preview port.
+const port = 14763;
 const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
 export default defineConfig({
   testDir: './tests/e2e',
   fullyParallel: true,
+  workers: 2,
   expect: {
     timeout: 10_000,
   },
@@ -36,8 +38,8 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `${npmCommand} run dev:vite -- --host 127.0.0.1 --port ${port}`,
+    command: `${npmCommand} run dev:vite -- --host 127.0.0.1 --port ${port} --strictPort`,
     url: `http://127.0.0.1:${port}`,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
   },
 });

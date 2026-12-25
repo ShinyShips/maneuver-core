@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": false,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"]
+  },
+  "include": ["src/vite-env.d.ts", "scripts/contracts/**/*.test.ts", "scripts/contracts/**/*.test.tsx"],
+  "exclude": ["node_modules", "dist"]
+}

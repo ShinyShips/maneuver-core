@@ -74,6 +74,15 @@ export interface MatchPrediction {
     verified: boolean;
 }
 
+/** A Scout achievement persisted as part of the durable Scout profile. */
+export interface ScoutAchievement {
+    id: string;
+    achievementId: string;
+    scoutName: string;
+    unlockedAt: number;
+    progress?: number;
+}
+
 /**
  * Leaderboard entry for displaying scout rankings
  */

@@ -42,14 +42,10 @@ import { WebRTCDataRequestDialog } from '@/core/components/webrtc/WebRTCDataRequ
 import { WebRTCPushedDataDialog } from '@/core/components/webrtc/WebRTCPushedDataDialog';
 import { WebRTCNotifications } from '@/core/components/webrtc/WebRTCNotifications';
 import { GameProvider } from '@/core/contexts/GameContext';
-import { strategyAnalysis } from '@/game-template/analysis';
-import { scoringCalculations } from '@/game-template/scoring';
-import { gameDataTransformation } from '@/game-template/transformation';
-import {
-  StatusToggles,
-  GameSpecificQuestions,
-  GameSpecificScoutOptions,
-} from '@/game-template/components';
+import { RemoteSyncRuntimeProvider } from '@/core/contexts/RemoteSyncRuntimeContext';
+import { ensureStrategySnapshotsCurrent } from '@/core/lib/strategySnapshotCache';
+import RemoteSyncPage from '@/core/pages/RemoteSyncPage';
+import RemoteSyncLayout, { RemoteSyncHome } from '@/core/pages/RemoteSyncLayout';
 import type { ScoutingEntryBase } from '@/types/scouting-entry';
 import type {
   DataTransformation,
@@ -59,7 +55,6 @@ import type {
   UIComponents,
   ValidationRules,
 } from '@/types/game-interfaces';
-import type { MatchValidationResult, ValidationConfig } from '@/types/game-interfaces';
 import logo from '@/assets/Maneuver Wordmark Vertical.png';
 
 type FrameworkRouter = ReturnType<typeof createBrowserRouter>;
@@ -81,55 +76,19 @@ export interface FrameworkShellRuntimeOptions {
   enableDebugGlobals: boolean;
 }
 
-export interface CreateFrameworkRouterOptions {
+export interface CreateFrameworkRouterOptions<T extends ScoutingEntryBase = ScoutingEntryBase> {
   kind?: 'browser' | 'memory';
   initialEntries?: string[];
-  gameBindings?: FrameworkGameBindings;
+  gameBindings: FrameworkGameBindings<T>;
   homePageLogo?: string;
 }
 
-export interface FrameworkShellProps {
-  router?: FrameworkRouter;
+export type FrameworkShellProps<T extends ScoutingEntryBase = ScoutingEntryBase> = {
   runtime?: Partial<FrameworkShellRuntimeOptions>;
-}
-
-const defaultValidationThresholds = {
-  critical: 25,
-  warning: 15,
-  minor: 5,
-  criticalAbsolute: 5,
-  warningAbsolute: 3,
-  minorAbsolute: 1,
-} satisfies ValidationConfig['thresholds'];
-
-const defaultValidation: ValidationRules<ScoutingEntryBase> = {
-  getDataCategories: () => [],
-  calculateAllianceStats: () => ({}),
-  calculateAllianceScore: () => ({ auto: 0, teleop: 0, endgame: 0, total: 0 }),
-  validateMatch: async () => ({}) as MatchValidationResult,
-  getDefaultConfig: () => ({ thresholds: defaultValidationThresholds }),
-};
-
-const defaultUiComponents = {
-  GameStartScreen: () => null,
-  AutoScoringScreen: () => null,
-  TeleopScoringScreen: () => null,
-  StatusToggles,
-  PitScoutingQuestions: GameSpecificQuestions,
-  ScoutOptionsContent: GameSpecificScoutOptions,
-} as UIComponents<ScoutingEntryBase>;
-
-export const defaultFrameworkGameBindings: FrameworkGameBindings = {
-  config: {
-    year: 2025,
-    gameName: 'Template Game',
-  },
-  scoring: scoringCalculations as ScoringCalculations<ScoutingEntryBase>,
-  validation: defaultValidation,
-  analysis: strategyAnalysis as StrategyAnalysis<ScoutingEntryBase>,
-  transformation: gameDataTransformation,
-  ui: defaultUiComponents,
-};
+} & (
+  | { router: FrameworkRouter; gameBindings?: never; logo?: never }
+  | { router?: never; gameBindings: FrameworkGameBindings<T>; logo: string }
+);
 
 export const defaultFrameworkShellRuntime: FrameworkShellRuntimeOptions = {
   showSplashScreen: true,
@@ -139,10 +98,10 @@ export const defaultFrameworkShellRuntime: FrameworkShellRuntimeOptions = {
   enableDebugGlobals: import.meta.env.DEV,
 };
 
-function buildFrameworkRoutes({
-  gameBindings = defaultFrameworkGameBindings,
+function buildFrameworkRoutes<T extends ScoutingEntryBase>({
+  gameBindings,
   homePageLogo = logo,
-}: Omit<CreateFrameworkRouterOptions, 'initialEntries' | 'kind'> = {}) {
+}: CreateFrameworkRouterOptions<T>) {
   return createRoutesFromElements(
     <Route
       path="/"
@@ -171,6 +130,17 @@ function buildFrameworkRoutes({
       <Route path="/json-transfer" element={<JSONDataTransferPage />} />
       <Route path="/peer-transfer" element={<PeerTransferPage />} />
       <Route path="/qr-transfer" element={<QRDataTransferPage />} />
+      <Route path="/remote-sync" element={<RemoteSyncLayout />}>
+        <Route index element={<RemoteSyncHome />} />
+        <Route path="device" element={<RemoteSyncPage />} />
+        <Route
+          path="manage"
+          lazy={async () => {
+            const { UtilitiesApp } = await import('@/utilities/UtilitiesApp');
+            return { Component: UtilitiesApp };
+          }}
+        />
+      </Route>
       <Route path="/team-stats" element={<TeamStatsPage />} />
       <Route path="/strategy-overview" element={<StrategyOverviewPage />} />
       <Route path="/match-strategy" element={<MatchStrategyPage />} />
@@ -181,11 +151,13 @@ function buildFrameworkRoutes({
       <Route path="/match-validation" element={<MatchValidationPage />} />
       <Route path="/dev-utilities" element={<DevUtilitiesPage />} />
       <Route path="*" element={<NotFoundPage />} />
-    </Route>,
+    </Route>
   );
 }
 
-export function createFrameworkRouter(options: CreateFrameworkRouterOptions = {}): FrameworkRouter {
+export function createFrameworkRouter<T extends ScoutingEntryBase>(
+  options: CreateFrameworkRouterOptions<T>
+): FrameworkRouter {
   const routes = buildFrameworkRoutes(options);
 
   if (options.kind === 'memory') {
@@ -221,7 +193,10 @@ function useFrameworkRuntime(runtime: FrameworkShellRuntimeOptions) {
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
 
-    if (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches) {
+    if (
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(display-mode: standalone)').matches
+    ) {
       analytics.trackPWALaunched();
     }
 
@@ -239,36 +214,44 @@ function useFrameworkRuntime(runtime: FrameworkShellRuntimeOptions) {
       analytics.debug();
       (window as typeof window & { analytics: typeof analytics }).analytics = analytics;
 
-      import('@/core/lib/achievementUtils').then((achievementUtils) => {
-        (window as Window & {
-          achievements?: { backfillAll: typeof achievementUtils.backfillAchievementsForAllScouts };
-        }).achievements = {
+      import('@/core/lib/achievementUtils').then(achievementUtils => {
+        (
+          window as Window & {
+            achievements?: {
+              backfillAll: typeof achievementUtils.backfillAchievementsForAllScouts;
+            };
+          }
+        ).achievements = {
           backfillAll: achievementUtils.backfillAchievementsForAllScouts,
         };
       });
 
-      import('@/core/lib/testDataGenerator').then((testData) => {
-        (window as Window & {
-          dev?: {
-            seedData: () => Promise<void>;
-            seedScouts: typeof testData.generateRandomScouts;
-            resetDB: typeof testData.resetEntireDatabase;
-          };
-        }).dev = {
+      import('@/core/lib/testDataGenerator').then(testData => {
+        (
+          window as Window & {
+            dev?: {
+              seedData: () => Promise<void>;
+              seedScouts: typeof testData.generateRandomScouts;
+              resetDB: typeof testData.resetEntireDatabase;
+            };
+          }
+        ).dev = {
           seedData: () => testData.generateRandomScoutingData(30),
           seedScouts: testData.generateRandomScouts,
           resetDB: testData.resetEntireDatabase,
         };
       });
 
-      import('@/db').then((databases) => {
-        (window as Window & {
-          dbs?: {
-            main: typeof databases.db;
-            pit: typeof databases.pitDB;
-            game: typeof databases.gameDB;
-          };
-        }).dbs = {
+      import('@/db').then(databases => {
+        (
+          window as Window & {
+            dbs?: {
+              main: typeof databases.db;
+              pit: typeof databases.pitDB;
+              game: typeof databases.gameDB;
+            };
+          }
+        ).dbs = {
           main: databases.db,
           pit: databases.pitDB,
           game: databases.gameDB,
@@ -282,51 +265,65 @@ function useFrameworkRuntime(runtime: FrameworkShellRuntimeOptions) {
   }, [runtime.enableDebugGlobals]);
 }
 
-export function FrameworkShell({ router, runtime }: FrameworkShellProps) {
+export function FrameworkShell<T extends ScoutingEntryBase>({
+  router,
+  runtime,
+  gameBindings,
+  logo,
+}: FrameworkShellProps<T>) {
   const resolvedRuntime = {
     ...defaultFrameworkShellRuntime,
     ...runtime,
   };
   const [showSplash, setShowSplash] = useState(resolvedRuntime.showSplashScreen);
   const resolvedRouter = useMemo(
-    () => router ?? createFrameworkRouter(),
-    [router],
+    () => router ?? createFrameworkRouter({ gameBindings, homePageLogo: logo }),
+    [router, gameBindings, logo]
   );
 
   useFrameworkRuntime(resolvedRuntime);
 
-  if (showSplash) {
-    return <SplashScreen onComplete={() => setShowSplash(false)} />;
-  }
+  useEffect(() => {
+    if (router) return;
+    void ensureStrategySnapshotsCurrent().catch(error => {
+      console.error('Failed to initialize strategy snapshot cache:', error);
+    });
+  }, [router]);
 
   return (
-    <ThemeProvider defaultTheme="system" storageKey="vite-ui-theme">
-      <ScoutProvider>
-        <FullscreenProvider>
-          <MaybeWrap
-            enabled={resolvedRuntime.enableWebRtcShell}
-            wrapper={(children) => <WebRTCProvider>{children}</WebRTCProvider>}
-          >
-            <div className="min-h-screen bg-background">
-              <RouterProvider router={resolvedRouter} />
-              {resolvedRuntime.enablePwaPrompts ? (
-                <>
-                  <InstallPrompt />
-                  <PWAUpdatePrompt />
-                </>
-              ) : null}
-              <StatusBarSpacer />
-              {resolvedRuntime.enableWebRtcShell ? (
-                <>
-                  <WebRTCDataRequestDialog />
-                  <WebRTCPushedDataDialog />
-                  <WebRTCNotifications />
-                </>
-              ) : null}
-            </div>
-          </MaybeWrap>
-        </FullscreenProvider>
-      </ScoutProvider>
-    </ThemeProvider>
+    <RemoteSyncRuntimeProvider>
+      {showSplash ? (
+        <SplashScreen onComplete={() => setShowSplash(false)} />
+      ) : (
+        <ThemeProvider defaultTheme="system" storageKey="vite-ui-theme">
+          <ScoutProvider>
+            <FullscreenProvider>
+              <MaybeWrap
+                enabled={resolvedRuntime.enableWebRtcShell}
+                wrapper={children => <WebRTCProvider>{children}</WebRTCProvider>}
+              >
+                <div className="min-h-screen bg-background">
+                  <RouterProvider router={resolvedRouter} />
+                  {resolvedRuntime.enablePwaPrompts ? (
+                    <>
+                      <InstallPrompt />
+                      <PWAUpdatePrompt />
+                    </>
+                  ) : null}
+                  <StatusBarSpacer />
+                  {resolvedRuntime.enableWebRtcShell ? (
+                    <>
+                      <WebRTCDataRequestDialog />
+                      <WebRTCPushedDataDialog />
+                      <WebRTCNotifications />
+                    </>
+                  ) : null}
+                </div>
+              </MaybeWrap>
+            </FullscreenProvider>
+          </ScoutProvider>
+        </ThemeProvider>
+      )}
+    </RemoteSyncRuntimeProvider>
   );
 }

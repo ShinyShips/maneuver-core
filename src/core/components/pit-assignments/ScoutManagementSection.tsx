@@ -5,6 +5,7 @@ import { Input } from "@/core/components/ui/input";
 import { AlertCircle, Users, UserPlus, Trash2, Wifi, WifiOff } from 'lucide-react';
 import { Alert, AlertDescription } from "@/core/components/ui/alert";
 import { useScoutManagement } from '@/core/hooks/useScoutManagement';
+import { MAX_SCOUT_NAME_LENGTH } from '@/core/sync/canonicalDocumentIdentity';
 import { useWebRTC } from '@/core/contexts/WebRTCContext';
 import { toast } from "sonner";
 
@@ -86,6 +87,7 @@ export const ScoutManagementSection: React.FC = () => {
           <div className="flex gap-2">
             <Input
               placeholder="Enter scout name or initials..."
+              maxLength={MAX_SCOUT_NAME_LENGTH}
               value={newScoutName}
               onChange={(e) => setNewScoutName(e.target.value)}
               onKeyPress={handleKeyPress}

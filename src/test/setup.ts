@@ -4,6 +4,10 @@ import { cleanup } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 import { resetTestHarnessState } from '@/core/testing/fixtures';
 import { resetOnlineState } from '@/core/testing/network';
+import { configureStrategySnapshotBuilder } from '@/core/lib/strategySnapshotCache';
+import { buildYearlyStrategySnapshot } from '@/game-template/strategySnapshotBuilder';
+
+configureStrategySnapshotBuilder(buildYearlyStrategySnapshot);
 
 function installBrowserMocks() {
   Object.defineProperty(window, 'matchMedia', {
@@ -43,6 +47,7 @@ function installBrowserMocks() {
     configurable: true,
     writable: true,
     value: {
+      addEventListener: vi.fn(),
       register: vi.fn().mockResolvedValue({
         addEventListener: vi.fn(),
         waiting: null,

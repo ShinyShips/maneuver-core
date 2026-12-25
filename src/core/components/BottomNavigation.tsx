@@ -1,4 +1,4 @@
-import { Binoculars, Wifi, QrCode, TrendingUp, Map } from 'lucide-react';
+import { Binoculars, Wifi, QrCode, TrendingUp, Map, Cloud } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { cn } from '@/core/lib/utils';
 import { usePWA } from '@/core/hooks/usePWA';
@@ -32,13 +32,18 @@ const navItems: BottomNavItem[] = [
     href: '/game-start',
   },
   {
+    icon: Cloud,
+    label: 'Sync',
+    href: '/remote-sync',
+  },
+  {
     icon: Wifi,
-    label: 'WiFi Data',
+    label: 'WiFi',
     href: '/peer-transfer',
   },
   {
     icon: QrCode,
-    label: 'QR Data',
+    label: 'QR',
     href: '/qr-transfer',
   },
   {
@@ -89,18 +94,19 @@ export function BottomNavigation() {
             Development Mode: Bottom nav will only show in PWA
           </div>
         )}
-        <nav className="flex items-center justify-around py-2 px-4">
+        <nav className="flex items-center justify-around px-1 py-2 sm:px-4">
           {navItems.map((item) => {
             const Icon = item.icon;
-            const isActive = location.pathname === item.href;
+            const isActive = location.pathname === item.href || location.pathname.startsWith(item.href + '/');
 
             return (
               <Button
                 key={item.href}
+                aria-current={isActive ? 'page' : undefined}
                 variant="ghost"
                 onClick={() => handleNavigation(item.href, item.label)}
                 className={cn(
-                  "flex flex-col items-center gap-1 p-2 rounded-lg transition-colors",
+                  "flex flex-col items-center gap-1 px-0 py-2 has-[>svg]:px-0 rounded-lg transition-colors",
                   "min-w-0 flex-1 max-w-16 h-auto",
                   isActive
                     ? "text-primary bg-primary/10"

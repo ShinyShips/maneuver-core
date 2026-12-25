@@ -321,12 +321,9 @@ if (userConfirmsLeaving) {
 - `EndgamePage.tsx` - After successful match submission
 - `useNavigationConfirm.ts` - When user confirms leaving mid-match
 
-## Future: Phase 2/3
+## Who owns what
 
-When we extract to npm packages (Phase 2), this transformation will be:
-- **Core framework:** Defines `DataTransformation` interface
-- **Game package:** Exports `gameDataTransformation` implementation
-- **Zero changes needed** to existing code!
+`maneuver-core` defines the `DataTransformation` interface. The yearly repo provides the implementation, `gameDataTransformation`.
 
 ---
 

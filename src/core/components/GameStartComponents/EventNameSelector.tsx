@@ -20,41 +20,38 @@ import { Check, ChevronsUpDown, Plus, Trash2, Calendar } from "lucide-react"
 import { cn } from "@/core/lib/utils"
 import { toast } from "sonner"
 
-/**
- * UPDATING EVENTS FOR FUTURE YEARS:
- * 
- * 1. Generate the events JSON file using the Maneuver Event Fetcher utility:
- *    Repository: https://github.com/ShinyShips/Maneuver-utilities/tree/main/event_fetcher
- *    
- *    Quick Start:
- *    - Get a TBA API key from https://www.thebluealliance.com/account
- *    - Set environment variable: export TBA_API_KEY="your_key_here"
- *    - Run: python get_events.py 2027 --save --output events_2027.json
- *    
- *    This will generate a JSON file with format:
- *    [{ "name": "Event Name", "key": "2027code", "week": 0-7 | null }]
- * 
- * 2. Save the JSON file:
- *    - Location: src/core/data/events_YYYY.json
- *    - Current: src/core/data/events_2026.json
- *    - Move the generated file to this directory
- * 
- * 3. Update this file (EventNameSelector.tsx):
- *    - Line ~54: Change import to point to your new file
- *      import eventsYYYY from "@/core/data/events_YYYY.json"
- *    - Line ~56: Update interface name (optional)
- *      interface EventYYYY { name: string; key: string; week: number | null; }
- *    - Line ~63: Update variable name
- *      const officialEvents = eventsYYYY as EventYYYY[];
- * 
- * See src/core/data/README.md for more detailed instructions.
- */
-import events2026 from "@/core/data/events_2026.json"
+import { officialEvents } from "@/core/data/eventCatalog"
 
-interface Event2026 {
-  name: string;
-  key: string;
-  week: number | null;
+export function OfficialEventOptions({ selected, onSelect }: {
+  selected: string[]
+  onSelect(key: string, name: string): void
+}) {
+  return (
+    <CommandGroup heading="Official Events">
+      {officialEvents.map(event => {
+        const checked = selected.includes(event.key)
+        return (
+          <CommandItem
+            key={event.key}
+            value={`${event.name} (${event.key})${event.week !== null ? ` - Week ${event.week}` : ''}`}
+            onSelect={() => onSelect(event.key, event.name)}
+            className="flex min-h-11 cursor-pointer items-center gap-2"
+          >
+            <Check className={cn("size-4", !checked && "opacity-0")} />
+            <Calendar className="size-4 text-muted-foreground" />
+            <span className="min-w-0 flex-1 text-sm [overflow-wrap:anywhere]">
+              {checked && <span className="sr-only">Selected </span>}
+              {event.name}
+            </span>
+            <span className="flex shrink-0 flex-col items-end text-xs text-muted-foreground">
+              {event.week !== null && <span>W{event.week}</span>}
+              <span className="font-mono">{event.key}</span>
+            </span>
+          </CommandItem>
+        )
+      })}
+    </CommandGroup>
+  )
 }
 
 interface EventNameSelectorProps {
@@ -76,8 +73,6 @@ export function EventNameSelector({
   const [newEventName, setNewEventName] = useState("")
   const [showAddForm, setShowAddForm] = useState(false)
 
-  // Cast the imported JSON to the correct type
-  const officialEvents = events2026 as Event2026[];
 
   // Load custom events from localStorage on component mount
   useEffect(() => {
@@ -232,39 +227,7 @@ export function EventNameSelector({
               </CommandGroup>
             )}
 
-            {/* Official Events */}
-            <CommandGroup heading="Official Events">
-              {officialEvents.map((event) => {
-                const displayName = `${event.name} (${event.key})${event.week !== null ? ` - Week ${event.week}` : ''}`
-                return (
-                  <CommandItem
-                    key={event.key}
-                    value={displayName}
-                    onSelect={() => saveEvent(event.key, event.name)}
-                    className="flex items-center justify-between"
-                  >
-                    <div className="flex items-center">
-                      <Check
-                        className={cn(
-                          "mr-2 h-4 w-4",
-                          currentEventKey === event.key ? "opacity-100" : "opacity-0"
-                        )}
-                      />
-                      <div className="flex items-center gap-2">
-                        <Calendar className="h-4 w-4 text-muted-foreground" />
-                        <span className="text-sm">{event.name}</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {event.week !== null && (
-                        <span className="text-xs text-muted-foreground">W{event.week}</span>
-                      )}
-                      <span className="text-xs font-mono text-muted-foreground">{event.key}</span>
-                    </div>
-                  </CommandItem>
-                )
-              })}
-            </CommandGroup>
+            <OfficialEventOptions selected={[currentEventKey]} onSelect={saveEvent} />
 
             {/* Custom Events */}
             {allowCustomEvents && customEvents.length > 0 && (

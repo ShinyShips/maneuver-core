@@ -1,3 +1,4 @@
+import { gameCompatibilityBindings } from '@/game-template/testing/compatibilityManifest';
 import { render, type RenderResult } from '@testing-library/react';
 import {
   FrameworkShell,
@@ -5,11 +6,7 @@ import {
   type CreateFrameworkRouterOptions,
   type FrameworkShellRuntimeOptions,
 } from '@/core/app/frameworkShell';
-import {
-  emptyStateFixture,
-  loadTestHarnessFixture,
-  type TestHarnessFixture,
-} from './fixtures';
+import { emptyStateFixture, loadTestHarnessFixture, type TestHarnessFixture } from './fixtures';
 import { createOfflineController, type OfflineController } from './network';
 
 export interface RenderFrameworkShellOptions {
@@ -17,7 +14,7 @@ export interface RenderFrameworkShellOptions {
   initialEntries?: string[];
   online?: boolean;
   runtime?: Partial<FrameworkShellRuntimeOptions>;
-  routerOptions?: Omit<CreateFrameworkRouterOptions, 'initialEntries' | 'kind'>;
+  routerOptions?: Partial<Omit<CreateFrameworkRouterOptions, 'initialEntries' | 'kind'>>;
 }
 
 export interface RenderFrameworkShellResult extends RenderResult {
@@ -39,6 +36,7 @@ export async function renderFrameworkShell({
   const router = createFrameworkRouter({
     kind: 'memory',
     initialEntries,
+    gameBindings: gameCompatibilityBindings as CreateFrameworkRouterOptions['gameBindings'],
     ...routerOptions,
   });
 
@@ -54,7 +52,7 @@ export async function renderFrameworkShell({
           enableDebugGlobals: false,
           ...runtime,
         }}
-      />,
+      />
     ),
     offlineController,
     router,

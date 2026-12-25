@@ -124,7 +124,7 @@ const TeleopScoringPage = () => {
   };
 
   return (
-    <div className="h-fit w-full flex flex-col items-center px-4 pt-12 pb-24 2xl:pb-6">
+    <div className="h-fit w-full flex flex-col items-center px-4 pt-4 2xl:pt-12 pb-24 2xl:pb-6">
       <div className="w-full max-w-7xl">
         <h1 className="text-2xl font-bold pb-4">Teleoperated</h1>
       </div>

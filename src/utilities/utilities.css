@@ -1,0 +1,65 @@
+/* Operator IDs, native selects and JSON must fit narrow grid tracks. */
+#utilities-root {
+  overflow-wrap: anywhere;
+}
+
+#utilities-root :where(.grid > *, .flex > *, select, pre) {
+  min-width: 0;
+}
+
+#utilities-root :where(button, [data-slot='badge']) {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+}
+
+#utilities-root [role='img'] svg {
+  max-width: 100%;
+  height: auto;
+}
+
+@media (width < 48rem) {
+  #utilities-root [data-slot='card'] {
+    gap: 1.25rem;
+    padding-block: 1.25rem;
+  }
+
+  #utilities-root :where([data-slot='card-header'], [data-slot='card-content']) {
+    padding-inline: 1rem;
+  }
+
+  #utilities-root
+    :where(
+      button,
+      [data-slot='button'],
+      select,
+      summary,
+      label:has(input[type='checkbox']),
+      input:not([type='checkbox'])
+    ) {
+    min-height: 2.75rem;
+    width: 100%;
+  }
+
+  #utilities-root :where(select, input, textarea) {
+    font-size: 1rem;
+  }
+
+  #utilities-root [role='img'] {
+    width: min(100%, 19rem);
+  }
+
+  #utilities-root [role='img'] svg {
+    width: 100%;
+  }
+
+  #utilities-root input[type='checkbox'] {
+    flex-shrink: 0;
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
+  #utilities-root :where([data-slot='alert-title'], [data-slot='card-title'], label) {
+    line-height: 1.35;
+  }
+}

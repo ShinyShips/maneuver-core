@@ -195,7 +195,7 @@ const JSONUploader: React.FC<JSONUploaderProps> = ({ onBack }) => {
   };
 
   return (
-    <div className="h-screen w-full flex flex-col items-center gap-6 px-4 pt-[var(--header-height)]">
+    <div className="h-screen w-full flex flex-col items-center gap-6 px-4 pt-4 2xl:pt-12">
       <div className="flex flex-col items-center gap-6 max-w-md w-full">
         {/* Navigation Header */}
         <div className="flex items-center justify-between w-full">

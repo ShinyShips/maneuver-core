@@ -11,6 +11,7 @@
 import {
     Scout,
     MatchPrediction,
+    ScoutAchievement,
     LeaderboardEntry,
     Leaderboard
 } from '@/core/types/gamification';
@@ -40,18 +41,10 @@ export interface Achievement {
     icon?: string;
 }
 
-// Scout's unlocked achievement record
-export interface ScoutAchievement {
-    id: string;
-    achievementId: string;
-    scoutName: string;
-    unlockedAt: number;
-    progress?: number;
-}
-
 export type {
     Scout,
     MatchPrediction,
+    ScoutAchievement,
     LeaderboardEntry,
     Leaderboard
 };

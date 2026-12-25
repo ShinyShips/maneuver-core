@@ -1,0 +1,33 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "document_changes",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "document.scopeKey",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "cursor",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "document_changes",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "documentType",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "cursor",
+          "order": "ASCENDING"
+        }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

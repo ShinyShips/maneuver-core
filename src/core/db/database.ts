@@ -1,15 +1,16 @@
 /**
  * Generic Dexie database layer for maneuver-core
- * 
+ *
  * This is the year-agnostic database infrastructure.
  * Game-specific data goes in the `gameData` field as JSON.
- * 
+ *
  * Two separate databases:
  * 1. MatchScoutingDB - Match scouting entries
  * 2. PitScoutingDB - Pit scouting/robot capabilities
  */
 
 import Dexie, { type Table } from 'dexie';
+import type { MatchRescout, RescoutEvidence } from '@/core/sync/remoteSyncDocumentStatus';
 import type {
   ScoutingEntryBase,
   ScoutingDataExport,
@@ -20,6 +21,12 @@ import type {
   PitScoutingEntryBase,
   PitScoutingStats,
 } from '../types';
+import type { StrategySnapshot, StrategySnapshotCacheMetadata } from '../types/strategy-snapshot';
+import {
+  createScoutingEntryChangeIngress,
+  type ScoutingEntryChange,
+  type ScoutingEntryRecord,
+} from './scoutingEntryChangeIngress';
 
 // ============================================================================
 // DATABASE CLASSES
@@ -30,12 +37,22 @@ import type {
  */
 export class MatchScoutingDB extends Dexie {
   scoutingData!: Table<ScoutingEntryBase, string>;
+  strategySnapshots!: Table<StrategySnapshot, string>;
+  strategyCacheMetadata!: Table<StrategySnapshotCacheMetadata, string>;
 
   constructor() {
     super('MatchScoutingDB');
 
     this.version(1).stores({
-      scoutingData: 'id, teamNumber, matchNumber, allianceColor, scoutName, eventKey, matchKey, timestamp, isCorrected, [teamNumber+eventKey], [scoutName+eventKey+matchNumber]'
+      scoutingData:
+        'id, teamNumber, matchNumber, allianceColor, scoutName, eventKey, matchKey, timestamp, isCorrected, [teamNumber+eventKey], [scoutName+eventKey+matchNumber]',
+    });
+
+    this.version(3).stores({
+      scoutingData:
+        'id, teamNumber, matchNumber, allianceColor, scoutName, eventKey, matchKey, timestamp, isCorrected, [teamNumber+eventKey], [scoutName+eventKey+matchNumber]',
+      strategySnapshots: 'id, teamNumber, eventKey, updatedAt, cacheVersion, [teamNumber+eventKey]',
+      strategyCacheMetadata: 'id, version, updatedAt',
     });
   }
 }
@@ -50,7 +67,7 @@ export class PitScoutingDB extends Dexie {
     super('PitScoutingDB');
 
     this.version(1).stores({
-      pitScoutingData: 'id, teamNumber, eventKey, scoutName, timestamp, [teamNumber+eventKey]'
+      pitScoutingData: 'id, teamNumber, eventKey, scoutName, timestamp, [teamNumber+eventKey]',
     });
   }
 }
@@ -62,6 +79,19 @@ export class PitScoutingDB extends Dexie {
 export const db = new MatchScoutingDB();
 export const pitDB = new PitScoutingDB();
 
+db.on('blocked', () => {
+  console.warn(
+    'MatchScoutingDB upgrade blocked. Close other tabs or older app instances, then reload.'
+  );
+});
+
+db.on('versionchange', () => {
+  console.warn(
+    'MatchScoutingDB version change detected. Closing current connection so the upgrade can proceed.'
+  );
+  db.close();
+});
+
 // Open databases and log any errors
 db.open().catch(error => {
   console.error('Failed to open MatchScoutingDB:', error);
@@ -69,6 +99,111 @@ db.open().catch(error => {
 
 pitDB.open().catch(error => {
   console.error('Failed to open PitScoutingDB:', error);
+});
+
+const scoutingEntryChangeIngress = createScoutingEntryChangeIngress({
+  store: {
+    async load(documentIds) {
+      return (await db.scoutingData.bulkGet([...documentIds])) as Array<
+        ScoutingEntryRecord | undefined
+      >;
+    },
+    async commit(changes) {
+      const documentIdsToDelete = changes.flatMap(change =>
+        change.operation === 'delete' ? [change.documentId] : []
+      );
+      const entriesToUpsert = changes.flatMap(change =>
+        change.operation === 'upsert' ? [change.entry] : []
+      );
+      await db.transaction('rw', db.scoutingData, async () => {
+        if (documentIdsToDelete.length > 0) {
+          await db.scoutingData.bulkDelete(documentIdsToDelete);
+        }
+        if (entriesToUpsert.length > 0) {
+          await db.scoutingData.bulkPut(entriesToUpsert);
+        }
+      });
+    },
+  },
+  projection: {
+    async applyUpserts(entries, previousEntries) {
+      const { applyScoutingEntriesUpsertToStrategySnapshots } =
+        await import('@/core/lib/strategySnapshotCache');
+      await applyScoutingEntriesUpsertToStrategySnapshots([...entries], [...previousEntries]);
+    },
+    async applyDeletes(entries) {
+      const { applyScoutingEntriesUpsertToStrategySnapshots } =
+        await import('@/core/lib/strategySnapshotCache');
+      await applyScoutingEntriesUpsertToStrategySnapshots([], [...entries]);
+    },
+  },
+  outbox: {
+    async enqueueUpsert(entry, rescout) {
+      const { enqueueScoutingEntryUpsert } = await import('@/core/sync/canonicalDocumentQueue');
+      enqueueScoutingEntryUpsert(entry, rescout);
+    },
+    async discard(documentId) {
+      const { discardQueuedScoutingEntry } = await import('@/core/sync/canonicalDocumentQueue');
+      discardQueuedScoutingEntry(documentId);
+    },
+  },
+});
+
+// Keep the replica write, outbox notification and projection in order. Recovery must
+// not remove an entry while its earlier local write is still waiting to enqueue.
+let scoutingEntryChanges = Promise.resolve();
+function serializeScoutingEntryChange<TResult>(work: () => Promise<TResult>): Promise<TResult> {
+  const operation = scoutingEntryChanges.then(work);
+  scoutingEntryChanges = operation.then(() => undefined, () => undefined);
+  return operation;
+}
+
+export const commitLocalScoutingEntryChanges = async (
+  changes: readonly ScoutingEntryChange[]
+): Promise<void> => serializeScoutingEntryChange(() => scoutingEntryChangeIngress.commitLocal(changes));
+
+export const applyRemoteScoutingEntryChanges = async (
+  changes: readonly ScoutingEntryChange[]
+): Promise<void> => serializeScoutingEntryChange(() => scoutingEntryChangeIngress.applyRemote(changes));
+
+export const maintainScoutingEntryReplica = async (
+  changes: readonly ScoutingEntryChange[]
+): Promise<void> => serializeScoutingEntryChange(() => scoutingEntryChangeIngress.maintainReplica(changes));
+
+/** Apply a team record unless the local one is newer. Compares and saves in one transaction. */
+export const applyRemoteScoutingEntryIfNewer = (
+  entry: ScoutingEntryRecord
+): Promise<boolean> => serializeScoutingEntryChange(async () => {
+  const { shouldApplyRemoteScoutingEntry } = await import('@/core/sync/scoutingEntryDocuments');
+  const { applyScoutingEntriesUpsertToStrategySnapshots } =
+    await import('@/core/lib/strategySnapshotCache');
+  const result = await db.transaction('rw', db.scoutingData, async () => {
+    const previous = await db.scoutingData.get(entry.id) as ScoutingEntryRecord | undefined;
+    if (!shouldApplyRemoteScoutingEntry(previous, entry)) return { applied: false };
+    await db.scoutingData.put(entry);
+    return { applied: true, previous };
+  });
+  if (result.applied) {
+    await applyScoutingEntriesUpsertToStrategySnapshots([entry], result.previous ? [result.previous] : []);
+  }
+  return result.applied;
+});
+
+/** Remove records after `archive` has saved them. If it throws, nothing is removed. */
+export const archiveScoutingEntryReplica = (
+  documentIds: readonly string[],
+  archive: (entries: readonly ScoutingEntryRecord[]) => void
+): Promise<void> => serializeScoutingEntryChange(async () => {
+  const { applyScoutingEntriesUpsertToStrategySnapshots } =
+    await import('@/core/lib/strategySnapshotCache');
+  const removed = await db.transaction('rw', db.scoutingData, async () => {
+    const entries = (await db.scoutingData.bulkGet([...documentIds]))
+      .filter((entry): entry is ScoutingEntryRecord => entry !== undefined);
+    archive(entries);
+    await db.scoutingData.bulkDelete([...documentIds]);
+    return entries;
+  });
+  await applyScoutingEntriesUpsertToStrategySnapshots([], removed);
 });
 
 // ============================================================================
@@ -79,9 +214,12 @@ pitDB.open().catch(error => {
  * Save a single scouting entry
  */
 export const saveScoutingEntry = async <TGameData = Record<string, unknown>>(
-  entry: ScoutingEntryBase<TGameData>
+  entry: ScoutingEntryBase<TGameData>,
+  rescout?: MatchRescout
 ): Promise<void> => {
-  await db.scoutingData.put(entry as ScoutingEntryBase<Record<string, unknown>>);
+  await commitLocalScoutingEntryChanges([
+    { operation: 'upsert', entry: entry as ScoutingEntryRecord, rescout },
+  ]);
 };
 
 /**
@@ -90,7 +228,37 @@ export const saveScoutingEntry = async <TGameData = Record<string, unknown>>(
 export const saveScoutingEntries = async <TGameData = Record<string, unknown>>(
   entries: ScoutingEntryBase<TGameData>[]
 ): Promise<void> => {
-  await db.scoutingData.bulkPut(entries as ScoutingEntryBase<Record<string, unknown>>[]);
+  await commitLocalScoutingEntryChanges(
+    entries.map(entry => ({ operation: 'upsert', entry: entry as ScoutingEntryRecord }))
+  );
+};
+
+export const replaceScoutingEntry = async <TGameData = Record<string, unknown>>(
+  previousDocumentId: string,
+  entry: ScoutingEntryBase<TGameData>,
+  rescout?: RescoutEvidence
+): Promise<void> => {
+  const changes: ScoutingEntryChange[] = [];
+  if (previousDocumentId !== entry.id) {
+    changes.push({ operation: 'delete', documentId: previousDocumentId });
+  }
+  changes.push({ operation: 'upsert', entry: entry as ScoutingEntryRecord, rescout });
+  await commitLocalScoutingEntryChanges(changes);
+};
+
+export const replaceAllScoutingEntries = async <TGameData = Record<string, unknown>>(
+  entries: ScoutingEntryBase<TGameData>[]
+): Promise<void> => {
+  const existingEntries = await db.scoutingData.toArray();
+  const incomingDocumentIds = new Set(entries.map(entry => entry.id));
+  await commitLocalScoutingEntryChanges([
+    ...existingEntries
+      .filter(entry => !incomingDocumentIds.has(entry.id))
+      .map(entry => ({ operation: 'delete', documentId: entry.id }) as const),
+    ...entries.map(
+      entry => ({ operation: 'upsert', entry: entry as ScoutingEntryRecord }) as const
+    ),
+  ]);
 };
 
 /**
@@ -182,7 +350,7 @@ export const updateScoutingEntryWithCorrection = async <TGameData = Record<strin
   }
 
   const updatedEntry: Partial<ScoutingEntryBase<Record<string, unknown>>> = {
-    ...newData as ScoutingEntryBase<Record<string, unknown>>,
+    ...(newData as ScoutingEntryBase<Record<string, unknown>>),
     timestamp: Date.now(),
     isCorrected: true,
     correctionCount: (existing.correctionCount || 0) + 1,
@@ -191,15 +359,19 @@ export const updateScoutingEntryWithCorrection = async <TGameData = Record<strin
     correctionNotes: correctionNotes,
   };
 
-  await db.scoutingData.put(updatedEntry as ScoutingEntryBase<Record<string, unknown>>);
+  // Moving the correction to another match is a different report, not an edit of this one.
+  await replaceScoutingEntry(
+    id,
+    updatedEntry as ScoutingEntryRecord,
+    updatedEntry.id === id ? 'keep-pending' : undefined
+  );
 };
 
 /**
  * Delete a single scouting entry
  */
-export const deleteScoutingEntry = async (id: string): Promise<void> => {
-  await db.scoutingData.delete(id);
-};
+export const deleteScoutingEntry = async (id: string): Promise<void> =>
+  commitLocalScoutingEntryChanges([{ operation: 'delete', documentId: id }]);
 
 /**
  * Toggle whether a scouting entry should be excluded from aggregate stats.
@@ -208,10 +380,18 @@ export const updateScoutingEntryIgnoreForStats = async (
   id: string,
   ignoreForStats: boolean
 ): Promise<void> => {
-  const updatedCount = await db.scoutingData.update(id, { ignoreForStats });
-  if (updatedCount === 0) {
+  const existing = await db.scoutingData.get(id);
+  if (!existing) {
     throw new Error(`Scouting entry not found: ${id}`);
   }
+
+  await commitLocalScoutingEntryChanges([
+    {
+      operation: 'upsert',
+      entry: { ...existing, ignoreForStats },
+      rescout: 'keep-pending',
+    },
+  ]);
 };
 
 /**
@@ -219,6 +399,8 @@ export const updateScoutingEntryIgnoreForStats = async (
  */
 export const clearAllScoutingData = async (): Promise<void> => {
   await db.scoutingData.clear();
+  await db.strategySnapshots.clear();
+  await db.strategyCacheMetadata.clear();
 };
 
 // ============================================================================
@@ -266,7 +448,9 @@ export const getFilterOptions = async (): Promise<FilterOptions> => {
   const stats = await getDBStats();
   const entries = await db.scoutingData.toArray();
 
-  const alliances = [...new Set(entries.map(e => e.allianceColor).filter(Boolean))].sort() as string[];
+  const alliances = [
+    ...new Set(entries.map(e => e.allianceColor).filter(Boolean)),
+  ].sort() as string[];
 
   return {
     teams: stats.teams,
@@ -295,11 +479,24 @@ export const queryScoutingEntries = async <TGameData = Record<string, unknown>>(
   const results = await collection.toArray();
 
   return results.filter(entry => {
-    if (filters.teamNumbers && entry.teamNumber && !filters.teamNumbers.includes(entry.teamNumber)) return false;
-    if (filters.matchNumbers && entry.matchNumber && !filters.matchNumbers.includes(entry.matchNumber)) return false;
-    if (filters.eventKeys && entry.eventKey && !filters.eventKeys.includes(entry.eventKey)) return false;
-    if (filters.alliances && entry.allianceColor && !filters.alliances.includes(entry.allianceColor)) return false;
-    if (filters.scoutNames && entry.scoutName && !filters.scoutNames.includes(entry.scoutName)) return false;
+    if (filters.teamNumbers && entry.teamNumber && !filters.teamNumbers.includes(entry.teamNumber))
+      return false;
+    if (
+      filters.matchNumbers &&
+      entry.matchNumber &&
+      !filters.matchNumbers.includes(entry.matchNumber)
+    )
+      return false;
+    if (filters.eventKeys && entry.eventKey && !filters.eventKeys.includes(entry.eventKey))
+      return false;
+    if (
+      filters.alliances &&
+      entry.allianceColor &&
+      !filters.alliances.includes(entry.allianceColor)
+    )
+      return false;
+    if (filters.scoutNames && entry.scoutName && !filters.scoutNames.includes(entry.scoutName))
+      return false;
     return true;
   }) as ScoutingEntryBase<TGameData>[];
 };
@@ -325,14 +522,13 @@ export const importScoutingData = async <TGameData = Record<string, unknown>>(
 ): Promise<ImportResult> => {
   try {
     if (mode === 'overwrite') {
-      await clearAllScoutingData();
-      await db.scoutingData.bulkPut(importData.entries as ScoutingEntryBase<Record<string, unknown>>[]);
+      await replaceAllScoutingEntries(importData.entries);
       return { success: true, importedCount: importData.entries.length };
     } else {
       const existingIds = await db.scoutingData.orderBy('id').keys();
       const existingIdSet = new Set(existingIds);
       const newEntries = importData.entries.filter(entry => !existingIdSet.has(entry.id));
-      await db.scoutingData.bulkPut(newEntries as ScoutingEntryBase<Record<string, unknown>>[]);
+      await saveScoutingEntries(newEntries);
       return {
         success: true,
         importedCount: newEntries.length,
@@ -353,45 +549,33 @@ export const importScoutingData = async <TGameData = Record<string, unknown>>(
 // PIT SCOUTING OPERATIONS
 // ============================================================================
 
-export const savePitScoutingEntry = async (
-  entry: PitScoutingEntryBase
-): Promise<void> => {
+export const savePitScoutingEntry = async (entry: PitScoutingEntryBase): Promise<void> => {
   await pitDB.pitScoutingData.put(entry);
 };
 
-export const loadAllPitScoutingEntries = async (): Promise<
-  PitScoutingEntryBase[]
-> => {
-  return (await pitDB.pitScoutingData.toArray());
+export const loadAllPitScoutingEntries = async (): Promise<PitScoutingEntryBase[]> => {
+  return await pitDB.pitScoutingData.toArray();
 };
 
 export const loadPitScoutingByTeam = async (
   teamNumber: number
 ): Promise<PitScoutingEntryBase[]> => {
-  return (await pitDB.pitScoutingData
-    .where('teamNumber')
-    .equals(teamNumber)
-    .toArray());
+  return await pitDB.pitScoutingData.where('teamNumber').equals(teamNumber).toArray();
 };
 
 export const loadPitScoutingByTeamAndEvent = async (
   teamNumber: number,
   eventKey: string
 ): Promise<PitScoutingEntryBase | undefined> => {
-  const results = (await pitDB.pitScoutingData
+  const results = await pitDB.pitScoutingData
     .where('[teamNumber+eventKey]')
     .equals([teamNumber, eventKey])
-    .toArray());
+    .toArray();
   return results.sort((a, b) => b.timestamp - a.timestamp)[0];
 };
 
-export const loadPitScoutingByEvent = async (
-  eventKey: string
-): Promise<PitScoutingEntryBase[]> => {
-  return (await pitDB.pitScoutingData
-    .where('eventKey')
-    .equals(eventKey)
-    .toArray());
+export const loadPitScoutingByEvent = async (eventKey: string): Promise<PitScoutingEntryBase[]> => {
+  return await pitDB.pitScoutingData.where('eventKey').equals(eventKey).toArray();
 };
 
 export const deletePitScoutingEntry = async (id: string): Promise<void> => {

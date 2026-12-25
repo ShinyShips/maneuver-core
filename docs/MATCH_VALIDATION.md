@@ -57,9 +57,9 @@ core/
     └── scoutingDatabase.ts        # Scouting data queries
 ```
 
-## Game-Template Customization
+## Customizing for a season
 
-Match Validation uses the game-schema for scoring comparisons. The following exports are required:
+`useMatchValidation` reads action and toggle mappings directly from `src/game-template/game-schema.ts`:
 
 ### Required in `game-schema.ts`
 
@@ -76,7 +76,9 @@ export function getAllMappedToggleKeys(): string[] {
 }
 ```
 
-### TBA Score Mapping
+The page also relies on the yearly repo's validation configuration and score semantics.
+
+### TBA score mapping
 
 The validation compares these score categories:
 - **autoPoints** - Autonomous phase scoring
@@ -171,8 +173,12 @@ gameData: {
 
 The validation flattens this structure when aggregating.
 
+## `ValidationRules<T>` is not used here yet
+
+Yearly repos also provide `ValidationRules<T>` through `GameProvider`, but this page and its hook read the `game-schema.ts` mappings directly. Changing only `ValidationRules<T>` won't change this page.
+
 ## Related Documentation
 
-- [HOOKS_GUIDE.md](HOOKS_GUIDE.md) - `useMatchValidation` hook reference
+- [HOOKS_REFERENCE.md](HOOKS_REFERENCE.md) - `useMatchValidation` hook reference
 - [DATABASE.md](DATABASE.md) - IndexedDB schema
 - [DATA_TRANSFORMATION.md](DATA_TRANSFORMATION.md) - How scouting data is structured

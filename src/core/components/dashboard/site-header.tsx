@@ -3,114 +3,40 @@ import { Button } from "@/core/components/ui/button"
 import { Separator } from "@/core/components/ui/separator"
 import { SidebarTrigger } from "@/core/components/ui/sidebar"
 import { PageHelpTooltip } from "@/core/components/PageHelpTooltip";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 
 export function SiteHeader() {
   const location = useLocation();
   
   const [isHeaderVisible, setIsHeaderVisible] = useState(true);
-  const [isMobile, setIsMobile] = useState(false);
+  const headerRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    const checkIsMobile = () => {
-      const mobile = window.innerWidth < 1536;
-      setIsMobile(mobile);
-      
-      if (!mobile) {
+    const container = headerRef.current?.parentElement;
+    if (!container) return;
+
+    let lastScrollY = container.scrollTop;
+    setIsHeaderVisible(true);
+
+    const handleScroll = () => {
+      const currentScrollY = container.scrollTop;
+      if (currentScrollY <= 50 || lastScrollY - currentScrollY > 10) {
         setIsHeaderVisible(true);
-        return;
+      } else if (currentScrollY > 100 && currentScrollY > lastScrollY) {
+        setIsHeaderVisible(false);
       }
+      lastScrollY = currentScrollY;
     };
 
-    // Initial check
-    checkIsMobile();
-
-    let lastScrollY = 0;
-    let ticking = false;
-
-    const handleScroll = (e: Event) => {
-      if (!ticking) {
-        requestAnimationFrame(() => {
-          // Get scroll position from the SidebarInset container
-          const scrollContainer = e.target as HTMLElement;
-          const currentScrollY = scrollContainer.scrollTop;
-          
-          if (currentScrollY <= 50) {
-            // Always show header when at top
-            setIsHeaderVisible(true);
-          } else if (currentScrollY > lastScrollY && currentScrollY > 100) {
-            // Hide header when scrolling down significantly
-            setIsHeaderVisible(false);
-          } else if (currentScrollY < lastScrollY && lastScrollY - currentScrollY > 10) {
-            // Show header when scrolling up
-            setIsHeaderVisible(true);
-          }
-
-          lastScrollY = currentScrollY;
-          ticking = false;
-        });
-        ticking = true;
-      }
-    };
-
-    // Find the correct scroll container (SidebarInset)
-    let listenerTimer: number | undefined;
-
-    const addScrollListener = () => {
-      // Wait for DOM to be ready
-      listenerTimer = window.setTimeout(() => {
-        if (typeof document === 'undefined') {
-          return;
-        }
-        const sidebarInset = document.querySelector('main[data-slot="sidebar-inset"]') as HTMLElement;
-        if (sidebarInset) {
-          sidebarInset.addEventListener('scroll', handleScroll, { passive: true });
-        }
-      }, 100);
-    };
-
-    const removeScrollListener = () => {
-      const sidebarInset = document.querySelector('main[data-slot="sidebar-inset"]') as HTMLElement;
-      if (sidebarInset) {
-        sidebarInset.removeEventListener('scroll', handleScroll);
-      }
-    };
-
-    // Add listeners only on mobile
-    if (isMobile) {
-      addScrollListener();
-    }
-
-    // Handle resize
-    const handleResize = () => {
-      removeScrollListener();
-      checkIsMobile();
-      const mobile = window.innerWidth < 1536;
-      if (mobile) {
-        addScrollListener();
-        setIsHeaderVisible(true);
-      } else {
-        setIsHeaderVisible(true);
-      }
-    };
-
-    window.addEventListener('resize', handleResize);
-
-    return () => {
-      if (listenerTimer !== undefined) {
-        window.clearTimeout(listenerTimer);
-      }
-      removeScrollListener();
-      window.removeEventListener('resize', handleResize);
-    };
-  }, [location.pathname, isMobile]); // Re-run when route changes or mobile state changes
+    container.addEventListener('scroll', handleScroll, { passive: true });
+    return () => container.removeEventListener('scroll', handleScroll);
+  }, [location.pathname]);
 
   return (
-    <header 
-      className={`flex h-(--header-height) items-center bg-popover/95 backdrop-blur-sm gap-2 border-b transition-all duration-300 ease-out group-has-data-[collapsible=icon]/sidebar-wrapper:h-(--header-height) py-2 z-30 ${
-        isMobile 
-          ? `fixed top-0 left-0 right-0 ${isHeaderVisible ? 'translate-y-0' : '-translate-y-full'}` 
-          : 'sticky top-0'
+    <header
+      ref={headerRef}
+      className={`sticky top-0 z-30 flex h-(--header-height) shrink-0 items-center gap-2 border-b bg-popover/95 py-2 backdrop-blur-sm transition-transform duration-300 ease-out ${
+        isHeaderVisible ? '' : 'max-2xl:-translate-y-full'
       }`}
     >
       <div className="flex w-full items-center gap-1 px-4 lg:gap-2 lg:px-6">

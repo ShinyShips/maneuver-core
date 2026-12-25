@@ -1,0 +1,39 @@
+/* Button also renders links when used with asChild. */
+:is(#utilities-root, .remote-sync-page) :is([data-slot='button'], [data-slot='dialog-trigger']) {
+  min-height: 2.75rem;
+  height: auto;
+  max-width: 100%;
+  padding: 0.75rem 1rem;
+  white-space: normal;
+  line-height: 1.4;
+}
+
+:is(#utilities-root, .remote-sync-page) summary {
+  min-height: 2.75rem;
+  padding-block: 0.75rem;
+  line-height: 1.25rem;
+}
+
+:is(#utilities-root, .remote-sync-page) [data-slot='alert'] {
+  padding-block: 1rem;
+  row-gap: 0.5rem;
+}
+
+:is(#utilities-root, .remote-sync-page) [data-slot='alert-title'] {
+  line-height: 1.4;
+}
+
+:is(#utilities-root, .remote-sync-page) [data-slot='alert-description']:has([data-slot='button']) {
+  display: grid;
+  gap: 0.75rem;
+  justify-items: start;
+  margin-top: 0.25rem;
+}
+
+:is(#utilities-root, .remote-sync-page) [data-slot='card-header']:has([data-slot='card-description']) {
+  row-gap: 0.75rem;
+}
+
+:is(#utilities-root, .remote-sync-page) .flex:has(> [data-slot='button'] + [data-slot='button']) {
+  gap: 0.75rem;
+}

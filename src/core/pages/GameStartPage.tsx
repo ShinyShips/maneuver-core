@@ -89,7 +89,9 @@ const GameStartPage = () => {
   const [alliance, setAlliance] = useState(
     states?.inputs?.alliance || stationInfo.alliance || ""
   );
-  const [matchNumber, setMatchNumber] = useState(getInitialMatchNumber());
+  const [matchNumber, setMatchNumber] = useState<string>(() => String(getInitialMatchNumber()));
+  const predictionMatch = Number(matchNumber);
+  const validPredictionMatch = Number.isSafeInteger(predictionMatch) && predictionMatch > 0;
   const [matchType, setMatchType] = useState<"qm" | "sf" | "f">("qm");
   const [debouncedMatchNumber, setDebouncedMatchNumber] = useState(matchNumber);
   const [selectTeam, setSelectTeam] = useState(() => {
@@ -142,9 +144,9 @@ const GameStartPage = () => {
   // Effect to load existing prediction when match/event changes
   useEffect(() => {
     const loadExistingPrediction = async () => {
-      if (currentScout && eventKey && matchNumber) {
+      if (currentScout && eventKey && validPredictionMatch) {
         try {
-          const existingPrediction = await getPredictionForMatch(currentScout, eventKey, matchNumber);
+          const existingPrediction = await getPredictionForMatch(currentScout, eventKey, predictionMatch);
           if (existingPrediction) {
             setPredictedWinner(existingPrediction.predictedWinner);
           } else {
@@ -154,11 +156,13 @@ const GameStartPage = () => {
           console.error("Error loading existing prediction:", error);
           setPredictedWinner("none");
         }
+      } else {
+        setPredictedWinner("none");
       }
     };
 
     loadExistingPrediction();
-  }, [matchNumber, eventKey, currentScout]);
+  }, [predictionMatch, validPredictionMatch, eventKey, currentScout]);
 
   useEffect(() => {
     localStorage.setItem(SCOUT_OPTIONS_STORAGE_KEY, JSON.stringify(scoutOptions));
@@ -168,7 +172,7 @@ const GameStartPage = () => {
   useEffect(() => {
     if (isRescoutMode) {
       if (rescoutMatch) {
-        setMatchNumber(rescoutMatch);
+        setMatchNumber(String(rescoutMatch));
       }
       if (rescoutAlliance) {
         setAlliance(rescoutAlliance as 'red' | 'blue');
@@ -191,9 +195,9 @@ const GameStartPage = () => {
   const handlePredictionChange = async (newPrediction: "red" | "blue" | "none") => {
     setPredictedWinner(newPrediction);
 
-    if (newPrediction !== "none" && currentScout && eventKey && matchNumber) {
+    if (newPrediction !== "none" && currentScout && eventKey && validPredictionMatch) {
       try {
-        await createMatchPrediction(currentScout, eventKey, matchNumber, newPrediction);
+        await createMatchPrediction(currentScout, eventKey, predictionMatch, newPrediction);
         toast.success(`Prediction updated: ${newPrediction} alliance to win`);
       } catch (error) {
         console.error("Error saving prediction:", error);
@@ -246,9 +250,9 @@ const GameStartPage = () => {
     if (!validateInputs()) return;
 
     // Save prediction if one was made
-    if (predictedWinner !== "none" && currentScout && eventKey && matchNumber) {
+    if (predictedWinner !== "none" && currentScout && eventKey && validPredictionMatch) {
       try {
-        await createMatchPrediction(currentScout, eventKey, matchNumber, predictedWinner);
+        await createMatchPrediction(currentScout, eventKey, predictionMatch, predictedWinner);
         toast.success(`Prediction saved: ${predictedWinner} alliance to win`);
       } catch (error) {
         console.error("Error saving prediction:", error);
@@ -310,7 +314,7 @@ const GameStartPage = () => {
   }, [matchNumber]);
 
   return (
-    <div className="min-h-screen pt-12 w-full flex flex-col items-center px-4 pb-24 2xl:pb-6">
+    <div className="min-h-screen pt-4 2xl:pt-12 w-full flex flex-col items-center px-4 pb-24 2xl:pb-6">
       <div className="w-full max-w-2xl">
         <h1 className="text-2xl font-bold pb-4">Game Start</h1>
       </div>
@@ -476,7 +480,7 @@ const GameStartPage = () => {
                 <Button
                   variant={predictedWinner === "red" ? "default" : "outline"}
                   onClick={() => handlePredictionChange("red")}
-                  disabled={isRescoutMode}
+                  disabled={isRescoutMode || !validPredictionMatch}
                   className={`h-10 text-sm font-medium ${predictedWinner === "red"
                     ? "bg-red-500 hover:bg-red-600 text-white"
                     : "hover:bg-red-50 hover:text-red-600 hover:border-red-300"
@@ -487,7 +491,7 @@ const GameStartPage = () => {
                 <Button
                   variant={predictedWinner === "blue" ? "default" : "outline"}
                   onClick={() => handlePredictionChange("blue")}
-                  disabled={isRescoutMode}
+                  disabled={isRescoutMode || !validPredictionMatch}
                   className={`h-10 text-sm font-medium ${predictedWinner === "blue"
                     ? "bg-blue-500 hover:bg-blue-600 text-white"
                     : "hover:bg-blue-50 hover:text-blue-600 hover:border-blue-300"

@@ -101,10 +101,10 @@ const HomePage = ({
   };
 
   return (
-    <main className="relative h-screen w-full">
+    <main className="relative h-[calc(100vh-var(--header-height))] w-full 2xl:h-screen">
       <div
         className={cn(
-          "flex flex-col h-screen w-full justify-center items-center gap-6 2xl:pb-6",
+          "flex flex-col h-full w-full justify-center items-center gap-6 2xl:pb-6",
           "bg-size-[40px_40px]",
           "bg-[linear-gradient(to_right,#e4e4e7_1px,transparent_1px),linear-gradient(to_bottom,#e4e4e7_1px,transparent_1px)]",
           "dark:bg-[linear-gradient(to_right,#262626_1px,transparent_1px),linear-gradient(to_bottom,#262626_1px,transparent_1px)]"

@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Button } from "@/core/components/ui/button"
 import { Input } from "@/core/components/ui/input"
+import { MAX_SCOUT_NAME_LENGTH } from "@/core/sync/canonicalDocumentIdentity"
 
 interface AddScoutFormProps {
   onAdd: (name: string) => Promise<void>
@@ -9,7 +10,7 @@ interface AddScoutFormProps {
 }
 
 export function AddScoutForm({ onAdd, onCancel, initialValue = "" }: AddScoutFormProps) {
-  const [newScoutName, setNewScoutName] = useState(initialValue)
+  const [newScoutName, setNewScoutName] = useState(initialValue.slice(0, MAX_SCOUT_NAME_LENGTH))
 
   const handleAdd = async () => {
     if (newScoutName.trim()) {
@@ -30,6 +31,7 @@ export function AddScoutForm({ onAdd, onCancel, initialValue = "" }: AddScoutFor
     <div className="p-2 space-y-2">
       <Input
         placeholder="Enter scout name..."
+        maxLength={MAX_SCOUT_NAME_LENGTH}
         value={newScoutName}
         onChange={(e) => setNewScoutName(e.target.value)}
         onInput={(e) => setNewScoutName((e.target as HTMLInputElement).value)}
