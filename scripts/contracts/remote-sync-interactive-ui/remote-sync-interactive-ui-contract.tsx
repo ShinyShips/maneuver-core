@@ -230,13 +230,14 @@ __setPulledChanges([
     },
   },
 ]);
-await user.click(screen.getByRole('button', { name: 'Sync now' }));
+await user.click(await screen.findByRole('button', { name: 'Sync now' }));
 await screen.findByText('A broken report is stopping sync');
 assert.ok(screen.getByText(/Team 3314 · Match 12/), 'the error names the report to delete');
 assert.ok(screen.getByText(/unsent reports are safe/i));
 assert.equal(screen.queryByText(/Check your connection/), null);
 __setPulledChanges([]);
-await user.click(screen.getByRole('button', { name: 'Sync now' }));
+// The app retries after an error, and the button says "Syncing…" meanwhile.
+await user.click(await screen.findByRole('button', { name: 'Sync now' }));
 await waitFor(() =>
   assert.equal(screen.queryByText('A broken report is stopping sync'), null)
 );

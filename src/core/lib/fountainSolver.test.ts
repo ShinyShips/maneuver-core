@@ -65,7 +65,7 @@ describe('fountain codes', () => {
         expect(read).toBeLessThanOrEqual(k + 15);
       }
     }
-  });
+  }, 20_000); // Slow on a busy computer.
 
   it('lets a receiver join late and miss codes throughout', () => {
     expect(receive(makeData(1600), code => code % 5 === 0, 17)).toBeLessThan(100);

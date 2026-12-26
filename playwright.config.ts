@@ -4,10 +4,14 @@ import { defineConfig, devices } from '@playwright/test';
 const port = 14763;
 const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
+// WebKit can hang while closing on Windows. Wait 30 seconds for it instead of 5 minutes.
+process.env.PWTEST_CHILD_PROCESS_TIMEOUT ??= '30000';
+
 export default defineConfig({
   testDir: './tests/e2e',
   fullyParallel: true,
   workers: 2,
+  reporter: [[process.env.CI ? 'dot' : 'list'], ['./tests/e2e/ignoreCloseHang.ts']],
   expect: {
     timeout: 10_000,
   },

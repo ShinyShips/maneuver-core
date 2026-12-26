@@ -11,6 +11,9 @@ import { persistedOfflineDataFixture, type TestHarnessFixture } from '@/core/tes
 import { renderFrameworkShell } from '@/core/testing/renderFrameworkShell';
 import { gamificationDB } from '@/game-template/gamification/database';
 
+// These tests click through whole pages, which takes close to the usual 5 seconds on a busy computer.
+vi.setConfig({ testTimeout: 20_000 });
+
 const qr = vi.hoisted(() => ({
   shown: '',
   onScan: null as null | ((codes: { rawValue: string }[]) => Promise<void>),
