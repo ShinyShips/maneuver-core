@@ -21,9 +21,8 @@ The file contains every synced match report, pit report, robot photo and scout p
 events. Invites, devices and permissions are not included.
 
 Anyone with the file can read the team's data. Keep it private. Files are named like
-`maneuver-backup-3314-2026-12-24-1430.json` and can be up to 200 MB, with up
-to 50 MB of records. Photos add about 8 MB for a 60-team event. Maneuver does not keep a
-copy or a list of past backups.
+`maneuver-backup-3314-2026-12-24-1430.json` and can be up to 200 MB, of which records can use 50 MB.
+Photos add about 8 MB for a 60-team event. Maneuver does not keep a copy or a list of past backups.
 
 ## Restore a space
 

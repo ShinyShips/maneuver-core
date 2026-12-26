@@ -70,7 +70,8 @@ check there. **Sync now** may report no changes if automatic sync got there firs
 7. In B, open **Pit Scouting**, enter the same team and event, and load the existing report. If the photo
    is missing, sync B once more.
 
-**Pass:** B shows A's answers and photo.
+**Pass:** B shows A's answers and photo. In **My Device**, **Recent changes** says the report was sent in A
+and names A's device in B.
 
 ## 6. Check events, disconnecting and small screens
 

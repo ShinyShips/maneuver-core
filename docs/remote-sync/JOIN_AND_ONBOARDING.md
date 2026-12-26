@@ -22,8 +22,9 @@ profiles, are sent to the team. These stay on the device:
 - incomplete or damaged records.
 
 From then on, new reports are saved on the device first and sent when it is online. The app syncs while
-it is open: when it starts, when there is new work, when the connection returns and when the user comes
-back to it. **Sync now** syncs right away.
+it is open: when it starts, when there is new work, when the connection returns, when the user comes
+back to it and about every six minutes. **Sync now** syncs right away, and **Recent changes** lists what
+the device has sent and received.
 
 Reports imported through JSON or QR are sent to the team too.
 

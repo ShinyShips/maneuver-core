@@ -62,7 +62,7 @@ export function recordSentChanges(device: Device, documents: readonly CanonicalS
   );
 }
 
-/** Collects what one download brings in. Add changes oldest first, then save once. */
+/** Builds the list for one download. Add each change, oldest first, then save once at the end. */
 export function collectReceivedChanges(device: Device) {
   const listed: RecentSyncRecordChange[] = [];
   const records = new Set<string>();
@@ -139,7 +139,7 @@ function addChanges(device: Device, added: RecentSyncChange[]) {
   save(device, { ...recent, changes: changes.slice(0, MAX_CHANGES) });
 }
 
-/** `changes` are newest first. */
+/** Leaves out repeats, so a few busy records don't fill the list. `changes` are newest first. */
 function combineRepeats(changes: RecentSyncChange[]): RecentSyncChange[] {
   const newer = new Map<string, RecentSyncRecordChange>();
   const combined: RecentSyncChange[] = [];

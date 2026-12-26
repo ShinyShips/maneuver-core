@@ -56,9 +56,12 @@ Devices catch up by reading the change history in order. Notifications from the 
 sync, but nothing depends on them arriving.
 
 `recentSyncChanges.ts` keeps the last 50 changes for the **Recent changes** list. Each device keeps its
-own, and disconnecting clears it. A download of more than 25 changes becomes one line, and so do repeat
-changes to a record from the same device within five minutes. It is only for display, so a failure to
-save it never stops a sync.
+own, and disconnecting clears it. The list is only for display, so failing to save it never stops a sync.
+To keep it readable, these become one line:
+
+- a download of more than 25 changes;
+- repeat changes to a report from the same device within five minutes, such as adding its photo;
+- all changes to the same scout profile.
 
 ### Pit reports
 
@@ -68,8 +71,8 @@ cleared. For uploads, `basedOnRevision` is how the backend knows which version w
 
 ### Robot photos
 
-Photos are not part of the change history. Every revision would store the photo again, and every device
-would have to download it before applying any report.
+Photos are kept out of the change history. Otherwise every revision of a report would store its photo
+again, and devices would have to download photos before they could apply any reports.
 
 1. `robotPhoto.ts` shrinks a photo when it is taken: 1024 pixels at most, and usually under 100 KB.
 2. After a sync, `pitPhotoSync.ts` uploads it to `pit_photos`, named by the SHA-256 of its contents, so a
@@ -96,9 +99,9 @@ over lists or normalize Unicode names, so devices check again.
 
 ### Deletions and rescouts
 
-A late upload must never bring back a deleted report. When a scout submits a match or pit report again, the device
-records which deletion it has seen in `rescoutAfterRevision`. An upload replaces a deletion only if that
-matches the current one, and `firestore.rules` enforces the same check. Anything else comes back in
+A late upload must never bring back a deleted report. When a scout submits a match or pit report again,
+the device records which deletion it has seen in `rescoutAfterRevision`. An upload replaces a deletion
+only if that matches the current one, and `firestore.rules` enforces the same check. Anything else comes back in
 `blockedByCleanup`, and `browserRestoreEdits.ts` saves it for review. The logic is in
 `canonicalDocumentReconciliation.ts`.
 
@@ -172,9 +175,8 @@ Files named `scripts/*-contract.mjs` start the tests. Longer ones keep their tes
 `scripts/contracts/`. When you add a test, check what a user or caller would see, not internal details such
 as collection names.
 
-On Windows, WebKit sometimes hangs while closing after a test in `test:heavy` has passed, which makes the
-command fail. If the output says the test passed, run the remaining steps from `package.json` one at a
-time.
+On Windows, WebKit sometimes hangs while closing after its tests have passed, and Playwright reports that
+as a failure. `tests/e2e/ignoreCloseHang.ts` passes the run if every test passed and that is the only error.
 
 ### Load tests
 

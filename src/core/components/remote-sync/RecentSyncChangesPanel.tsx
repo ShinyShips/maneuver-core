@@ -19,7 +19,7 @@ import type { RemoteSyncConnection } from '@/core/sync/remoteSyncConnection';
 import type { JoinedDeviceSummary } from '@/core/sync/types';
 
 const SHOWN_AT_FIRST = 6;
-/** The ID used for changes a lead makes in Manage Sync. */
+/** Changes made in Manage Sync use this instead of a device ID. Same as `ownerActorId`. */
 const TEAM_OWNER_ID = 'team-owner';
 
 export function RecentSyncChangesPanel({

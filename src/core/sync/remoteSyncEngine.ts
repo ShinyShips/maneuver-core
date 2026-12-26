@@ -588,11 +588,12 @@ async function pullRemoteChanges(
       // Skip this device's own upload coming back.
       if (isOwn && !isNew) continue;
       pulledCount += 1;
-      // A download from the start brings back records this device had removed.
+      // List everything in a download from the start. It can bring back records this device removed.
       if (isNew || initialCursor === 0) received.add(document);
     }
   } finally {
-    // If the sync stops partway, these changes are still on the device and won't count as new again.
+    // Save even if the sync stops partway. These changes are already on the device, so the next
+    // sync won't see them as new.
     if (loadRemoteSyncConnection()?.deviceId === connection.deviceId) received.save();
   }
   if (cursor !== validatedCursor) {

@@ -272,8 +272,10 @@ export interface PushDocumentsInput<TPayload = unknown> {
     > & {
       /** Only a newly scouted report can reference the deletion applied before submission. */
       rescoutAfterRevision?: number;
-      /** For a pit report: the version it was edited from. If that's still the latest, the edit
-       * replaces it, so cleared answers stay cleared. Otherwise the two are combined. */
+      /**
+       * For a pit report: the version it was edited from. If that's still the latest, the edit
+       * replaces it, so cleared answers stay cleared. Otherwise the two are combined.
+       */
       basedOnRevision?: number;
     }
   >;
