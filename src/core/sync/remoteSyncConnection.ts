@@ -4,6 +4,7 @@ import {
   type DatasetJoinInvitation,
   type SupportedBackendConnection,
 } from './supportedRemoteSyncBackend';
+import { clearRecentSyncChanges } from './recentSyncChanges';
 import type { JoinDatasetInput } from './types';
 
 const CONNECTION_STORAGE_KEY = 'maneuver.remoteSync.connection';
@@ -143,6 +144,7 @@ export function clearRemoteSyncConnection(): void {
   if (typeof window === 'undefined') return;
 
   removeStoredConnection();
+  clearRecentSyncChanges();
   dispatchConnectionChanged();
 }
 

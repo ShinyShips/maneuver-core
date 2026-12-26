@@ -31,6 +31,7 @@ import { getPitReportSyncPort, type PitReportSyncPort } from './pitReportSyncPor
 import { loadSyncCursor, loadSyncCursorEpoch, saveSyncCursor } from './remoteSyncCursor';
 import {
   isAppliedCopy,
+  loadSeenRevision,
   markRemoteSyncDocumentsSynced,
   rememberAppliedDocument,
 } from './remoteSyncDocumentStatus';
@@ -40,6 +41,7 @@ import {
   RemoteSyncDeviceRevokedError,
   ScoutProfileClaimConflictError,
 } from './remoteSyncErrors';
+import { collectReceivedChanges, recordSentChanges } from './recentSyncChanges';
 import { summarizeTeamRecord } from './teamRecordDescription';
 import { disconnectRemoteSyncDeviceIfRevoked } from './remoteSyncRevocation';
 import { preservePostRejoinRecoveryData } from './rejoinRecoveryPreparation';
@@ -406,6 +408,7 @@ async function settleUploads<TPayload>(
   }
   const handled: CanonicalDocumentQueueItem[] = [];
   const applied: CanonicalDocumentQueueItem[] = [];
+  const sent: CanonicalSyncDocument[] = [];
   for (const document of result.committed) {
     const item = itemFor(document);
     if (document.tombstone) {
@@ -415,9 +418,11 @@ async function settleUploads<TPayload>(
     if (await apply(document)) applied.push(item);
     await rememberAppliedDocument(connection, document);
     handled.push(item);
+    sent.push(document);
   }
   if (!handled.length) return;
   canonicalDocumentQueue.acknowledgeUnchanged(handled);
+  recordSentChanges(connection, sent);
   const pending = new Set(
     canonicalDocumentQueue.list({ datasetId, deviceId }).map(item => item.id)
   );
@@ -552,30 +557,43 @@ async function pullRemoteChanges(
     buffer.rows ?? readRemoteChanges(connection, adapter, initialCursor, validatedCursor);
   let cursor = initialCursor;
   let pulledCount = 0;
-  for await (const change of changes) {
-    assertCurrentScope();
-    cursor = change.cursor;
-    try {
-      assertCanonicalDocumentPayload(change.document);
-    } catch (error) {
-      // Privileged backend access can repair history directly. Do not silently skip
-      // newly malformed content if it differs from the revision we actually checked.
-      if (repairedHistory.get(change.cursor) !== await fingerprintChange(change)) throw error;
-      continue;
-    }
-    // A cleanup can precede a repair by many pages. Preserve the pending
-    // version against the final replacement, before any earlier one erases it.
-    const key = createCanonicalDocumentKey(change.documentType, change.documentId);
-    if (change.cursor < (lastReplacement.get(key) ?? 0)) {
-      if (change.document.tombstone || change.authoritativeReplacement) continue;
-      // A queued profile references the live tables. A superseded revision
-      // must not merge into that work or trigger a name collision first.
-      if (change.documentType === 'scout-profile' && hasPendingProfile(connection, change.documentId))
+  const received = collectReceivedChanges(connection);
+  try {
+    for await (const change of changes) {
+      assertCurrentScope();
+      cursor = change.cursor;
+      try {
+        assertCanonicalDocumentPayload(change.document);
+      } catch (error) {
+        // Privileged backend access can repair history directly. Do not silently skip
+        // newly malformed content if it differs from the revision we actually checked.
+        if (repairedHistory.get(change.cursor) !== await fingerprintChange(change)) throw error;
         continue;
+      }
+      // A cleanup can precede a repair by many pages. Preserve the pending
+      // version against the final replacement, before any earlier one erases it.
+      const key = createCanonicalDocumentKey(change.documentType, change.documentId);
+      if (change.cursor < (lastReplacement.get(key) ?? 0)) {
+        if (change.document.tombstone || change.authoritativeReplacement) continue;
+        // A queued profile references the live tables. A superseded revision
+        // must not merge into that work or trigger a name collision first.
+        if (change.documentType === 'scout-profile' && hasPendingProfile(connection, change.documentId))
+          continue;
+      }
+      const { document } = change;
+      const isNew = document.revision > loadSeenRevision(connection, document);
+      const isOwn = document.updatedByDeviceId === connection.deviceId;
+      // Application/storage errors are not payload validation errors and must propagate.
+      if (!(await applyRemoteChange(connection, change))) continue;
+      // Skip this device's own upload coming back.
+      if (isOwn && !isNew) continue;
+      pulledCount += 1;
+      // A download from the start brings back records this device had removed.
+      if (isNew || initialCursor === 0) received.add(document);
     }
-    // Application/storage errors are not payload validation errors and must propagate.
-    const applied = await applyRemoteChange(connection, change);
-    pulledCount += applied ? 1 : 0;
+  } finally {
+    // If the sync stops partway, these changes are still on the device and won't count as new again.
+    if (loadRemoteSyncConnection()?.deviceId === connection.deviceId) received.save();
   }
   if (cursor !== validatedCursor) {
     throw new Error('Remote sync history changed during catch-up. Retry syncing.');

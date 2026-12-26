@@ -55,6 +55,11 @@ The app is at `http://localhost:5173`, with Remote sync at `/remote-sync`. The e
 Devices catch up by reading the change history in order. Notifications from the backend may trigger a
 sync, but nothing depends on them arriving.
 
+`recentSyncChanges.ts` keeps the last 50 changes for the **Recent changes** list. Each device keeps its
+own, and disconnecting clears it. A download of more than 25 changes becomes one line, and so do repeat
+changes to a record from the same device within five minutes. It is only for display, so a failure to
+save it never stops a sync.
+
 ### Pit reports
 
 `savePitScoutingEntry` in `database.ts` keeps one report per team and event. Every save and synced change

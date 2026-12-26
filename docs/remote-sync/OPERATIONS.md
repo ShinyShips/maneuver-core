@@ -61,6 +61,10 @@ You can act on up to five entries at a time.
 
 ## Fix a sync problem
 
+**A report hasn't arrived.** On the device that scouted it, check that **Recent changes** says **Sent**.
+If it isn't listed, check **Unsent** and **Events**: reports from events that aren't selected stay on
+the device. Then tap **Sync now** on the other device and look for the report in its own list.
+
 **A scout profile couldn't be synced.** The shared copy of that profile is damaged. Reports still sync,
 and each device keeps its last good copy. The scout's next change usually repairs it. If not, delete the
 profile under **Browse records**. The notice clears after the next sync.

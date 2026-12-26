@@ -8,6 +8,7 @@ import { useJoinedDatasetOverview } from '@/core/hooks/useJoinedDatasetOverview'
 import { useRemoteSyncConnection } from '@/core/hooks/useRemoteSyncConnection';
 import { JoinedDatasetOverviewPanel } from './JoinedDatasetOverviewPanel';
 import { JoinedDatasetSessionWorkspace } from './JoinedDatasetSessionWorkspace';
+import { RecentSyncChangesPanel } from './RecentSyncChangesPanel';
 import { RejoinRecoveryWorkspace } from './RejoinRecoveryWorkspace';
 
 export default function JoinedRemoteSyncWorkspace() {
@@ -33,6 +34,14 @@ export default function JoinedRemoteSyncWorkspace() {
       <JoinedDatasetSessionWorkspace
         connection={connection}
         onDatasetChanged={datasetOverview.refresh}
+      />
+      <RecentSyncChangesPanel
+        connection={connection}
+        devices={
+          datasetOverview.overview?.datasetId === connection.datasetId
+            ? datasetOverview.overview.joinedDevices
+            : undefined
+        }
       />
 
       {datasetOverview.overview?.datasetId === connection.datasetId &&

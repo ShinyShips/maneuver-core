@@ -10,7 +10,13 @@ import { firebaseSupportedRemoteSyncBackend } from './firebase/firebaseSupported
 import { syncPitPhotos } from './pitPhotoSync';
 import { configurePitReportSyncPort } from './pitReportSyncPort';
 import { submitPostRejoinRecoveryBatch } from './rejoinRecoveryPreparation';
-import { createRemoteSyncConnection, saveRemoteSyncConnection } from './remoteSyncConnection';
+import { loadRecentSyncChanges } from './recentSyncChanges';
+import {
+  clearRemoteSyncConnection,
+  createRemoteSyncConnection,
+  loadRemoteSyncConnection,
+  saveRemoteSyncConnection,
+} from './remoteSyncConnection';
 import { captureRescout } from './remoteSyncDocumentStatus';
 import { syncScoutingEntries } from './remoteSyncEngine';
 import { joinTeamDataset } from './remoteSyncJoinWorkflow';
@@ -99,7 +105,17 @@ class Device {
 
   async sync(client: JoinedDatasetClient = adapter) {
     this.use();
-    await syncScoutingEntries(client);
+    return syncScoutingEntries(client);
+  }
+
+  /** Newest first, such as "received updated Team 3314 · Pit report from B". */
+  recentChanges() {
+    this.use();
+    return loadRecentSyncChanges(loadRemoteSyncConnection()!).changes.map(change =>
+      change.kind === 'download'
+        ? `downloaded ${change.count}`
+        : [change.kind, change.action, change.title, 'from', nameOf(change.deviceId)].join(' ')
+    );
   }
 
   async syncWithPhotos(client: JoinedDatasetClient = adapter) {
@@ -141,6 +157,9 @@ const deleteTeamReport = (lead: Device) =>
 
 let a: Device;
 let b: Device;
+
+const nameOf = (deviceId: string) =>
+  [a, b].find(device => device.deviceId === deviceId)?.name ?? 'unknown';
 
 async function useNewTeamSpace(displayName: string) {
   const dataset = await adapter.createDataset({ displayName, operatorDeviceId: 'operator' });
@@ -416,5 +435,106 @@ describe('robot photos', () => {
     });
     expect(await a.port.load(`${EVENT}:254`)).toHaveProperty('robotPhotoId');
     expect(await a.report()).not.toHaveProperty('robotPhotoId');
+  });
+});
+
+describe('recent changes', () => {
+  const PIT = 'Team 3314 · Pit report';
+
+  it('list what each device sent and received, without its own changes coming back', async () => {
+    await a.save(report());
+    expect(await a.sync()).toMatchObject({ pushedCount: 1, pulledCount: 0 });
+    expect(await b.sync()).toMatchObject({ pushedCount: 0, pulledCount: 1 });
+    await b.edit({ notes: 'from B', timestamp: 2_000 });
+    await b.sync();
+    await a.sync();
+    await a.sync();
+
+    expect(a.recentChanges()).toEqual([
+      `received updated ${PIT} from B`,
+      `sent added ${PIT} from A`,
+    ]);
+    expect(b.recentChanges()).toEqual([
+      `sent updated ${PIT} from B`,
+      `received added ${PIT} from A`,
+    ]);
+  });
+
+  it('show a report and the photo that follows it as one change', async () => {
+    const now = vi.spyOn(Date, 'now');
+    try {
+      now.mockReturnValue(1_000_000);
+      await a.save(report({ robotPhoto: 'photo' }));
+      await a.syncWithPhotos();
+      await b.syncWithPhotos();
+      expect(teamReport()?.revision).toBe(2);
+      expect(a.recentChanges()).toEqual([`sent added ${PIT} from A`]);
+      expect(b.recentChanges()).toEqual([`received added ${PIT} from A`]);
+
+      now.mockReturnValue(1_000_000 + 10 * 60_000);
+      await a.edit({ notes: 'later' });
+      await a.sync();
+      expect(a.recentChanges()).toEqual([`sent updated ${PIT} from A`, `sent added ${PIT} from A`]);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('name a deleted report', async () => {
+    await makeLead(b);
+    await a.save(report());
+    await a.sync();
+    await deleteTeamReport(b);
+    await a.sync();
+    expect(a.recentChanges()[0]).toBe(`received deleted ${PIT} from B`);
+  });
+
+  it('show a big download as one line, and keep only the latest changes', async () => {
+    for (let team = 1; team <= 60; team += 1) await a.save(report({ teamNumber: team }));
+    await a.sync();
+    await b.sync();
+    expect(b.recentChanges()).toEqual(['downloaded 60']);
+    expect(a.recentChanges()).toHaveLength(50);
+    expect(a.recentChanges()[0]).toContain('Team 60 ');
+  });
+
+  it('are listed once if the reply to an upload is lost', async () => {
+    await a.save(report());
+    const losesReply = Object.create(adapter, {
+      pushDocuments: {
+        value: async (input: Parameters<JoinedDatasetClient['pushDocuments']>[0]) => {
+          await adapter.pushDocuments(input);
+          throw new Error('Connection lost.');
+        },
+      },
+    }) as JoinedDatasetClient;
+    await expect(a.sync(losesReply)).rejects.toThrow('Connection lost.');
+    await a.sync();
+    expect(a.recentChanges().filter(line => line.includes('added'))).toEqual([
+      `sent added ${PIT} from A`,
+    ]);
+  });
+
+  it('never stop a sync, and are cleared on disconnect', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await a.save(report());
+    const setItem = Storage.prototype.setItem;
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string
+    ) {
+      if (key.includes('recentChanges')) throw new Error('Storage is full.');
+      setItem.call(this, key, value);
+    });
+    await a.sync();
+    full.mockRestore();
+    expect(teamReport()).toBeDefined();
+
+    await b.sync();
+    const connection = loadRemoteSyncConnection()!;
+    expect(b.recentChanges()).toHaveLength(1);
+    clearRemoteSyncConnection();
+    expect(loadRecentSyncChanges(connection).changes).toEqual([]);
   });
 });

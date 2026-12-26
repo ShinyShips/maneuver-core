@@ -54,6 +54,10 @@ To see a teammate’s report, sync the device that recorded it first, then sync 
 device you’re viewing it on. Open **Strategy → Team Stats** and choose the same event
 and team. Pit reports sync too, and robot photos follow shortly after them.
 
+**Recent changes** in **My Device** lists what this device has sent and received, and which
+device made each change. While you're online, changes are sent as soon as you save, so **Unsent**
+usually shows **0 changes**.
+
 ### Change events
 
 In **My Device**, tap **Sync now** and wait for **0 changes** under **Unsent**.

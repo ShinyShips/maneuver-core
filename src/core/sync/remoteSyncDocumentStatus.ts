@@ -116,6 +116,11 @@ export function loadAppliedRevision(
   return applied?.tombstone ? undefined : applied?.revision;
 }
 
+/** The latest team version this device has seen, including a deletion. 0 if it has seen none. */
+export function loadSeenRevision(connection: RemoteSyncConnection, target: Target): number {
+  return appliedDocument(appliedKey(connection, target))?.revision ?? 0;
+}
+
 export function isRemoteSyncDocumentKnownSynced(datasetId: string, documentId: string): boolean {
   return loadSyncedDocumentIds(datasetId).has(documentId);
 }
