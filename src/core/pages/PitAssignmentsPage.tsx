@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/core/components/animate-ui/radix/tabs";
 import { AlertCircle, Users, BarChart3 } from 'lucide-react';
 import { Alert, AlertDescription } from "@/core/components/ui/alert";
 import { useScoutManagement } from '@/core/hooks/useScoutManagement';
-import { useWebRTC } from '@/core/contexts/WebRTCContext';
 import { getAllStoredEventTeams } from '@/core/lib/tbaUtils';
 import { getStoredNexusTeams, getStoredPitAddresses, getStoredPitData } from '@/core/lib/nexusUtils';
 import { loadPitScoutingEntry } from '@/core/lib/pitScoutingUtils';
@@ -15,12 +15,10 @@ import AssignmentControlsCard from '@/core/components/pit-assignments/Assignment
 import { DataAttribution } from '@/core/components/DataAttribution';
 import type { PitAssignment } from '@/core/lib/pitAssignmentTypes';
 import type { NexusPitMap } from '@/core/lib/nexusUtils';
-import type { PitAssignmentTransferPayload } from '@/core/lib/pitAssignmentTransfer';
-import { toast } from 'sonner';
 
 const PitAssignmentsPage: React.FC = () => {
+  const navigate = useNavigate();
   const { scoutsList } = useScoutManagement();
-  const { connectedScouts, pushDataToAll } = useWebRTC();
   const [selectedEvent, setSelectedEvent] = useState<string>('');
   const [currentTeams, setCurrentTeams] = useState<number[]>([]);
   const [teamDataSource, setTeamDataSource] = useState<'nexus' | 'tba' | null>(null);
@@ -32,23 +30,10 @@ const PitAssignmentsPage: React.FC = () => {
   const [selectedScoutForAssignment, setSelectedScoutForAssignment] = useState<string | null>(null);
   const [assignmentsConfirmed, setAssignmentsConfirmed] = useState<boolean>(false);
 
-  const readyConnectedScoutsCount = useMemo(() => {
-    return connectedScouts.filter((scout) => {
-      const channelState = scout.channel?.readyState || scout.dataChannel?.readyState;
-      return scout.status === 'connected' && channelState === 'open';
-    }).length;
-  }, [connectedScouts]);
-
-  const availableScouts = useMemo(() => {
-    const activeConnectedScoutNames = connectedScouts
-      .filter((scout) => scout.status !== 'disconnected')
-      .map((scout) => scout.name.trim())
-      .filter((name) => name.length > 0);
-
-    return Array.from(new Set([...scoutsList, ...activeConnectedScoutNames])).sort((a, b) =>
-      a.localeCompare(b)
-    );
-  }, [scoutsList, connectedScouts]);
+  const availableScouts = useMemo(
+    () => [...scoutsList].sort((a, b) => a.localeCompare(b)),
+    [scoutsList]
+  );
 
   // Save assignments to localStorage whenever they change
   useEffect(() => {
@@ -371,32 +356,9 @@ const PitAssignmentsPage: React.FC = () => {
     ));
   };
 
-  const handlePushAssignments = () => {
-    if (!selectedEvent) {
-      toast.error('No active event selected');
-      return;
-    }
-
-    if (assignments.length === 0) {
-      toast.error('Generate or create assignments first');
-      return;
-    }
-
-    if (readyConnectedScoutsCount === 0) {
-      toast.error('No connected scouts available to receive assignments');
-      return;
-    }
-
-    const sourceScoutName = localStorage.getItem('currentScout') || 'Lead Scout';
-    const payload: PitAssignmentTransferPayload = {
-      eventKey: selectedEvent,
-      sourceScoutName,
-      generatedAt: Date.now(),
-      assignments,
-    };
-
-    pushDataToAll(payload, 'pit-assignments');
-    toast.success(`Pushed pit assignments to ${readyConnectedScoutsCount} connected scout${readyConnectedScoutsCount === 1 ? '' : 's'}`);
+  const handleShareByQr = () => {
+    const params = new URLSearchParams({ type: 'pit-assignments', event: selectedEvent });
+    navigate(`/qr-transfer?${params}`);
   };
 
   return (
@@ -450,8 +412,7 @@ const PitAssignmentsPage: React.FC = () => {
             scoutsList={availableScouts}
             selectedEvent={selectedEvent}
             hasAssignments={hasAssignments}
-            readyConnectedScoutsCount={readyConnectedScoutsCount}
-            onPushAssignments={handlePushAssignments}
+            onShareByQr={handleShareByQr}
             onAssignmentModeChange={handleAssignmentModeChange}
             onAssignmentsGenerated={handleAssignmentsGenerated}
           />
@@ -528,7 +489,7 @@ const PitAssignmentsPage: React.FC = () => {
           <AlertCircle className="h-4 w-4" />
           <AlertDescription>
             {currentTeams.length === 0 && "No team data found. Please load demo data from the home page or import teams from the TBA Data page."}
-            {availableScouts.length === 0 && " Please add scouts or connect scouts over WiFi to create assignments."}
+            {availableScouts.length === 0 && " Please add scouts to create assignments."}
           </AlertDescription>
         </Alert>
       )}

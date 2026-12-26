@@ -96,7 +96,7 @@ maneuver-core/
 │   ├── core/                    # Framework (modify these)
 │   │   ├── db/                  # Database layer
 │   │   ├── pwa/                 # PWA infrastructure
-│   │   ├── transfer/            # QR, WebRTC
+│   │   ├── transfer/            # QR, JSON
 │   │   ├── components/          # UI components
 │   │   ├── hooks/               # React hooks
 │   │   ├── lib/                 # Utilities
@@ -125,7 +125,7 @@ maneuver-core/
 
 ✅ Database layer (Dexie, IndexedDB)
 ✅ PWA infrastructure (service workers, install prompts, caching)
-✅ Data transfer (QR codes, WebRTC peer sync)
+✅ Data transfer (QR codes, JSON files, Remote sync)
 ✅ UI component library (shadcn/ui, base components)
 ✅ Routing & navigation (React Router setup)
 ✅ TBA API integration (fetching match schedules, not validation)
@@ -151,7 +151,7 @@ Core features must work without internet:
 - **Caching**: Service Worker - works offline after first load
 - **Data Transfer**: 
   - QR codes - fully offline (no internet needed)
-  - WebRTC - requires internet connection (but has offline QR alternative)
+  - Remote sync - requires internet connection (but has offline QR alternative)
 
 ### Performance
 - Code-splitting for large features
@@ -236,7 +236,7 @@ Not yet:
 2. ❓ Is this hardcoded for 2025? → Make it an interface
 3. ❓ Will other teams need to customize this? → Make it configurable
 4. ❓ Does this increase bundle size significantly? → Consider lazy loading
-5. ❓ Does this require internet for core functionality? → Provide offline alternative (e.g., QR as backup for WebRTC)
+5. ❓ Does this require internet for core functionality? → Provide offline alternative (e.g., QR as backup for Remote sync)
 
 ## Examples
 

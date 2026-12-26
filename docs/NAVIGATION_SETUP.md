@@ -295,7 +295,7 @@ function CustomLayout() {
 
 - See [FRAMEWORK_DESIGN.md](./FRAMEWORK_DESIGN.md) for architectural details
 - Check out [PWA.md](./PWA.md) for PWA setup
-- Read [QR_DATA_TRANSFER.md](./QR_DATA_TRANSFER.md) and [PEER_TRANSFER.md](./PEER_TRANSFER.md) for transfer integration
+- Read [QR_DATA_TRANSFER.md](./QR_DATA_TRANSFER.md) for transfer integration
 
 ---
 

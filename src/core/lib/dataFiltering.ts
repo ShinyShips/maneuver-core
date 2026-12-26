@@ -42,15 +42,6 @@ export interface DataFilters {
   scouts: ScoutFilter;
 }
 
-export interface FilteredDataStats {
-  originalEntries: number;
-  filteredEntries: number;
-  estimatedQRCodes: number;
-  compressionReduction?: string;
-  scanTimeEstimate: string;
-  warningLevel: 'safe' | 'warning' | 'danger';
-}
-
 interface ParsedMatchIdentity {
   compOrder: number;
   setNumber: number;
@@ -385,71 +376,6 @@ export function applyFilters(
   return {
     ...data,
     entries: filteredEntries
-  };
-}
-
-/**
- * Estimate QR codes and generate statistics for filtered data
- */
-export function calculateFilterStats(
-  originalData: ScoutingDataCollection,
-  filteredData: ScoutingDataCollection,
-  useCompression: boolean = true
-): FilteredDataStats {
-  const originalEntries = originalData.entries.length;
-  const filteredEntries = filteredData.entries.length;
-
-  // Estimate bytes per entry based on compression
-  let bytesPerEntry: number;
-  if (useCompression) {
-    // Advanced compression achieves ~4.2 entries per QR code (2KB)
-    bytesPerEntry = 2000 / 4.2; // ~476 bytes per entry after compression
-  } else {
-    // Standard JSON encoding ~2-3KB per entry
-    bytesPerEntry = 2500;
-  }
-
-  const estimatedBytes = filteredEntries * bytesPerEntry;
-  const estimatedQRCodes = Math.ceil(estimatedBytes / 2000); // 2KB per QR code
-
-  // Calculate scan time estimate (assuming ~3 seconds per QR code)
-  const scanTimeSeconds = estimatedQRCodes * 3;
-  const scanTimeMinutes = Math.floor(scanTimeSeconds / 60);
-  const remainingSeconds = scanTimeSeconds % 60;
-
-  let scanTimeEstimate: string;
-  if (scanTimeMinutes > 0) {
-    scanTimeEstimate = `~${scanTimeMinutes}m ${remainingSeconds}s`;
-  } else {
-    scanTimeEstimate = `~${scanTimeSeconds}s`;
-  }
-
-  // Determine warning level
-  let warningLevel: 'safe' | 'warning' | 'danger';
-  if (estimatedQRCodes <= 20) {
-    warningLevel = 'safe';
-  } else if (estimatedQRCodes <= 40) {
-    warningLevel = 'warning';
-  } else {
-    warningLevel = 'danger';
-  }
-
-  // Compression reduction info
-  let compressionReduction: string | undefined;
-  if (useCompression && originalEntries > 0) {
-    const originalQRs = Math.ceil((originalEntries * 2500) / 2000); // Uncompressed estimate
-    const compressedQRs = Math.ceil((originalEntries * bytesPerEntry) / 2000);
-    const reduction = ((originalQRs - compressedQRs) / originalQRs * 100).toFixed(1);
-    compressionReduction = `${reduction}% fewer codes with compression`;
-  }
-
-  return {
-    originalEntries,
-    filteredEntries,
-    estimatedQRCodes,
-    compressionReduction,
-    scanTimeEstimate,
-    warningLevel
   };
 }
 

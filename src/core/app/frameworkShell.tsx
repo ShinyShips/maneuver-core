@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  Navigate,
   Route,
   RouterProvider,
   createBrowserRouter,
@@ -20,7 +21,6 @@ import EndgamePage from '@/core/pages/EndgamePage';
 import { PitScoutingPage } from '@/core/pages/PitScoutingPage';
 import APIDataPage from '@/core/pages/APIDataPage';
 import JSONDataTransferPage from '@/core/pages/JSONDataTransferPage';
-import PeerTransferPage from '@/core/pages/PeerTransferPage';
 import QRDataTransferPage from '@/core/pages/QRDataTransferPage';
 import TeamStatsPage from '@/core/pages/TeamStatsPage';
 import StrategyOverviewPage from '@/core/pages/StrategyOverviewPage';
@@ -36,11 +36,7 @@ import { PWAUpdatePrompt } from '@/core/components/pwa/PWAUpdatePrompt';
 import { StatusBarSpacer } from '@/core/components/StatusBarSpacer';
 import { SplashScreen } from '@/core/components/SplashScreen';
 import { FullscreenProvider } from '@/core/contexts/FullscreenContext';
-import { WebRTCProvider } from '@/core/contexts/WebRTCContext';
 import { ScoutProvider } from '@/core/contexts/ScoutContext';
-import { WebRTCDataRequestDialog } from '@/core/components/webrtc/WebRTCDataRequestDialog';
-import { WebRTCPushedDataDialog } from '@/core/components/webrtc/WebRTCPushedDataDialog';
-import { WebRTCNotifications } from '@/core/components/webrtc/WebRTCNotifications';
 import { GameProvider } from '@/core/contexts/GameContext';
 import { RemoteSyncRuntimeProvider } from '@/core/contexts/RemoteSyncRuntimeContext';
 import { ensureStrategySnapshotsCurrent } from '@/core/lib/strategySnapshotCache';
@@ -71,7 +67,6 @@ export interface FrameworkGameBindings<TEntry extends ScoutingEntryBase = Scouti
 export interface FrameworkShellRuntimeOptions {
   showSplashScreen: boolean;
   enablePwaPrompts: boolean;
-  enableWebRtcShell: boolean;
   trackPwaLifecycle: boolean;
   enableDebugGlobals: boolean;
 }
@@ -93,7 +88,6 @@ export type FrameworkShellProps<T extends ScoutingEntryBase = ScoutingEntryBase>
 export const defaultFrameworkShellRuntime: FrameworkShellRuntimeOptions = {
   showSplashScreen: true,
   enablePwaPrompts: true,
-  enableWebRtcShell: true,
   trackPwaLifecycle: true,
   enableDebugGlobals: import.meta.env.DEV,
 };
@@ -128,7 +122,8 @@ function buildFrameworkRoutes<T extends ScoutingEntryBase>({
       <Route path="/pit-scouting" element={<PitScoutingPage />} />
       <Route path="/api-data" element={<APIDataPage />} />
       <Route path="/json-transfer" element={<JSONDataTransferPage />} />
-      <Route path="/peer-transfer" element={<PeerTransferPage />} />
+      {/* WiFi transfer was removed. Old links and bookmarks go to QR transfer instead. */}
+      <Route path="/peer-transfer" element={<Navigate to="/qr-transfer" replace />} />
       <Route path="/qr-transfer" element={<QRDataTransferPage />} />
       <Route path="/remote-sync" element={<RemoteSyncLayout />}>
         <Route index element={<RemoteSyncHome />} />
@@ -150,6 +145,12 @@ function buildFrameworkRoutes<T extends ScoutingEntryBase>({
       <Route path="/achievements" element={<AchievementsPage />} />
       <Route path="/match-validation" element={<MatchValidationPage />} />
       <Route path="/dev-utilities" element={<DevUtilitiesPage />} />
+      {import.meta.env.DEV ? (
+        <Route
+          path="/qr-benchmark"
+          lazy={async () => ({ Component: (await import('@/core/pages/QrBenchmarkPage')).default })}
+        />
+      ) : null}
       <Route path="*" element={<NotFoundPage />} />
     </Route>
   );
@@ -167,18 +168,6 @@ export function createFrameworkRouter<T extends ScoutingEntryBase>(
   }
 
   return createBrowserRouter(routes);
-}
-
-function MaybeWrap({
-  enabled,
-  wrapper,
-  children,
-}: {
-  enabled: boolean;
-  wrapper: (children: ReactNode) => ReactNode;
-  children: ReactNode;
-}) {
-  return <>{enabled ? wrapper(children) : children}</>;
 }
 
 function useFrameworkRuntime(runtime: FrameworkShellRuntimeOptions) {
@@ -298,28 +287,16 @@ export function FrameworkShell<T extends ScoutingEntryBase>({
         <ThemeProvider defaultTheme="system" storageKey="vite-ui-theme">
           <ScoutProvider>
             <FullscreenProvider>
-              <MaybeWrap
-                enabled={resolvedRuntime.enableWebRtcShell}
-                wrapper={children => <WebRTCProvider>{children}</WebRTCProvider>}
-              >
-                <div className="min-h-screen bg-background">
-                  <RouterProvider router={resolvedRouter} />
-                  {resolvedRuntime.enablePwaPrompts ? (
-                    <>
-                      <InstallPrompt />
-                      <PWAUpdatePrompt />
-                    </>
-                  ) : null}
-                  <StatusBarSpacer />
-                  {resolvedRuntime.enableWebRtcShell ? (
-                    <>
-                      <WebRTCDataRequestDialog />
-                      <WebRTCPushedDataDialog />
-                      <WebRTCNotifications />
-                    </>
-                  ) : null}
-                </div>
-              </MaybeWrap>
+              <div className="min-h-screen bg-background">
+                <RouterProvider router={resolvedRouter} />
+                {resolvedRuntime.enablePwaPrompts ? (
+                  <>
+                    <InstallPrompt />
+                    <PWAUpdatePrompt />
+                  </>
+                ) : null}
+                <StatusBarSpacer />
+              </div>
             </FullscreenProvider>
           </ScoutProvider>
         </ThemeProvider>

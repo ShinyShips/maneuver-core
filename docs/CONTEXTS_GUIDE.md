@@ -351,7 +351,7 @@ interface SettingsContextValue {
 
 ## DataSyncContext
 
-Manages the state of data synchronization operations (QR codes, WebRTC, API sync).
+Manages the state of data synchronization operations (QR codes, API sync).
 
 ### Setup
 
@@ -425,7 +425,7 @@ interface DataSyncContextValue {
 
 interface SyncOperation {
   id: string;
-  method: 'qr' | 'webrtc' | 'api' | 'manual';
+  method: 'qr' | 'api' | 'manual';
   status: 'idle' | 'syncing' | 'success' | 'error';
   startTime: number;
   endTime?: number;

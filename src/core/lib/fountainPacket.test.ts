@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCompactPacketJson, buildLegacyPacketJson, parseScannedFountainPacket } from './fountainPacket';
+import { buildCompactPacketJson, parseScannedFountainPacket } from './fountainPacket';
 
 describe('fountainPacket compatibility', () => {
   it('parses compact packet format used by generator', () => {
@@ -8,7 +8,6 @@ describe('fountainPacket compatibility', () => {
       sessionId: 'session_123',
       packetId: 7,
       totalPackets: 42,
-      profile: 'fast',
       data: 'abcd'
     });
 
@@ -20,11 +19,10 @@ describe('fountainPacket compatibility', () => {
     expect(parsed?.packetId).toBe(7);
     expect(parsed?.totalPackets).toBe(42);
     expect(parsed?.data).toBe('abcd');
-    expect(parsed?.profile).toBe('fast');
   });
 
   it('parses legacy packet format for backward compatibility', () => {
-    const json = buildLegacyPacketJson({
+    const json = JSON.stringify({
       type: 'scouting_fountain_packet',
       sessionId: 'legacy_session',
       packetId: 3,
@@ -45,31 +43,6 @@ describe('fountainPacket compatibility', () => {
     expect(parsed?.totalPackets).toBe(18);
     expect(parsed?.data).toBe('xyz');
     expect(parsed?.indices).toEqual([1, 2]);
-  });
-
-  it('serializes reliable packets in legacy full-field format', () => {
-    const json = buildLegacyPacketJson({
-      type: 'scouting_fountain_packet',
-      sessionId: 'legacy_session_2',
-      packetId: 9,
-      data: 'payload',
-      k: 44,
-      bytes: 520,
-      checksum: '9999',
-      indices: [2, 8, 11]
-    });
-
-    const raw = JSON.parse(json) as Record<string, unknown>;
-
-    expect(raw.type).toBe('scouting_fountain_packet');
-    expect(raw.sessionId).toBe('legacy_session_2');
-    expect(raw.packetId).toBe(9);
-    expect(raw.k).toBe(44);
-    expect(raw.bytes).toBe(520);
-    expect(raw.checksum).toBe('9999');
-    expect(raw.indices).toEqual([2, 8, 11]);
-    expect(raw.data).toBe('payload');
-    expect(raw.t).toBeUndefined();
   });
 
   it('returns null for invalid packet payload', () => {

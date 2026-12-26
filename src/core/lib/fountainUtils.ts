@@ -1,61 +1,31 @@
 export interface FountainEstimate {
   blockSize: number;
   estimatedBlocks: number;
-  redundancyFactor: number;
-  targetPackets: number;
 }
 
-export type FountainProfile = 'fast' | 'reliable';
+/** How fast the QR codes change. This doesn't affect how the codes are made. */
+export const PLAYBACK_SPEEDS = [
+  { label: 'Slow (2/sec)', intervalMs: 500 },
+  { label: 'Normal (4/sec)', intervalMs: 250 },
+  { label: 'Fast (8/sec)', intervalMs: 125 },
+] as const;
 
-export function getFountainEstimate(
-  payloadBytes: number,
-  profile: FountainProfile = 'fast'
-): FountainEstimate {
-  let blockSize: number;
+export const DEFAULT_PLAYBACK_INTERVAL_MS: number = 250;
 
-  if (profile === 'fast') {
-    if (payloadBytes <= 3_000) {
-      blockSize = 260;
-    } else if (payloadBytes <= 120_000) {
-      blockSize = 520;
-    } else {
-      blockSize = 620;
-    }
-  } else {
-    if (payloadBytes <= 2_500) {
-      blockSize = 220;
-    } else if (payloadBytes <= 120_000) {
-      blockSize = 400;
-    } else {
-      blockSize = 500;
-    }
-  }
+/** Time to show this many codes. A receiver that misses some needs a little longer. */
+export function formatPlaybackTime(codeCount: number, intervalMs: number): string {
+  const seconds = (codeCount * intervalMs) / 1000;
+  return seconds < 1 ? 'under 1s' : `~${Math.round(seconds)}s`;
+}
 
-  const estimatedBlocks = Math.ceil(payloadBytes / blockSize);
-
-  let redundancyFactor: number;
-  if (profile === 'fast') {
-    if (estimatedBlocks < 12) {
-      redundancyFactor = 1.35;
-    } else if (estimatedBlocks < 40) {
-      redundancyFactor = 1.25;
-    } else {
-      redundancyFactor = 1.3;
-    }
-  } else {
-    if (estimatedBlocks < 15) {
-      redundancyFactor = 1.8;
-    } else if (estimatedBlocks < 50) {
-      redundancyFactor = 1.5;
-    } else {
-      redundancyFactor = 1.35;
-    }
-  }
+/** How data of this size is split up. A receiver needs at least one code per block. */
+export function getFountainEstimate(payloadBytes: number): FountainEstimate {
+  let blockSize = 620;
+  if (payloadBytes <= 3_000) blockSize = 260;
+  else if (payloadBytes <= 120_000) blockSize = 520;
 
   return {
     blockSize,
-    estimatedBlocks,
-    redundancyFactor,
-    targetPackets: Math.ceil(estimatedBlocks * redundancyFactor)
+    estimatedBlocks: Math.ceil(payloadBytes / blockSize)
   };
 }

@@ -13,8 +13,6 @@ export {
   createCompressionWrapper,
   convertToUint8Array,
   COMPRESSION_THRESHOLD,
-  MIN_FOUNTAIN_SIZE_COMPRESSED,
-  MIN_FOUNTAIN_SIZE_UNCOMPRESSED,
   QR_CODE_SIZE_BYTES
 } from '../core/lib/compressionUtils';
 

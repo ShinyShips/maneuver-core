@@ -29,6 +29,8 @@ export default defineConfig(async ({ command, mode }) => ({
         'android-chrome-512x512.png',
       ],
       workbox: {
+        // Everything needed offline. The .wasm file is the QR decoder.
+        globPatterns: ['**/*.{js,css,html,wasm}'],
         // Serve the legacy bookmark redirect even when the app is offline.
         navigateFallbackDenylist: [/^\/utilities\.html(?:\?|$)/],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024, // 3 MB (increase from default 2 MB)

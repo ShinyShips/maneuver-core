@@ -13,7 +13,7 @@ Three terms come up throughout the docs:
 ## What this repo is responsible for
 
 - **Framework shell**: the shared React app structure, routes, layouts, contexts, and shell-owned pages
-- **Offline-first infrastructure**: IndexedDB persistence, PWA install/update plumbing, QR transfer, JSON import/export, and peer transfer wiring
+- **Offline-first infrastructure**: IndexedDB persistence, PWA install/update plumbing, QR transfer, and JSON import/export
 - **Shared analysis surfaces**: team stats, strategy, validation, pick lists, pit scouting, scout management, and achievements pages
 - **Game interfaces**: the TypeScript interfaces a yearly repo implements, in `src\types\game-interfaces.ts`
 - **Tests**: tests for the shell, plus tests that check a yearly repo still works with it
@@ -71,7 +71,6 @@ The shell currently provides these routes out of the box:
 - `/pit-scouting`
 - `/api-data`
 - `/json-transfer`
-- `/peer-transfer`
 - `/qr-transfer`
 - **Data Actions → Remote Sync** (`/remote-sync`) offers **My Device** (`/remote-sync/device`)
   for scouts and **Manage Sync** (`/remote-sync/manage`) for leads. Joined devices open **My Device** directly.

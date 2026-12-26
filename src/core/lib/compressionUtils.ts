@@ -9,8 +9,6 @@ import * as pako from 'pako';
 
 // Constants for size thresholds and compression parameters
 export const COMPRESSION_THRESHOLD = 10000; // Minimum bytes to trigger compression for scouting data
-export const MIN_FOUNTAIN_SIZE_COMPRESSED = 50; // Minimum bytes for compressed fountain codes
-export const MIN_FOUNTAIN_SIZE_UNCOMPRESSED = 100; // Minimum bytes for uncompressed fountain codes
 export const QR_CODE_SIZE_BYTES = 2000; // Estimated bytes per QR code
 
 /**

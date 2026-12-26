@@ -119,6 +119,34 @@ export const buildPitAssignmentsTransferPayload = (
   assignments: loadPitAssignmentsForEvent(eventKey),
 });
 
+/**
+ * The event to share when no page has named one: the active event, or the only event with
+ * assignments when none is active.
+ */
+export const getPitAssignmentShareEventKey = (): string => {
+  const activeEventKey = localStorage.getItem('eventKey')?.trim();
+  if (activeEventKey) return activeEventKey;
+
+  const eventKeys = Object.keys(localStorage)
+    .filter((key) => key.startsWith(PIT_ASSIGNMENTS_KEY_PREFIX)
+      && !key.startsWith(PIT_ASSIGNMENTS_META_KEY_PREFIX)
+      && !key.startsWith(PIT_ASSIGNMENTS_MINE_KEY_PREFIX))
+    .map((key) => key.slice(PIT_ASSIGNMENTS_KEY_PREFIX.length));
+
+  return eventKeys.length === 1 ? eventKeys[0] ?? '' : '';
+};
+
+export const isPitAssignmentTransferPayload = (data: unknown): data is PitAssignmentTransferPayload => {
+  const payload = data as Partial<PitAssignmentTransferPayload> | null;
+
+  return typeof payload?.eventKey === 'string'
+    && payload.eventKey.trim().length > 0
+    && Array.isArray(payload.assignments)
+    && payload.assignments.length > 0
+    && payload.assignments.every((assignment: Partial<PitAssignment> | null) =>
+      Number.isFinite(assignment?.teamNumber) && typeof assignment?.scoutName === 'string');
+};
+
 export const hasPitAssignmentImportConflict = (payload: PitAssignmentTransferPayload): boolean => {
   const existingAssignments = loadPitAssignmentsForEvent(payload.eventKey);
   return existingAssignments.length > 0 && payload.assignments.length > 0;

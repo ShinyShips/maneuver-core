@@ -31,7 +31,7 @@ export const BatchConflictDialog: React.FC<BatchConflictDialogProps> = ({
 
   return (
     <Dialog open={isOpen} onOpenChange={() => {}}>
-      <DialogContent className="sm:max-w-[600px] max-h-[80vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-[600px] max-h-[80vh] overflow-y-auto" showCloseButton={false}>
         {/* Processing Overlay */}
         {isProcessing && (
           <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-[100] flex items-center justify-center">

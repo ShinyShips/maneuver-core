@@ -2,7 +2,7 @@
 
 Remote sync is an optional way for a team's devices to share scouting data through a Firebase project
 the team owns. Scouting still works offline: each device saves its work locally and sends it when it
-has a connection. QR, JSON and peer transfer keep working whether or not a device has joined.
+has a connection. QR and JSON transfer keep working whether or not a device has joined.
 
 In the app, open **Data Actions → Remote Sync** (`/remote-sync`). It has two views:
 
@@ -28,8 +28,14 @@ In the app, open **Data Actions → Remote Sync** (`/remote-sync`). It has two v
 | Method | Needs | Best for |
 | --- | --- | --- |
 | QR or JSON | Nothing | Sharing without a network |
-| Peer transfer | A network that lets the devices reach each other | Sending directly between a scout and a lead |
 | Remote sync | The team's Firebase project and internet access | Keeping every joined device up to date |
+
+WiFi transfer, also called peer transfer, was removed because it was unreliable and still needed
+internet to connect. If your team used it:
+
+- **Leads pushing data to scouts, or collecting it from them:** join the devices to a team space, or
+  use QR codes if there is no internet.
+- **Pushing pit assignments:** use **Share by QR** on the Pit Assignments page.
 
 ## Who can do what
 

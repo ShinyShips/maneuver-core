@@ -18,10 +18,6 @@ Quick reference for all custom React hooks in maneuver-core.
 | `useFullscreen` | UI | [UTILITY_HOOKS.md](./UTILITY_HOOKS.md) |
 | **Data Transfer Hooks** |||
 | `useConflictResolution` | Conflict | [JSON_DATA_TRANSFER.md](./JSON_DATA_TRANSFER.md) |
-| `usePeerTransferPush` | WebRTC | [PEER_TRANSFER.md](./PEER_TRANSFER.md) |
-| `usePeerTransferImport` | WebRTC | [PEER_TRANSFER.md](./PEER_TRANSFER.md) |
-| `useWebRTCSignaling` | WebRTC | [PEER_TRANSFER.md](./PEER_TRANSFER.md) |
-| `useWebRTCQRTransfer` | WebRTC | [PEER_TRANSFER.md](./PEER_TRANSFER.md) |
 | **TBA/API Hooks** |||
 | `useTBAData` | API | [DATABASE.md](./DATABASE.md) |
 | `useTBAMatchData` | API | [DATABASE.md](./DATABASE.md) |
@@ -56,10 +52,9 @@ Quick reference for all custom React hooks in maneuver-core.
 General-purpose hooks for responsive design, state management, and keyboard shortcuts. See [UTILITY_HOOKS.md](./UTILITY_HOOKS.md).
 
 ### Data Transfer Hooks
-Hooks for transferring data between devices via JSON, QR codes, or WebRTC. See:
+Hooks for transferring data between devices via JSON or QR codes. See:
 - [JSON_DATA_TRANSFER.md](./JSON_DATA_TRANSFER.md)
 - [QR_DATA_TRANSFER.md](./QR_DATA_TRANSFER.md)
-- [PEER_TRANSFER.md](./PEER_TRANSFER.md)
 
 ### Scout Management Hooks
 Hooks for managing scout profiles and the current scout. See [SCOUT_MANAGEMENT.md](./SCOUT_MANAGEMENT.md).

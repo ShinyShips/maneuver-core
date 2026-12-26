@@ -4,7 +4,7 @@
 
 This document describes the QR code data transfer system using Luby Transform fountain codes for reliable offline data exchange.
 
-> **💡 Looking for WiFi transfer?** See [PEER_TRANSFER.md](./PEER_TRANSFER.md) for real-time WebRTC device-to-device transfer.
+> **WiFi transfer was removed.** Use [Remote sync](./remote-sync/README.md) when devices have internet, and QR codes when they don't.
 
 ## Overview
 
@@ -20,8 +20,8 @@ The data transfer system consists of:
 
 - **Luby Transform Encoding**: Breaks large datasets into smaller, manageable QR code segments
 - **Scan in Any Order**: Packets don't need to be scanned sequentially
-- **Redundancy**: ~30-50% extra packets ensure reliable reconstruction
-- **Progressive Decoding**: Automatically completes when enough packets are received
+- **Missed Codes Don't Matter**: The sender keeps making new codes, and any of them can fill a gap
+- **Progressive Decoding**: Automatically completes when enough codes are scanned
 
 ### Smart Compression
 
@@ -32,11 +32,47 @@ The data transfer system consists of:
 
 ### User Experience
 
-- **Auto-Cycling**: QR codes automatically cycle at configurable speeds (1-2 per second)
-- **Playback Controls**: Pause, skip forward/back, jump to specific packets
+- **Auto-Cycling**: New QR codes play at 2, 4 or 8 per second. The default is 4
+- **Playback Controls**: Pause, and step forward or back one code at a time
 - **Progress Tracking**: Real-time reconstruction progress percentage
-- **Missing Packets**: Shows which packets still need to be scanned
 - **Offline-First**: No internet required - fully offline operation
+
+## Data types
+
+The sender chooses what to send and selects **Send**, then **Start**. The receiver only selects **Scan**, because every code says what kind of data it holds.
+
+The QR Data Transfer page can send and receive:
+
+| Data type | What it sends |
+| --- | --- |
+| Combined | match scouting entries and scout profiles |
+| Scouting Data | match scouting entries |
+| Pit Scouting Data | pit reports without photos |
+| Pit Assignments | one event's pit assignments, from the lead to scouts |
+| Match Schedule | the loaded match schedule |
+| Scout Profiles | profiles, predictions and achievements |
+
+### Filters
+
+**Filter what to send** limits scouting data, pit reports and scout profiles. Changes apply right away, and the button always shows how much will be sent, such as "Sending 12 of 30 scouting entries".
+
+### Receiving data this device already has
+
+- **Scouting entries:** the same entry is never added twice. If the two versions differ, the app may ask which to keep.
+- **Pit reports:** there is one report per team and event. The newer version is used, the older one fills in anything missing, and a photo already on the device is kept.
+- **Scout profiles:** merged with the same rules as Remote sync, so an older copy never lowers a scout's totals.
+
+### Pit assignments
+
+**Share by QR** on the Pit Assignments page opens the code for that event directly, using the link `/qr-transfer?type=pit-assignments&event={eventKey}`. When Pit Assignments is chosen on the QR page instead, it sends the active event's assignments.
+
+After scanning, the app may ask who is scouting, or whether to replace or merge existing assignments. The scanned data is kept until the scout answers or cancels. See [PIT_ASSIGNMENTS.md](./PIT_ASSIGNMENTS.md) for the steps.
+
+## Scanning with no internet
+
+The camera scanner needs a decoder file (`zxing_reader.wasm`). By default the scanner library downloads it from a public website, which fails at an event with no internet. `src/core/lib/offlineQrDecoder.ts` makes it use a copy that ships with the app, and the service worker stores that copy with the other app files. A device needs to have opened the app online once.
+
+The `zxing-wasm` version in `package.json` must match the one the scanner library uses. `src/core/lib/offlineQrDecoder.test.ts` fails if they differ.
 
 ## Architecture
 
@@ -63,6 +99,8 @@ interface UniversalFountainGeneratorProps {
   title: string;
   description: string;
   noDataMessage: string;
+  settingsContent?: ReactNode; // extra controls, such as filters
+  autoStart?: boolean; // show the codes as soon as the data loads
 }
 ```
 
@@ -114,17 +152,24 @@ import { compressScoutingData } from '@/game/compression';
 interface UniversalFountainScannerProps {
   onBack: () => void;
   onSwitchToGenerator?: () => void;
-  dataType: string;
-  expectedPacketType: string; // e.g., 'scouting_fountain_packet'
-  saveData: (data: unknown) => void | Promise<void>;
+  accepts: ReceivableData[]; // everything this scanner can receive
+  onComplete?: () => void; // "Done" on the last screen; onBack by default
+  retryDelay?: number; // ms between camera checks, 50 by default
+  onPacketRead?: (read: FountainPacketRead) => void; // used by the speed test
+}
+
+interface ReceivableData {
+  packetType: string; // "{dataType}_fountain_packet", using the sender's dataType
+  title: string;
+  completionMessage: string;
   validateData: (data: unknown) => boolean;
+  saveData: (data: unknown) => void | Promise<void>;
   getDataSummary: (data: unknown) => string;
   decompressData?: (compressedData: Uint8Array) => unknown;
-  title: string;
-  description: string;
-  completionMessage: string;
 }
 ```
+
+The scanner picks the entry in `accepts` that matches the first code. "Received" only appears after `saveData` finishes, including any conflicts the user has to settle first. If it throws, the scanner says the data couldn't be saved.
 
 ### Usage Example
 
@@ -149,14 +194,16 @@ function MyFountainScanner() {
     <UniversalFountainScanner
       onBack={() => navigate('/')}
       onSwitchToGenerator={() => setMode('generate')}
-      dataType="my-data"
-      expectedPacketType="my-data_fountain_packet"
-      saveData={saveMyData}
-      validateData={validateMyData}
-      getDataSummary={getDataSummary}
-      title="Scan My Data QR Codes"
-      description="Point your camera at the QR codes to receive data"
-      completionMessage="Data has been successfully reconstructed and saved"
+      accepts={[
+        {
+          packetType: 'my-data_fountain_packet',
+          title: 'My Data',
+          completionMessage: 'My data was imported.',
+          saveData: saveMyData,
+          validateData: validateMyData,
+          getDataSummary,
+        },
+      ]}
     />
   );
 }
@@ -204,8 +251,8 @@ console.log(`QR Codes: ${stats.estimatedQRReduction}`);
 2. Check Size (shouldUseCompression)
 3. Compress (optional - compressData or custom)
 4. Encode Binary (TextEncoder)
-5. Generate Packets (Luby Transform fountain codes)
-6. Display QR Codes (auto-cycling with controls)
+5. Keep Making Codes (Luby Transform fountain codes)
+6. Display QR Codes (until stopped)
 ```
 
 ### Scanning Flow
@@ -214,9 +261,9 @@ console.log(`QR Codes: ${stats.estimatedQRReduction}`);
 1. Scan QR Code (camera input)
 2. Parse Packet (JSON.parse)
 3. Validate Type (expectedPacketType)
-4. Add to Decoder (Luby Transform decoder)
-5. Check Completion (decoder.addBlock returns true)
-6. Reconstruct Data (decoder.getDecoded)
+4. Add to Solver (FountainSolver.add)
+5. Check Completion (FountainSolver.isComplete)
+6. Reconstruct Data (rebuildFountainData)
 7. Decompress (if needed)
 8. Validate Data (validateData function)
 9. Save Data (saveData function)
@@ -225,18 +272,19 @@ console.log(`QR Codes: ${stats.estimatedQRReduction}`);
 
 ## Packet Structure
 
+Each QR code holds this JSON. The names are short to keep the QR code small.
+
 ```typescript
-interface FountainPacket {
-  type: string; // "{dataType}_fountain_packet"
-  sessionId: string; // Unique session identifier
-  packetId: number; // Sequential packet number (0-indexed)
-  k: number; // Number of source blocks
-  bytes: number; // Size of source data
-  checksum: string; // Data integrity check
-  indices: number[]; // Block indices used in this packet
-  data: string; // Base64 encoded binary data
+interface CompactFountainPacket {
+  t: string; // Type: "{dataType}_fountain_packet"
+  s: string; // Session, which changes each time the sender starts
+  i: number; // Code number, counting up from 0
+  v: 1; // Format version
+  d: string; // Base64 of the block, including which source blocks it mixes and a checksum
 }
 ```
+
+The scanner also accepts an older format with full names, such as `sessionId` and `packetId`.
 
 ## Performance Characteristics
 
@@ -250,35 +298,54 @@ interface FountainPacket {
 ### QR Code Capacity
 
 - **Per QR Code**: ~2000 bytes (QR_CODE_SIZE_BYTES)
-- **Block Size**: 200 bytes
+- **Block Size**: 260-620 bytes, set in `getFountainEstimate`
 - **Typical Dataset**: 50-100 entries = 5-10 QR codes
 
-### Redundancy Factors
+### How Missed Codes Are Handled
 
-- **Small Datasets** (< 25 blocks): 150% redundancy (2.5x packets) - ensures reliable probabilistic decoding
-- **Large Datasets** (≥ 25 blocks): 50% redundancy (1.5x packets)
+The sender never repeats a code. It keeps making new ones until it is stopped, so a receiver that misses some just needs the next few. It never has to wait for a particular code to come round again.
+
+- **Sender** (`createCodeStream`): skips any code that adds nothing to the ones before it. A receiver that misses none finishes in the fewest possible codes, which is one per block. After that the sender starts another round, and those codes fill whatever gaps a receiver has. Each code mixes 12 or 13 blocks, which keeps waste low: a 300-code transfer needs about 300 scanned codes, even when many are missed.
+- **Receiver** (`FountainSolver`): treats every code as an equation and solves them all together. The decoder in `luby-transform` only solves one block at a time, and can get stuck when it already has enough codes.
+
+Both are in `src/core/lib/fountainSolver.ts`. The progress bar shows how much of the data the scanned codes cover, so 100% always means finished.
+
+If the sender stops and sends the same data again, the receiver carries on. If the data is different, the receiver asks for **Start Over** first, so two transfers are never mixed.
 
 ### Performance Optimizations
 
 The scanner component includes several optimizations to ensure smooth operation:
 
-- **Scan Throttling**: Scan processing is capped at 20fps (50ms intervals) to prevent CPU overload
+- **Camera Checks**: The scanner looks at the camera picture up to 20 times a second (`retryDelay` of 50 ms). A slower device does fewer checks
+- **No Extra Throttle**: The scanner library reports each code once. Ignoring a report wastes that code, so `handleQRScan` must process every one
+- **QR Codes Only**: The scanner doesn't look for other barcode types
 - **Stable Callback Refs**: `handleQRScan` uses `useCallback` with stable refs pattern to prevent Scanner component re-initialization
-- **Missing Packets Throttling**: Missing packet calculations are throttled to 500ms to reduce expensive UI re-renders
 - **O(N) Complexity**: Removed O(N log N) sorting operations from the hot path
 - **Debug Logging**: Debug logging is completely disabled in production for maximum performance
-- **@yudiel/react-qr-scanner v2.3.1**: Uses verified stable version to match 2025 application performance
+- **@yudiel/react-qr-scanner 2.6.0**: Older versions ignore `retryDelay` and only check the camera twice a second
+
+### Choosing a playback speed
+
+Speed can be changed while codes are playing. The transfer carries on from the same place. If a receiver misses a lot of codes, choose a slower speed.
+
+The time shown is for a receiver that starts at the first code and misses none. One that misses codes or joins late needs a little longer.
+
+### Speed test
+
+Development builds have a **QR Speed Test** page at `/qr-benchmark`, listed next to Dev Utilities. It sends a fixed random dataset and never touches scouting data.
+
+1. Open the page on two devices. The camera needs `localhost` or HTTPS.
+2. On the sending device, choose a test size, select **Send Test Codes** and choose a playback speed.
+3. On the receiving device, choose the time between camera checks and select **Scan Test Codes**.
+4. Go back to see that device's results. **Copy Results** copies them as JSON.
+
+Compare transfer time first. A faster playback speed isn't better if it misses too many codes. 500 ms between camera checks is how the scanner worked before version 2.6.0.
+
+- **Codes missed** counts codes shown between the first and last read that were never read.
+- **Codes that added nothing** counts codes that were read but didn't help. A few are normal, usually fewer than 10.
+- **damaged** means the rebuilt data didn't match what was sent.
 
 ## Testing
-
-### Testing Data Size Requirements
-
-```typescript
-const MIN_FOUNTAIN_SIZE_COMPRESSED = 50; // bytes
-const MIN_FOUNTAIN_SIZE_UNCOMPRESSED = 100; // bytes
-```
-
-Data must meet minimum size requirements for fountain code generation.
 
 ### Testing Strategy
 
@@ -291,13 +358,13 @@ Data must meet minimum size requirements for fountain code generation.
 ### Test Data Generation
 
 ```typescript
-// Generate test data that meets size requirements
+// Generate test data
 const testData = {
   entries: Array.from({ length: 10 }, (_, i) => ({
     id: `test-${i}`,
     field1: `value-${i}`,
     field2: Math.random() * 100,
-    // ... more fields to meet size requirement
+    // ... more fields
   }))
 };
 ```
@@ -346,16 +413,15 @@ const testData = {
 3. Tap "Allow" on camera permission prompt
 4. Reload page after granting permission
 
-### "Packets stuck at 90%"
+### "Progress is slow"
 
-**Problem**: Missing packets preventing completion
+**Problem**: Too many codes are being missed
 
 **Solutions**:
-1. Check "Missing Packets" indicator
-2. Use manual navigation to jump to missing packets
-3. Slow down cycle speed for better scanning
-4. Ensure good lighting conditions
-5. Hold device steady while scanning
+1. Choose a slower speed on the sending device
+2. Ensure good lighting conditions
+3. Hold device steady while scanning
+4. Pause and step through the codes one at a time
 
 ### "Compression not working"
 
@@ -467,7 +533,7 @@ export function ScoutingDataFountainGenerator() {
 
 **Ensure Reliability:**
 - Fountain codes handle packet loss
-- Redundancy ensures completion
+- New codes keep coming until the transfer completes
 - Progress tracking shows status
 - Error handling at every step
 
