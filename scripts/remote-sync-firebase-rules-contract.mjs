@@ -1464,6 +1464,72 @@ try {
     payloadOverride: nonJsonPayload,
   }));
 
+  // A deleted pit report follows the same rule: only a new report that names the deletion.
+  const cleanedPit = await cleanupScout.client.cleanupCanonicalDocuments({
+    datasetId: dataset.datasetId, deviceId: cleanupIdentity.deviceId,
+    targets: [{ documentType: 'pit-scouting-entry', documentId: boundaryPit.documentId }],
+    reason: 'verify pit rescouting',
+  });
+  const deletedPitRevision = cleanedPit.cleanedDocuments[0].revision;
+  await assertPermissionDenied(() => rawRevision(
+    documentReferenceFor('pit-scouting-entry', boundaryPit.documentId),
+    { payloadOverride: boundaryPit.payload }
+  ));
+  const rescoutedPit = await pushAsCleanupScout([
+    { ...boundaryPit, rescoutAfterRevision: deletedPitRevision },
+  ]);
+  assert.equal(rescoutedPit.committed[0].revision, deletedPitRevision + 1);
+
+  // Photos are stored once, by a joined device, under the fingerprint of their contents.
+  const photoIdFor = data => createHash('sha256').update(data).digest('hex');
+  const photoData = 'data:image/jpeg;base64,' + 'A'.repeat(130_000);
+  const photo = {
+    datasetId: dataset.datasetId, deviceId: cleanupIdentity.deviceId,
+    photoId: photoIdFor(photoData), scopeKey: '2026test', teamNumber: 3314, data: photoData,
+  };
+  await cleanupScout.client.uploadPitPhoto(photo);
+  await cleanupScout.client.uploadPitPhoto(photo);
+  assert.equal(await cleanupScout.client.downloadPitPhoto(photo), photoData);
+  assert.equal(
+    await cleanupScout.client.downloadPitPhoto({ ...photo, photoId: photoIdFor('missing') }),
+    undefined
+  );
+  const photoReference = id =>
+    doc(cleanupScout.firestore, 'datasets', dataset.datasetId, 'pit_photos', id);
+  const rawPhoto = (data, overrides = {}) => ({
+    photoId: photoIdFor(data), scopeKey: '2026test', teamNumber: 3314, data,
+    uploadedByDeviceId: cleanupIdentity.deviceId, uploadedAt: Date.now(), ...overrides,
+  });
+  const smallPhoto = 'data:image/jpeg;base64,AAAA';
+  for (const invalid of [
+    rawPhoto(smallPhoto, { photoId: photo.photoId }),
+    rawPhoto('data:image/svg+xml;base64,AAAA'),
+    rawPhoto('data:image/jpeg;base64,' + 'A'.repeat(300_000)),
+    rawPhoto(smallPhoto, { uploadedByDeviceId: ordinaryIdentity.deviceId }),
+    rawPhoto(smallPhoto, { teamNumber: 0 }),
+    rawPhoto(smallPhoto, { extra: true }),
+  ])
+    await assertPermissionDenied(() => setDoc(photoReference(photoIdFor(invalid.data)), invalid));
+  await assertPermissionDenied(() => setDoc(photoReference(photo.photoId), rawPhoto(photoData)));
+  await assertPermissionDenied(() => deleteDoc(photoReference(photo.photoId)));
+  await assertPermissionDenied(() => getDocsFromServer(
+    collection(cleanupScout.firestore, 'datasets', dataset.datasetId, 'pit_photos')
+  ));
+  for (const payload of [{ robotPhotoId: 'nope' }, { robotPhotoId: 7 }, { robotPhoto: photoData }])
+    await assertPermissionDenied(() => rawRevision(
+      documentReferenceFor('pit-scouting-entry', boundaryPit.documentId),
+      { payloadOverride: { ...boundaryPit.payload, ...payload } }
+    ));
+  await rawRevision(documentReferenceFor('pit-scouting-entry', boundaryPit.documentId), {
+    payloadOverride: { ...boundaryPit.payload, robotPhotoId: photo.photoId },
+  });
+  const outsider = createRawClient(uniqueAppName('photo-outsider'));
+  await signInAnonymously(outsider.auth);
+  await assertPermissionDenied(() => getDoc(
+    doc(outsider.firestore, 'datasets', dataset.datasetId, 'pit_photos', photo.photoId)
+  ));
+  console.log('Pit report rescouting and robot photo rules passed.');
+
   // The largest rescout batch must still fit the Rules evaluation limits.
   const maximumBatch = Array.from({ length: MATCH_UPLOAD_BATCH_SIZE }, (_, index) => ({
     ...boundaryMatch, documentId: 'rescout-batch-' + index,

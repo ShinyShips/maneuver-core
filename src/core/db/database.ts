@@ -10,7 +10,9 @@
  */
 
 import Dexie, { type Table } from 'dexie';
-import type { MatchRescout, RescoutEvidence } from '@/core/sync/remoteSyncDocumentStatus';
+import { mergePitReports } from '@/core/lib/pitReportMerge';
+import type { PitReportLocalChange } from '@/core/sync/pitReportSyncPort';
+import type { Rescout, RescoutEvidence } from '@/core/sync/remoteSyncDocumentStatus';
 import type {
   ScoutingEntryBase,
   ScoutingDataExport,
@@ -62,6 +64,8 @@ export class MatchScoutingDB extends Dexie {
  */
 export class PitScoutingDB extends Dexie {
   pitScoutingData!: Table<PitScoutingEntryBase, string>;
+  /** Photos kept while their reports wait for review after a device rejoins. */
+  heldPhotos!: Table<{ documentId: string; timestamp: number; robotPhoto: string }, string>;
 
   constructor() {
     super('PitScoutingDB');
@@ -69,6 +73,7 @@ export class PitScoutingDB extends Dexie {
     this.version(1).stores({
       pitScoutingData: 'id, teamNumber, eventKey, scoutName, timestamp, [teamNumber+eventKey]',
     });
+    this.version(2).stores({ heldPhotos: 'documentId' });
   }
 }
 
@@ -215,7 +220,7 @@ export const archiveScoutingEntryReplica = (
  */
 export const saveScoutingEntry = async <TGameData = Record<string, unknown>>(
   entry: ScoutingEntryBase<TGameData>,
-  rescout?: MatchRescout
+  rescout?: Rescout
 ): Promise<void> => {
   await commitLocalScoutingEntryChanges([
     { operation: 'upsert', entry: entry as ScoutingEntryRecord, rescout },
@@ -549,9 +554,137 @@ export const importScoutingData = async <TGameData = Record<string, unknown>>(
 // PIT SCOUTING OPERATIONS
 // ============================================================================
 
-export const savePitScoutingEntry = async (entry: PitScoutingEntryBase): Promise<void> => {
-  await pitDB.pitScoutingData.put(entry);
+const pitReportListeners = new Set<(change: PitReportLocalChange) => void>();
+
+/** Called after a pit report is saved or deleted on this device, but not for synced changes. */
+export const subscribePitReportChanges = (
+  listener: (change: PitReportLocalChange) => void
+): (() => void) => {
+  pitReportListeners.add(listener);
+  return () => pitReportListeners.delete(listener);
 };
+
+const normalizeEventKey = (eventKey: string): string => eventKey.trim().toLowerCase();
+
+/** Every saved report for this team and event, newest first. There should only be one. */
+const findPitReports = async (
+  teamNumber: number,
+  eventKey: string
+): Promise<PitScoutingEntryBase[]> => {
+  const reports = await pitDB.pitScoutingData.where('teamNumber').equals(teamNumber).toArray();
+  return reports
+    .filter(report => normalizeEventKey(report.eventKey) === normalizeEventKey(eventKey))
+    .sort((a, b) => b.timestamp - a.timestamp);
+};
+
+const toPitReportId = (report: Pick<PitScoutingEntryBase, 'teamNumber' | 'eventKey'>): string =>
+  `${normalizeEventKey(report.eventKey)}:${report.teamNumber}`;
+
+const findPitReportsById = (documentId: string): Promise<PitScoutingEntryBase[]> => {
+  const separator = documentId.lastIndexOf(':');
+  return findPitReports(
+    Number(documentId.slice(separator + 1)),
+    documentId.slice(0, separator)
+  );
+};
+
+export interface SavePitReportOptions {
+  /** The timestamp of the saved report the scout opened and changed. */
+  editedFrom?: number;
+  rescout?: Rescout;
+}
+
+/**
+ * Saves a pit report. There is one report per team and event, so a second one is combined with the
+ * first instead of being added next to it. An edit of the saved report replaces it.
+ */
+export const savePitScoutingEntry = async (
+  entry: PitScoutingEntryBase,
+  { editedFrom, rescout }: SavePitReportOptions = {}
+): Promise<void> => {
+  const change = await pitDB.transaction('rw', pitDB.pitScoutingData, async () => {
+    const [current, ...duplicates] = await findPitReports(entry.teamNumber, entry.eventKey);
+    const isEdit = current !== undefined && editedFrom === current.timestamp;
+    // Earlier versions could save two reports for one team.
+    const existing = duplicates.reduce<PitScoutingEntryBase | undefined>(
+      (combined, report) => combined && mergePitReports(combined, report),
+      current
+    );
+    const report =
+      existing && !isEdit
+        ? mergePitReports(existing, entry)
+        : { ...entry, id: existing?.id ?? entry.id, eventKey: existing?.eventKey ?? entry.eventKey };
+
+    // The ids say which shared photo this is, so they only stay with the same photo.
+    delete report.robotPhotoId;
+    delete report.pendingPhotoId;
+    if (existing && report.robotPhoto === existing.robotPhoto) {
+      if (existing.robotPhotoId) report.robotPhotoId = existing.robotPhotoId;
+      if (existing.pendingPhotoId) report.pendingPhotoId = existing.pendingPhotoId;
+    }
+
+    await pitDB.pitScoutingData.bulkDelete(duplicates.map(duplicate => duplicate.id));
+    await pitDB.pitScoutingData.put(report);
+    return { operation: 'upsert', report, isEdit, rescout } as const;
+  });
+  pitReportListeners.forEach(listener => listener(change));
+};
+
+export const loadPitReport = async (
+  documentId: string
+): Promise<PitScoutingEntryBase | undefined> => (await findPitReportsById(documentId))[0];
+
+/** Used by Remote sync. See `PitReportSyncPort`. */
+export const updatePitReport = (
+  documentId: string,
+  change: (current: PitScoutingEntryBase | undefined) => PitScoutingEntryBase | null | undefined
+): Promise<PitScoutingEntryBase | undefined> =>
+  pitDB.transaction('rw', pitDB.pitScoutingData, async () => {
+    const reports = await findPitReportsById(documentId);
+    const next = change(reports[0]);
+    if (next === undefined) return reports[0];
+    await pitDB.pitScoutingData.bulkDelete(
+      reports.map(report => report.id).filter(id => id !== next?.id)
+    );
+    if (next) await pitDB.pitScoutingData.put(next);
+    return next ?? undefined;
+  });
+
+/** Used by Remote sync. See `PitReportSyncPort`. */
+export const removePitReports = (
+  documentIds: readonly string[],
+  save: (reports: PitScoutingEntryBase[]) => void,
+  { holdPhotos = false }: { holdPhotos?: boolean } = {}
+): Promise<void> =>
+  pitDB.transaction('rw', pitDB.pitScoutingData, pitDB.heldPhotos, async () => {
+    const wanted = new Set(documentIds);
+    const reports = (await pitDB.pitScoutingData.toArray()).filter(report =>
+      wanted.has(toPitReportId(report))
+    );
+    save(reports);
+    if (holdPhotos) {
+      await pitDB.heldPhotos.bulkPut(
+        reports.flatMap(({ robotPhoto, timestamp, ...report }) =>
+          robotPhoto
+            ? [{ documentId: toPitReportId(report), timestamp, robotPhoto }]
+            : []
+        )
+      );
+    }
+    await pitDB.pitScoutingData.bulkDelete(reports.map(report => report.id));
+  });
+
+/** Used by Remote sync. See `PitReportSyncPort`. */
+export const takeHeldPitPhoto = (
+  documentId: string,
+  timestamp: number
+): Promise<string | undefined> =>
+  pitDB.transaction('rw', pitDB.heldPhotos, async () => {
+    const held = await pitDB.heldPhotos.get(documentId);
+    if (held?.timestamp !== timestamp) return undefined;
+    await pitDB.heldPhotos.delete(documentId);
+    return held.robotPhoto;
+  });
 
 export const loadAllPitScoutingEntries = async (): Promise<PitScoutingEntryBase[]> => {
   return await pitDB.pitScoutingData.toArray();
@@ -567,11 +700,7 @@ export const loadPitScoutingByTeamAndEvent = async (
   teamNumber: number,
   eventKey: string
 ): Promise<PitScoutingEntryBase | undefined> => {
-  const results = await pitDB.pitScoutingData
-    .where('[teamNumber+eventKey]')
-    .equals([teamNumber, eventKey])
-    .toArray();
-  return results.sort((a, b) => b.timestamp - a.timestamp)[0];
+  return (await findPitReports(teamNumber, eventKey))[0];
 };
 
 export const loadPitScoutingByEvent = async (eventKey: string): Promise<PitScoutingEntryBase[]> => {
@@ -579,7 +708,11 @@ export const loadPitScoutingByEvent = async (eventKey: string): Promise<PitScout
 };
 
 export const deletePitScoutingEntry = async (id: string): Promise<void> => {
+  const report = await pitDB.pitScoutingData.get(id);
+  if (!report) return;
   await pitDB.pitScoutingData.delete(id);
+  const documentId = toPitReportId(report);
+  pitReportListeners.forEach(listener => listener({ operation: 'delete', documentId }));
 };
 
 export const clearAllPitScoutingData = async (): Promise<void> => {

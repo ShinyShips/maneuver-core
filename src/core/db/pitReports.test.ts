@@ -1,0 +1,98 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PitScoutingEntryBase } from '@/core/types/pit-scouting';
+import { deletePitScoutingEntry, pitDB, savePitScoutingEntry } from './database';
+import { createPitReportSyncAdapter } from './pitReportSyncAdapter';
+
+const DOCUMENT_ID = '2026miket:3314';
+const saved: PitScoutingEntryBase = {
+  id: 'saved',
+  teamNumber: 3314,
+  eventKey: '2026miket',
+  scoutName: 'Alex',
+  timestamp: 1_000,
+  notes: 'fast',
+  weight: 110,
+  robotPhoto: 'photo',
+  robotPhotoId: 'shared',
+  gameData: {},
+};
+const reports = () => pitDB.pitScoutingData.toArray();
+const port = createPitReportSyncAdapter();
+
+beforeEach(async () => {
+  await pitDB.pitScoutingData.clear();
+  await pitDB.heldPhotos.clear();
+  await pitDB.pitScoutingData.put(saved);
+});
+
+describe('saving a pit report', () => {
+  it('for a team that already has one adds to it instead of making a second', async () => {
+    const second = { ...saved, notes: undefined, robotPhoto: undefined, robotPhotoId: undefined };
+    await savePitScoutingEntry({
+      ...second, id: 'second', eventKey: '2026MIKET', weight: 120, timestamp: 2_000,
+    });
+    expect(await reports()).toEqual([{ ...saved, weight: 120, timestamp: 2_000 }]);
+  });
+
+  it('after opening it replaces it, so answers can be cleared', async () => {
+    await savePitScoutingEntry(
+      { ...saved, notes: undefined, timestamp: 2_000 },
+      { editedFrom: saved.timestamp }
+    );
+    expect((await reports())[0]?.notes).toBeUndefined();
+    expect(await reports()).toMatchObject([{ id: 'saved', robotPhotoId: 'shared' }]);
+  });
+
+  it('that a teammate changed since it was opened keeps their answers', async () => {
+    await port.update(DOCUMENT_ID, current => ({
+      ...current!, programmingLanguage: 'Java', timestamp: 1_500,
+    }));
+    await savePitScoutingEntry(
+      { ...saved, weight: 130, timestamp: 2_000 },
+      { editedFrom: saved.timestamp }
+    );
+    expect(await reports()).toMatchObject([{ weight: 130, programmingLanguage: 'Java' }]);
+  });
+
+  it('with a new photo forgets which shared photo it had', async () => {
+    await savePitScoutingEntry(
+      { ...saved, robotPhoto: 'new', timestamp: 2_000 },
+      { editedFrom: saved.timestamp }
+    );
+    const [report] = await reports();
+    expect(report?.robotPhoto).toBe('new');
+    expect(report).not.toHaveProperty('robotPhotoId');
+  });
+});
+
+describe('the pit report sync adapter', () => {
+  it('announces changes made on this device, but not synced ones', async () => {
+    const listener = vi.fn();
+    const unsubscribe = port.subscribeLocalChanges(listener);
+    await port.update(DOCUMENT_ID, current => ({ ...current!, notes: 'from the team' }));
+    expect(listener).not.toHaveBeenCalled();
+
+    await savePitScoutingEntry({ ...saved, timestamp: 2_000 }, { editedFrom: saved.timestamp });
+    expect(listener).toHaveBeenLastCalledWith(
+      expect.objectContaining({ operation: 'upsert', isEdit: true })
+    );
+    await deletePitScoutingEntry('saved');
+    expect(listener).toHaveBeenLastCalledWith({ operation: 'delete', documentId: DOCUMENT_ID });
+    unsubscribe();
+  });
+
+  it('deletes nothing if the copy cannot be saved, and otherwise holds the photo', async () => {
+    await expect(
+      port.remove([DOCUMENT_ID], () => {
+        throw new Error('storage full');
+      })
+    ).rejects.toThrow('storage full');
+    expect(await reports()).toHaveLength(1);
+
+    await port.remove([DOCUMENT_ID], () => undefined, { holdPhotos: true });
+    expect(await reports()).toHaveLength(0);
+    expect(await port.takeHeldPhoto(DOCUMENT_ID, 999)).toBeUndefined();
+    expect(await port.takeHeldPhoto(DOCUMENT_ID, saved.timestamp)).toBe('photo');
+    expect(await port.takeHeldPhoto(DOCUMENT_ID, saved.timestamp)).toBeUndefined();
+  });
+});

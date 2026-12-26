@@ -11,6 +11,9 @@ import { persistedOfflineDataFixture, type TestHarnessFixture } from '@/core/tes
 import { renderFrameworkShell } from '@/core/testing/renderFrameworkShell';
 import { gamificationDB } from '@/game-template/gamification/database';
 
+// These tests click through whole pages, which takes close to the usual 5 seconds on a busy computer.
+vi.setConfig({ testTimeout: 20_000 });
+
 const qr = vi.hoisted(() => ({
   shown: '',
   onScan: null as null | ((codes: { rawValue: string }[]) => Promise<void>),
@@ -221,7 +224,9 @@ describe('receiving pit reports for a team this device already scouted', () => {
       'pit-scouting',
       { entries: [{ ...sent, id: 'their-id', notes: 'theirs', timestamp: 3_000 }] }
     );
-    expect(await reports()).toEqual([{ ...mine, notes: 'theirs', timestamp: 3_000 }]);
+    expect(await reports()).toEqual([
+      { ...mine, id: 'second', notes: 'theirs', timestamp: 3_000 },
+    ]);
   });
 
   it('never replaces a newer report with an older one', async () => {

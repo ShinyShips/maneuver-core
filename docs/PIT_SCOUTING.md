@@ -19,7 +19,8 @@ It also reads `ui.PitScoutingQuestions` from `GameProvider` and renders that sec
 
 - seeds `eventKey` and `currentScout` from local storage
 - validates required universal fields
-- saves to IndexedDB through `savePitScoutingEntry(...)`
+- saves to IndexedDB through `savePitScoutingEntry(...)`, which keeps one report per team and event
+- shrinks photos before saving them
 - supports manual loading of an existing entry for the same team and event
 - falls back to the latest prior-event entry for the same team when no event-specific entry exists
 
@@ -34,6 +35,13 @@ It can:
 - quick-select assigned teams
 - mark an assignment complete after a successful save
 - show sync metadata when assignments were imported from another scout
+
+## Sharing pit reports
+
+- **Remote Sync** shares reports and photos with every joined device. See
+  [pit reports and robot photos](remote-sync/JOIN_AND_ONBOARDING.md#pit-reports-and-robot-photos).
+- **QR codes** share reports without photos, and need no internet.
+- **JSON files** share reports, photos or both.
 
 ## Current data model
 

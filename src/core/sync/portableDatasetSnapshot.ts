@@ -168,7 +168,7 @@ function stringifyPortableDatasetSnapshot(snapshot: PortableDatasetSnapshot): st
   return json;
 }
 
-function utf8ByteLength(value: string): number {
+export function utf8ByteLength(value: string): number {
   return new TextEncoder().encode(value).byteLength;
 }
 

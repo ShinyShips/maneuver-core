@@ -288,7 +288,7 @@ const QRDataTransferPage = () => {
                 // Strip images for QR transfer to keep payload small
                 const textOnlyEntries = filteredEntries.map(entry => {
                     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-                    const { robotPhoto, ...rest } = entry;
+                    const { robotPhoto, robotPhotoId, pendingPhotoId, ...rest } = entry;
                     return rest;
                 });
 
@@ -607,7 +607,7 @@ const QRDataTransferPage = () => {
                         </Select>
                         {dataType === 'pit-scouting' && (
                             <p className="text-sm text-muted-foreground">
-                                Robot photos aren't included. Use JSON transfer to send those.
+                                Robot photos aren't included. Use Remote Sync or JSON transfer for those.
                             </p>
                         )}
                     </div>

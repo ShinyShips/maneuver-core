@@ -5,6 +5,8 @@ import {
   loadPitScoutingByTeamAndEvent,
   loadPitScoutingByTeam,
 } from "@/core/db/database";
+import { captureRescout } from "@/core/sync/remoteSyncDocumentStatus";
+import { getPitReportDocumentId } from "@/core/sync/pitReportDocuments";
 import { toast } from "sonner";
 
 interface PitScoutingFormState {
@@ -62,6 +64,8 @@ export function usePitScoutingForm(): UsePitScoutingFormReturn {
 
   const [isLoading, setIsLoading] = useState(false);
   const [existingEntryId, setExistingEntryId] = useState<string | undefined>(undefined);
+  // Tells an edit of the saved report apart from a new report about the same team.
+  const [editedFrom, setEditedFrom] = useState<number | undefined>(undefined);
 
   const applyLoadedEntry = useCallback((entry: PitScoutingEntryBase, reuseExistingId: boolean) => {
     setFormState((prev) => ({
@@ -76,6 +80,7 @@ export function usePitScoutingForm(): UsePitScoutingFormReturn {
     }));
 
     setExistingEntryId(reuseExistingId ? entry.id : undefined);
+    setEditedFrom(reuseExistingId ? entry.timestamp : undefined);
   }, []);
 
   // Manual load function (opt-in instead of automatic)
@@ -202,7 +207,10 @@ export function usePitScoutingForm(): UsePitScoutingFormReturn {
         gameData: formState.gameData ?? {}, // Default to empty object if undefined
       };
 
-      await savePitScoutingEntry(entry);
+      await savePitScoutingEntry(entry, {
+        editedFrom: existingEntryId ? editedFrom : undefined,
+        rescout: captureRescout(getPitReportDocumentId(entry), 'pit-scouting-entry'),
+      });
 
       toast.success(
         existingEntryId
@@ -218,7 +226,7 @@ export function usePitScoutingForm(): UsePitScoutingFormReturn {
     } finally {
       setIsLoading(false);
     }
-  }, [formState, existingEntryId, validateForm]);
+  }, [formState, existingEntryId, editedFrom, validateForm]);
 
   // Reset form
   const resetForm = useCallback(() => {

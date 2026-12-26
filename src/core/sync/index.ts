@@ -100,6 +100,7 @@ export {
   ScoutNameCollisionError,
 } from './scoutNameCollision';
 export { readJoinedDatasetOverview, syncScoutingEntries } from './remoteSyncEngine';
+export { configurePitReportSyncPort } from './pitReportSyncPort';
 export { configureScoutProfileSyncPort } from './scoutProfileSyncPort';
 export {
   loadRejectedRejoinRecoveryEntries,

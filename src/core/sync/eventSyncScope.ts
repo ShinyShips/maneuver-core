@@ -1,5 +1,9 @@
 import { archiveScoutingEntryReplica, db } from '@/core/db/database';
+import type { PitScoutingEntryBase } from '@/core/types/pit-scouting';
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
+import { createValidPitReport } from './canonicalDocumentQueue';
+import { isPitPhotoShared } from './pitPhotoStatus';
+import { getPitReportSyncPort } from './pitReportSyncPort';
 import {
   loadRemoteSyncConnection,
   saveRemoteSyncConnection,
@@ -12,8 +16,10 @@ import {
 } from './remoteSyncDocumentStatus';
 import {
   canonicalDocumentQueue,
+  enqueuePitReportUpsert,
   enqueueScoutingEntryUpsert,
   type MatchScoutingQueueItem,
+  type PitReportQueueItem,
 } from './canonicalDocumentQueue';
 import {
   createEventSyncScope,
@@ -48,7 +54,9 @@ export interface EventSyncScopeChangePlan {
   nextScope: EventSyncScope;
   localEntries: ScoutingEntryBase<Record<string, unknown>>[];
   prunableEntries: ScoutingEntryBase<Record<string, unknown>>[];
-  discardedQueueItems: MatchScoutingQueueItem[];
+  localPitReports: PitScoutingEntryBase[];
+  prunablePitReports: { documentId: string; report: PitScoutingEntryBase }[];
+  discardedQueueItems: (MatchScoutingQueueItem | PitReportQueueItem)[];
   unsyncedWriteCount: number;
   scopeWasWidened: boolean;
 }
@@ -85,6 +93,7 @@ export function reviewScopeDiscard(
     plan.previousScope,
     plan.nextScope,
     plan.prunableEntries,
+    plan.prunablePitReports,
     plan.discardedQueueItems.map(item => [item.id, item.writeToken ?? item.document]),
     plan.unsyncedWriteCount,
   ]);
@@ -115,11 +124,20 @@ export async function planEventSyncScopeChange(
   const prunableEntries = localEntries.filter(
     entry => !eventSyncScopeIncludes(nextScope, entry.eventKey)
   );
-  const queuedItems = canonicalDocumentQueue.list({
-    datasetId: connection.datasetId,
-    deviceId: connection.deviceId,
-    documentType: 'match-scouting-entry',
-  }) as MatchScoutingQueueItem[];
+  const localPitReports = (await getPitReportSyncPort()?.loadAll()) ?? [];
+  const prunablePitReports = localPitReports.flatMap(report => {
+    // A report without a usable team or event never syncs, so the setting doesn't apply to it.
+    const documentId = createValidPitReport(report)?.documentId;
+    return documentId && !eventSyncScopeIncludes(nextScope, report.eventKey)
+      ? [{ documentId, report }]
+      : [];
+  });
+  const queuedItems = canonicalDocumentQueue
+    .list({ datasetId: connection.datasetId, deviceId: connection.deviceId })
+    .filter(item => item.documentType !== 'scout-profile') as (
+    | MatchScoutingQueueItem
+    | PitReportQueueItem
+  )[];
   const discardedQueueItems = queuedItems.filter(item => {
     const scopeKey = item.document.scopeKey ?? item.document.payload.eventKey;
     return !scopeKey || !eventSyncScopeIncludes(nextScope, scopeKey);
@@ -130,6 +148,14 @@ export async function planEventSyncScopeChange(
       unsyncedDocumentIds.add(entry.id);
     }
   });
+  prunablePitReports.forEach(({ documentId, report }) => {
+    if (
+      !isRemoteSyncDocumentKnownSynced(connection.datasetId, documentId) ||
+      !isPitPhotoShared(connection.datasetId, report)
+    ) {
+      unsyncedDocumentIds.add(documentId);
+    }
+  });
 
   return {
     connection,
@@ -137,6 +163,8 @@ export async function planEventSyncScopeChange(
     nextScope,
     localEntries,
     prunableEntries,
+    localPitReports,
+    prunablePitReports,
     discardedQueueItems,
     unsyncedWriteCount: unsyncedDocumentIds.size,
     scopeWasWidened: isScopeWider(previousScope, nextScope),
@@ -156,12 +184,26 @@ export async function applyEventSyncScopeChangePlan(
       }
     });
   }
+  if (plan.prunablePitReports.length) {
+    const expected = new Set(plan.prunablePitReports.map(({ report }) => JSON.stringify(report)));
+    await getPitReportSyncPort()?.remove(
+      plan.prunablePitReports.map(({ documentId }) => documentId),
+      reports => {
+        if (reports.some(report => !expected.has(JSON.stringify(report)))) {
+          throw new Error('Local records changed. Review the scope change again.');
+        }
+      }
+    );
+  }
   if (plan.discardedQueueItems.length) {
     canonicalDocumentQueue.acknowledgeUnchanged(plan.discardedQueueItems);
   }
   forgetRemoteSyncDocuments(
     connection.datasetId,
-    plan.prunableEntries.map(entry => entry.id)
+    [
+      ...plan.prunableEntries.map(entry => entry.id),
+      ...plan.prunablePitReports.map(({ documentId }) => documentId),
+    ]
   );
 
   if (plan.scopeWasWidened) {
@@ -184,12 +226,21 @@ export async function applyEventSyncScopeChangePlan(
         enqueueScoutingEntryUpsert(entry);
       }
     }
+    for (const report of plan.localPitReports) {
+      if (
+        report.eventKey &&
+        !eventSyncScopeIncludes(plan.previousScope, report.eventKey) &&
+        eventSyncScopeIncludes(plan.nextScope, report.eventKey)
+      ) {
+        enqueuePitReportUpsert(report, { isEdit: false });
+      }
+    }
   }
 
   return {
     status: 'applied',
     ...createEventSyncScopeChangeResultBase(plan),
-    prunedRecordCount: plan.prunableEntries.length,
+    prunedRecordCount: plan.prunableEntries.length + plan.prunablePitReports.length,
     discardedQueueCount: plan.discardedQueueItems.length,
   };
 }
@@ -224,7 +275,7 @@ function createEventSyncScopeChangeResultBase(plan: EventSyncScopeChangePlan) {
   return {
     previousScope: plan.previousScope,
     nextScope: plan.nextScope,
-    prunableRecordCount: plan.prunableEntries.length,
+    prunableRecordCount: plan.prunableEntries.length + plan.prunablePitReports.length,
     unsyncedWriteCount: plan.unsyncedWriteCount,
   };
 }

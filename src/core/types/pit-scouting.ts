@@ -53,6 +53,8 @@ export interface PitScoutingEntryBase {
 
     // Universal pit scouting fields (not game-specific)
     robotPhoto?: string;            // Base64 or URL
+    robotPhotoId?: string;          // Set by Remote sync: which shared photo robotPhoto is
+    pendingPhotoId?: string;        // Set by Remote sync: a newer shared photo still to download
     weight?: number;                // Robot weight in pounds
     drivetrain?: DrivetrainType;    // Standard FRC drivetrain types
     programmingLanguage?: ProgrammingLanguage; // Standard FRC programming languages

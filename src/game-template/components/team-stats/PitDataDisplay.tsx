@@ -82,11 +82,12 @@ export function PitDataDisplay({ teamNumber, selectedEvent }: PitDataDisplayProp
                     </CardHeader>
                     <CardContent>
                         {entry.robotPhoto ? (
-                            <div className="aspect-video relative rounded-lg overflow-hidden bg-muted border border-border">
+                            <div className="rounded-lg overflow-hidden bg-muted border border-border">
+                                {/* Show the whole robot, whichever way the phone was held. */}
                                 <img
                                     src={entry.robotPhoto}
                                     alt={`Team ${teamNumber} Robot`}
-                                    className="object-cover w-full h-full"
+                                    className="block w-full max-h-[70vh] object-contain"
                                 />
                             </div>
                         ) : (

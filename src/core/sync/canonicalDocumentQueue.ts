@@ -5,8 +5,16 @@ import {
   type ScoutingEntrySyncDocument,
 } from './scoutingEntryDocuments';
 import { createCanonicalDocumentIdentity } from './canonicalDocumentIdentity';
+import { assertCanonicalDocumentPayload } from './canonicalDocumentValidation';
+import { eventSyncScopeIncludes } from './eventSyncScopeModel';
+import {
+  createPitReportDocumentCandidate,
+  type PitReportDocumentCandidate,
+} from './pitReportDocuments';
+import type { PitScoutingEntryBase } from '@/core/types/pit-scouting';
 import { loadRemoteSyncConnection, type RemoteSyncConnection } from './remoteSyncConnection';
 import {
+  loadAppliedRevision,
   markRemoteSyncDocumentsSynced,
   markRemoteSyncDocumentUnsynced,
   type RescoutEvidence,
@@ -50,7 +58,18 @@ export interface ScoutProfileQueueItem extends CanonicalDocumentQueueItemBase {
   scoutName: string;
 }
 
-export type CanonicalDocumentQueueItem = MatchScoutingQueueItem | ScoutProfileQueueItem;
+export interface PitReportQueueItem extends CanonicalDocumentQueueItemBase {
+  documentType: 'pit-scouting-entry';
+  operation: 'upsert';
+  document: PitReportDocumentCandidate;
+  rescoutAfterRevision?: number;
+  basedOnRevision?: number;
+}
+
+export type CanonicalDocumentQueueItem =
+  | MatchScoutingQueueItem
+  | PitReportQueueItem
+  | ScoutProfileQueueItem;
 
 export function sameQueuedWrite(
   left: CanonicalDocumentQueueItem | undefined,
@@ -68,6 +87,7 @@ export function sameQueuedWrite(
 
 export type CanonicalDocumentQueueIntent =
   | Omit<MatchScoutingQueueItem, 'id' | 'writeToken' | 'queuedAt' | 'attempts'>
+  | Omit<PitReportQueueItem, 'id' | 'writeToken' | 'queuedAt' | 'attempts'>
   | Omit<ScoutProfileQueueItem, 'id' | 'writeToken' | 'queuedAt' | 'attempts'>;
 
 export interface CanonicalDocumentQueueFilter {
@@ -320,6 +340,70 @@ export function discardQueuedScoutingEntry(documentId: string): void {
   markRemoteSyncDocumentsSynced(connection.datasetId, [documentId]);
 }
 
+export function enqueuePitReportUpsert(
+  report: PitScoutingEntryBase,
+  { isEdit, rescout }: { isEdit: boolean; rescout?: RescoutEvidence }
+): void {
+  const connection = loadRemoteSyncConnection();
+  if (!connection) return;
+  const document = createValidPitReport(report);
+  if (!document) return;
+  const { datasetId, deviceId } = connection;
+  const { documentId, documentType } = document;
+  markRemoteSyncDocumentUnsynced(datasetId, documentId);
+  if (!eventSyncScopeIncludes(connection.eventSyncScope, report.eventKey)) return;
+  const pending = canonicalDocumentQueue
+    .list({ datasetId, deviceId, documentType: 'pit-scouting-entry' })
+    .find(item => item.documentId === documentId) as PitReportQueueItem | undefined;
+  const rescoutAfterRevision =
+    rescout && rescout !== 'keep-pending' && rescout.datasetId === datasetId &&
+    rescout.deviceId === deviceId && rescout.documentId === documentId
+      ? rescout.revision
+      : pending?.rescoutAfterRevision;
+  const basedOnRevision = !isEdit
+    ? undefined
+    : pending
+      ? pending.basedOnRevision
+      : loadAppliedRevision(connection, { documentType, documentId });
+  canonicalDocumentQueue.enqueue({
+    datasetId,
+    deviceId,
+    documentId,
+    documentType: 'pit-scouting-entry',
+    operation: 'upsert',
+    document,
+    ...(rescoutAfterRevision === undefined ? {} : { rescoutAfterRevision }),
+    ...(basedOnRevision === undefined ? {} : { basedOnRevision }),
+  });
+}
+
+/** One broken report from an old import would stop every later upload, so it stays on the device. */
+export function createValidPitReport(
+  report: PitScoutingEntryBase
+): PitReportDocumentCandidate | undefined {
+  try {
+    const document = createPitReportDocumentCandidate(report);
+    assertCanonicalDocumentPayload(document);
+    return document;
+  } catch (error) {
+    console.warn('This pit report cannot be shared:', error);
+    return undefined;
+  }
+}
+
+export function discardQueuedPitReport(documentId: string): void {
+  const connection = loadRemoteSyncConnection();
+  if (!connection) return;
+  const { datasetId, deviceId } = connection;
+  canonicalDocumentQueue.acknowledge(
+    canonicalDocumentQueue
+      .list({ datasetId, deviceId, documentType: 'pit-scouting-entry' })
+      .filter(item => item.documentId === documentId)
+      .map(item => item.id)
+  );
+  markRemoteSyncDocumentsSynced(datasetId, [documentId]);
+}
+
 export function enqueueScoutProfileUpsert(scoutName: string): void {
   const connection = loadRemoteSyncConnection();
   if (!connection || !scoutName.trim()) return;
@@ -449,7 +533,8 @@ function isCanonicalDocumentQueueItem(value: unknown): value is CanonicalDocumen
     typeof value.attempts !== 'number'
   )
     return false;
-  return value.documentType === 'match-scouting-entry'
+  return value.documentType === 'match-scouting-entry' ||
+    value.documentType === 'pit-scouting-entry'
     ? value.operation === 'upsert' && isRecord(value.document)
     : value.documentType === 'scout-profile' &&
         value.operation === 'upsert' &&

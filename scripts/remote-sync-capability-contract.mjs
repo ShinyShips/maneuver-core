@@ -62,6 +62,7 @@ try {
     [
       'cleanupCanonicalDocuments',
       'deprovisionCleanupAuthority',
+      'downloadPitPhoto',
       'getDatasetHealth',
       'getJoinedDatasetOverview',
       'getSubmittedRejoinRecoveryBatch',
@@ -76,6 +77,7 @@ try {
       'revokeJoinedDevice',
       'submitRejoinRecoveryBatch',
       'submitRestoreEdit',
+      'uploadPitPhoto',
     ],
     'the Firebase scout factory exposes only admission, joined-dataset, and cleanup-device capabilities'
   );

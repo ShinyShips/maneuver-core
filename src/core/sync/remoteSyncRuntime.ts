@@ -279,5 +279,9 @@ function createBrowserRuntimeClock(): RemoteSyncRuntimeClock {
 
 async function defaultSyncRunner(): Promise<RemoteSyncRunResult> {
   const { syncScoutingEntries } = await import('./remoteSyncEngine');
-  return syncScoutingEntries();
+  const result = await syncScoutingEntries();
+  // Photos follow in the background, so they never hold up reports. The next sync retries.
+  const { syncPitPhotos } = await import('./pitPhotoSync');
+  void syncPitPhotos().catch(error => console.warn('Robot photos will sync later:', error));
+  return result;
 }

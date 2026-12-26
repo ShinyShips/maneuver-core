@@ -303,11 +303,31 @@ service cloud.firestore {
         && payload.scoutName is string
         && payload.timestamp is number
         && payload.gameData is map
-        && (!('robotPhoto' in payload) || payload.robotPhoto is string)
+        // Photos are stored apart from reports, named by their fingerprint.
+        && !('robotPhoto' in payload)
+        && (!('robotPhotoId' in payload)
+          || (payload.robotPhotoId is string && payload.robotPhotoId.matches('^[0-9a-f]{64}$')))
         && (!('weight' in payload) || payload.weight is number)
         && (!('drivetrain' in payload) || payload.drivetrain is string)
         && (!('programmingLanguage' in payload) || payload.programmingLanguage is string)
         && (!('notes' in payload) || payload.notes is string);
+    }
+
+    // A photo is named by its own fingerprint, so it can be stored once and never changed.
+    function validPitPhoto(datasetId, photoId, data) {
+      return data.keys().hasOnly([
+          'photoId', 'scopeKey', 'teamNumber', 'uploadedByDeviceId', 'uploadedAt', 'data'
+        ])
+        && data.photoId == photoId
+        && data.scopeKey is string && data.scopeKey.size() > 0 && data.scopeKey.size() <= 128
+        && data.teamNumber is int && data.teamNumber > 0
+        // The owner adds photos when restoring or copying a backup.
+        && ((data.uploadedByDeviceId == 'team-owner' && isSpaceOwner(datasetId))
+          || (isActiveMember(datasetId) && data.uploadedByDeviceId == memberDeviceId(datasetId)))
+        && clientEventTimeIsFresh(data.uploadedAt)
+        && data.data is string && data.data.size() <= 300000
+        && data.data[0:23] == 'data:image/jpeg;base64,'
+        && photoId == hashing.sha256(data.data.toUtf8()).toHexString().lower();
     }
 
     // Rules cannot apply NFKC or loop over lists. Check plain ASCII names here. Clients check
@@ -467,7 +487,8 @@ service cloud.firestore {
         && validAuthoritativeReplacement(datasetId, data, staging)
         // The paired document is exactly one revision newer than the deletion it replaces.
         && (!('rescoutAfterRevision' in data) || (
-          data.documentType == 'match-scouting-entry' && data.operation == 'upsert'
+          data.documentType in ['match-scouting-entry', 'pit-scouting-entry']
+          && data.operation == 'upsert'
           && !('authoritativeReplacement' in data)
           && data.rescoutAfterRevision == data.revision - 1
         ))
@@ -1206,13 +1227,12 @@ service cloud.firestore {
           && validOfflineEdit(request.resource.data.proposed);
 
         function validOfflineEdit(edit) {
-          return (liveVersion(datasetId) != null || get(cursorPath(datasetId)).data.get('lastRepairCursor',0) > 0)
-            && edit.datasetId == datasetId && edit.updatedByDeviceId == memberDeviceId(datasetId)
+          return edit.datasetId == datasetId && edit.updatedByDeviceId == memberDeviceId(datasetId)
             && edit.keys().hasOnly(['documentId','documentType','scopeKey','datasetId','updatedByDeviceId',
                 'revision','updatedAt','tombstone','payload'])
-            && edit.documentType in ['match-scouting-entry','scout-profile']
+            && edit.documentType in ['match-scouting-entry','pit-scouting-entry','scout-profile']
             && edit.documentId is string && edit.documentId.size() > 0 && edit.documentId.size() <= 512
-            && ((edit.documentType == 'match-scouting-entry' && edit.scopeKey is string
+            && ((edit.documentType != 'scout-profile' && edit.scopeKey is string
                 && edit.scopeKey.size() > 0 && edit.scopeKey.size() <= 128)
               || (edit.documentType == 'scout-profile' && !('scopeKey' in edit)))
             && edit.revision == 1 && edit.tombstone == false
@@ -1274,6 +1294,12 @@ service cloud.firestore {
         && memberOwnsCanonicalWrite(datasetId, request.resource.data)
         && canonicalIsPublishedAtomically(datasetId, request.resource.data)
         && mayReplaceDeletion(datasetId, resource.data, request.resource.data);
+    }
+
+    match /datasets/{datasetId}/pit_photos/{photoId} {
+      allow get: if isActiveMember(datasetId) || isSpaceOwner(datasetId);
+      allow create: if validPitPhoto(datasetId, photoId, request.resource.data);
+      allow list, delete: if isSpaceOwner(datasetId);
     }
 
     match /datasets/{datasetId}/document_changes/{changeId} {

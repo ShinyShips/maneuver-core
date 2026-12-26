@@ -21,6 +21,8 @@ import type {
   JoinDatasetInput,
   JoinedDeviceIdentity,
   ListRejoinRecoveryBatchesInput,
+  PitPhoto,
+  PitPhotoRequest,
   PullChangesInput,
   PullChangesResult,
   PreviewRejoinRecoveryBatchInput,
@@ -82,6 +84,7 @@ interface InMemoryDatasetState
   sharedCleanupEvents: CleanupDatasetEventRecord[];
   sharedDeviceRevocationEvents: DeviceRevocationDatasetEventRecord[];
   rejoinRecoveryBatches: Map<string, RejoinRecoveryBatch>;
+  photos: Map<string, string>;
   cursor: number;
 }
 
@@ -221,6 +224,15 @@ class InMemoryRemoteSyncAdapter
     return this.officialSyncProtocol.reconsiderRejectedRejoinEntries(input);
   }
 
+  async uploadPitPhoto({ datasetId, photoId, data }: PitPhoto): Promise<void> {
+    const { photos } = this.requireDataset(datasetId);
+    if (!photos.has(photoId)) photos.set(photoId, data);
+  }
+
+  async downloadPitPhoto({ datasetId, photoId }: PitPhotoRequest): Promise<string | undefined> {
+    return this.requireDataset(datasetId).photos.get(photoId);
+  }
+
   async pullChanges<TPayload = unknown>(
     input: PullChangesInput
   ): Promise<PullChangesResult<TPayload>> {
@@ -351,6 +363,7 @@ function createEmptyDatasetState(dataset: TeamDataset): InMemoryDatasetState {
     sharedCleanupEvents: [],
     sharedDeviceRevocationEvents: [],
     rejoinRecoveryBatches: new Map(),
+    photos: new Map(),
     cursor: 0,
   };
 }
