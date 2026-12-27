@@ -1,3 +1,4 @@
+import { parseMatchKey } from '@/core/lib/matchKeys';
 import type { MatchPrediction } from '@/game-template/gamification';
 
 const asFiniteNumber = (value: unknown): number | null => {
@@ -75,6 +76,13 @@ export const normalizeTransferredMatchPrediction = (value: unknown): MatchPredic
     timestamp,
     verified,
   };
+
+  if (typeof candidate.matchKey === 'string' && parseMatchKey(candidate.matchKey)) {
+    prediction.matchKey = candidate.matchKey.trim().toLowerCase();
+  }
+  if (asBoolean(candidate.withdrawn)) {
+    prediction.withdrawn = true;
+  }
 
   const actualWinner = typeof candidate.actualWinner === 'string'
     ? candidate.actualWinner.trim().toLowerCase()

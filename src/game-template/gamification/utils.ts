@@ -4,7 +4,10 @@
  * OPTIONAL FEATURE: Helpers for stake calculations and streak tracking.
  */
 
+import { parseMatchKey } from '@/core/lib/matchKeys';
+import { predictionMatchKey } from '@/core/types/gamification';
 import type { Scout } from './types';
+import type { PredictedMatch } from './database';
 import {
     gamificationDB,
     getOrCreateScout,
@@ -37,27 +40,35 @@ export const calculateAccuracy = (scout: Scout): number => {
     return Math.round((scout.correctPredictions / scout.totalPredictions) * 100);
 };
 
+const MATCH_TYPE_ORDER = ['qm', 'sf', 'f'];
+
 /**
  * Check if current match is sequential to last verified prediction
  */
 const isMatchSequential = async (
     scoutName: string,
     eventKey: string,
-    currentMatchNumber: number
+    match: PredictedMatch
 ): Promise<boolean> => {
-    const lastPrediction = await gamificationDB.predictions
+    const [lastPrediction] = await gamificationDB.predictions
         .where('scoutName')
         .equals(scoutName)
         .and(prediction => prediction.eventKey === eventKey && prediction.verified)
         .reverse()
         .sortBy('timestamp');
 
-    if (!lastPrediction || lastPrediction.length === 0) {
+    if (!lastPrediction) {
         return true; // No previous predictions, so this is sequential
     }
 
-    const lastMatchNumber = lastPrediction[0]?.matchNumber || 0;
-    const gap = currentMatchNumber - lastMatchNumber;
+    const current = typeof match === 'number' ? { matchType: 'qm', matchNumber: match } : parseMatchKey(match);
+    const last = parseMatchKey(predictionMatchKey(lastPrediction));
+    if (!current || !last) return false;
+    if (current.matchType !== last.matchType) {
+        // The numbers start again in the playoffs, so a streak carries over into them.
+        return MATCH_TYPE_ORDER.indexOf(current.matchType) > MATCH_TYPE_ORDER.indexOf(last.matchType);
+    }
+    const gap = current.matchNumber - last.matchNumber;
 
     // Sequential if gap is 1, 2, or 3 matches (allow for missed matches)
     return gap <= 3 && gap > 0;
@@ -70,7 +81,7 @@ const isMatchSequential = async (
  * @param isCorrect Whether prediction was correct
  * @param basePoints Base points to award
  * @param eventKey Event key
- * @param matchNumber Match number
+ * @param match Match key, or the number of a qualification match
  * @returns Number of stakes awarded (includes streak bonus)
  */
 export const updateScoutWithPredictionResult = async (
@@ -78,7 +89,7 @@ export const updateScoutWithPredictionResult = async (
     isCorrect: boolean,
     basePoints: number,
     eventKey: string,
-    matchNumber: number
+    match: PredictedMatch
 ): Promise<number> => {
     const scout = await gamificationDB.scouts.get(name);
     if (!scout) return 0;
@@ -87,7 +98,7 @@ export const updateScoutWithPredictionResult = async (
     let newCurrentStreak = scout.currentStreak;
     let newLongestStreak = scout.longestStreak;
 
-    const isSequential = await isMatchSequential(name, eventKey, matchNumber);
+    const isSequential = await isMatchSequential(name, eventKey, match);
 
     if (isCorrect) {
         pointsAwarded = basePoints;

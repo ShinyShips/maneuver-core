@@ -49,7 +49,7 @@ The QR Data Transfer page can send and receive:
 | Scouting Data | match scouting entries |
 | Pit Scouting Data | pit reports without photos |
 | Pit Assignments | one event's pit assignments, from the lead to scouts |
-| Match Schedule | the loaded match schedule |
+| Match Schedule | the selected event's schedule. The other device switches to that event |
 | Scout Profiles | profiles, predictions and achievements |
 
 ### Filters

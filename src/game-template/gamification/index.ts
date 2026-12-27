@@ -35,6 +35,7 @@ export {
     deleteScout,
     clearGamificationData,
     createMatchPrediction,
+    withdrawMatchPrediction,
     getPredictionForMatch,
     getAllPredictionsForScout,
     getAllPredictionsForMatch,

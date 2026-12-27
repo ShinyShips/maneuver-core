@@ -7,6 +7,8 @@ import { exportScoutingData, pitDB, replaceScoutingEntry } from '@/core/db/datab
 import { buildCompactPacketJson } from '@/core/lib/fountainPacket';
 import { createCodeStream } from '@/core/lib/fountainSolver';
 import { importPitScoutingData } from '@/core/lib/pitScoutingUtils';
+import { loadSchedule } from '@/core/lib/matchScheduleStorage';
+import { createMatchSchedulePayload } from '@/core/lib/matchScheduleTransfer';
 import { persistedOfflineDataFixture, type TestHarnessFixture } from '@/core/testing/fixtures';
 import { renderFrameworkShell } from '@/core/testing/renderFrameworkShell';
 import { gamificationDB } from '@/game-template/gamification/database';
@@ -188,6 +190,24 @@ async function scanOnto(fixture: TestHarnessFixture, dataType: string, data: unk
   expect(await screen.findByText('Received')).toBeInTheDocument();
   shell.unmount();
 }
+
+describe('receiving a match schedule', () => {
+  const matches = [{ matchNum: 1, redAlliance: ['1', '2', '3'], blueAlliance: ['4', '5', '6'] }];
+
+  it('keeps its event, and switches to it', async () => {
+    const payload = createMatchSchedulePayload(matches, '2027txho');
+    // The page selects the event of the fixture first.
+    await scanOnto(persistedOfflineDataFixture, 'match', payload);
+    expect(localStorage.getItem('eventKey')).toBe('2027txho');
+    expect(loadSchedule('2027txho')).toEqual(matches);
+  });
+
+  it('from an earlier version belongs to the event selected here', async () => {
+    await scanOnto({ localStorage: { eventKey: '2027txda' } }, 'match', { matches });
+    expect(localStorage.getItem('eventKey')).toBe('2027txda');
+    expect(loadSchedule('2027txda')).toEqual(matches);
+  });
+});
 
 describe('receiving pit reports for a team this device already scouted', () => {
   const [report] = persistedOfflineDataFixture.pitScoutingEntries ?? [];

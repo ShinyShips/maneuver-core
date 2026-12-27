@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { AlertTriangle } from "lucide-react";
 import { AutoStartFieldSelector } from "@/game-template/components";
 import { useWorkflowNavigation } from "@/core/hooks/useWorkflowNavigation";
+import { afterSubmit } from "@/core/lib/scoutingFlow";
 import { submitMatchData } from "@/core/lib/submitMatch";
 import { useGame } from "@/core/contexts/GameContext";
 
@@ -64,6 +65,11 @@ const AutoStartPage = () => {
     return true;
   };
 
+  const leaveMatch = () => {
+    const next = afterSubmit(states);
+    navigate(next.to, { state: next.state });
+  };
+
   const handleBack = () => {
     const prevRoute = getPrevRoute('autoStart') || '/game-start';
     navigate(prevRoute, {
@@ -74,6 +80,7 @@ const AutoStartPage = () => {
             ? [null, null, null, null, null, null]
             : startPosition,
         },
+        ...(states?.rescout && { rescout: states.rescout }),
       },
     });
   };
@@ -96,7 +103,8 @@ const AutoStartPage = () => {
       const success = await submitMatchData({
         inputs: updatedInputs,
         transformation,
-        onSuccess: () => navigate('/game-start'),
+        isRescout: !!states?.rescout,
+        onSuccess: leaveMatch,
       });
       if (!success) return;
     } else {
@@ -122,7 +130,8 @@ const AutoStartPage = () => {
       inputs: updatedInputs,
       transformation,
       noShow: true,
-      onSuccess: () => navigate('/game-start'),
+      isRescout: !!states?.rescout,
+        onSuccess: leaveMatch,
     });
   };
 

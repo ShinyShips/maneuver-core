@@ -2,6 +2,7 @@ import { Toaster } from '@/core/components/ui/sonner';
 import { saveReportedAuto, saveScoutingEntries } from '@/core/db/database';
 import { SidebarProvider } from '@/core/components/ui/sidebar';
 import type { Alliance } from '@/core/lib/allianceTypes';
+import { saveSchedule } from '@/core/lib/matchScheduleStorage';
 import { forgetAttempts, statSourceDB } from '@/core/lib/statSourceData';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
@@ -59,12 +60,12 @@ beforeEach(async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   answer({});
   localStorage.setItem('eventKey', '2027test');
-  localStorage.setItem(
-    'matchData',
-    JSON.stringify([
+  saveSchedule(
+    [
       { matchNum: 7, redAlliance: ['1', '2', '3'], blueAlliance: ['4', '5', '6'] },
       { matchNum: 71, redAlliance: ['11', '12', '13'], blueAlliance: ['14', '15', '16'] },
-    ])
+    ],
+    '2027test'
   );
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(500);

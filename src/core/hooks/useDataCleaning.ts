@@ -1,3 +1,4 @@
+import { clearSchedule, loadSchedule, SCHEDULE_KEYS } from '@/core/lib/matchScheduleStorage';
 import { useCallback } from "react";
 import { toast } from "sonner";
 import { clearAllScoutingData, db, pitDB } from "@/core/db/database";
@@ -67,6 +68,7 @@ export const useDataCleaning = (
     ];
 
     directKeys.forEach(key => localStorage.removeItem(key));
+    if (loadSchedule(normalizedEventKey).length) clearSchedule();
 
     removeEventFromArrayStorage('eventsList', normalizedEventKey);
     removeEventFromArrayStorage('customEventsList', normalizedEventKey);
@@ -76,7 +78,6 @@ export const useDataCleaning = (
     if (currentEventKey && currentEventKey.trim().toLowerCase() === normalizedEventKey.toLowerCase()) {
       localStorage.removeItem('eventKey');
       localStorage.removeItem('current_event');
-      localStorage.removeItem('matchData');
       if (updateMatchData) {
         updateMatchData(null);
       }
@@ -133,7 +134,7 @@ export const useDataCleaning = (
   }, [refreshData]);
 
   const handleClearMatchData = useCallback(async () => {
-    localStorage.setItem("matchData", "");
+    clearSchedule();
     await clearAllTBACache();
     if (updateMatchData) {
       updateMatchData(null);
@@ -150,7 +151,7 @@ export const useDataCleaning = (
         key.startsWith('tba_') ||
         key.includes('nexus_') ||
         key.startsWith('nexus_') ||
-        key === 'matchData' ||
+        SCHEDULE_KEYS.includes(key) ||
         key === 'eventsList' ||
         key === 'eventKey' ||
         key.includes('matchResults_') ||

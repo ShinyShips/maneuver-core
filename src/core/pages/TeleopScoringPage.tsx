@@ -9,6 +9,7 @@ import { ScoringSections, StatusToggles } from "@/game-template/components";
 import { useWorkflowNavigation } from "@/core/hooks/useWorkflowNavigation";
 import { BrokenDownButton } from "@/core/components/scoring/BrokenDownButton";
 import { useBrokenDown } from "@/core/hooks/useBrokenDown";
+import { afterSubmit } from "@/core/lib/scoutingFlow";
 import { submitMatchData } from "@/core/lib/submitMatch";
 import { useGame } from "@/core/contexts/GameContext";
 import { workflowConfig } from "@/game-template/game-schema";
@@ -97,6 +98,11 @@ const TeleopScoringPage = () => {
     setUndoHistory((prev: any) => prev.slice(0, -1));
   };
 
+  const leaveMatch = () => {
+    const next = afterSubmit(states);
+    navigate(next.to, { state: next.state });
+  };
+
   const handleBack = () => {
     const prevRoute = getPrevRoute('teleopScoring') || '/auto-scoring';
     navigate(prevRoute, {
@@ -116,7 +122,8 @@ const TeleopScoringPage = () => {
       const success = await submitMatchData({
         inputs: states?.inputs,
         transformation,
-        onSuccess: () => navigate('/game-start'),
+        isRescout: !!states?.rescout,
+        onSuccess: leaveMatch,
       });
       if (!success) return;
     } else {

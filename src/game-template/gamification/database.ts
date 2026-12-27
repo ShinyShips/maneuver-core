@@ -5,6 +5,8 @@
  * To disable gamification, don't import this module.
  */
 
+import { buildMatchKey, parseMatchKey } from '@/core/lib/matchKeys';
+import { predictionMatchKey } from '@/core/types/gamification';
 import Dexie, { type Table } from 'dexie';
 import type { Scout, MatchPrediction, ScoutAchievement } from './types';
 
@@ -428,16 +430,40 @@ export const clearGamificationData = async (): Promise<void> => {
 // MATCH PREDICTION OPERATIONS
 // ============================================================================
 
+/** A match key such as "sf3m1", or just the number of a qualification match. */
+export type PredictedMatch = string | number;
+
+const readMatch = (match: PredictedMatch) =>
+    parseMatchKey(typeof match === 'number' ? buildMatchKey('qm', match) : match);
+
+/** The scout's choice for a match, even if they took it back. */
+const findPrediction = async (
+    scoutName: string,
+    eventKey: string,
+    match: PredictedMatch
+): Promise<MatchPrediction | undefined> => {
+    const parsed = readMatch(match);
+    if (!parsed) return undefined;
+    const { matchType, matchNumber } = parsed;
+    // Qual 3, Semi 3 and Final 3 share a number, so the index alone can't tell them apart.
+    return await gamificationDB.predictions
+        .where('[scoutName+eventKey+matchNumber]')
+        .equals([scoutName, eventKey, matchNumber])
+        .filter(prediction => predictionMatchKey(prediction) === buildMatchKey(matchType, matchNumber))
+        .first();
+};
+
 /**
  * Create or update match prediction
  */
 export const createMatchPrediction = async (
     scoutName: string,
     eventKey: string,
-    matchNumber: number,
+    match: PredictedMatch,
     predictedWinner: 'red' | 'blue'
 ): Promise<MatchPrediction> => {
-    if (!Number.isSafeInteger(matchNumber) || matchNumber <= 0) {
+    const parsed = readMatch(match);
+    if (!parsed || parsed.matchNumber <= 0) {
         throw new Error('Prediction requires a positive match number');
     }
     const normalizedScoutName = normalizeScoutKey(scoutName);
@@ -449,23 +475,24 @@ export const createMatchPrediction = async (
         throw new Error('Event key is required');
     }
 
-    const existingPrediction = await gamificationDB.predictions
-        .where('[scoutName+eventKey+matchNumber]')
-        .equals([normalizedScoutName, normalizedEventKey, matchNumber])
-        .first();
+    const existing = await findPrediction(normalizedScoutName, normalizedEventKey, match);
 
-    if (existingPrediction) {
-        existingPrediction.predictedWinner = predictedWinner;
-        existingPrediction.timestamp = Date.now();
-        await gamificationDB.predictions.put(existingPrediction);
-        return existingPrediction;
+    if (existing) {
+        // Starting the match confirms the choice. That doesn't make it a new one.
+        if (existing.predictedWinner === predictedWinner && !existing.withdrawn) return existing;
+        const { withdrawn: _withdrawn, ...kept } = existing;
+        void _withdrawn;
+        const updated: MatchPrediction = { ...kept, predictedWinner, timestamp: Date.now() };
+        await gamificationDB.predictions.put(updated);
+        return updated;
     }
 
     const prediction: MatchPrediction = {
         id: `prediction_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
         scoutName: normalizedScoutName,
         eventKey: normalizedEventKey,
-        matchNumber,
+        matchNumber: parsed.matchNumber,
+        matchKey: buildMatchKey(parsed.matchType, parsed.matchNumber),
         predictedWinner,
         timestamp: Date.now(),
         verified: false
@@ -480,26 +507,39 @@ export const createMatchPrediction = async (
 };
 
 /**
+ * Take a prediction back. It is marked instead of deleted, because Remote sync merges both sides
+ * and would bring a deleted one back.
+ */
+export const withdrawMatchPrediction = async (
+    scoutName: string,
+    eventKey: string,
+    match: PredictedMatch
+): Promise<void> => {
+    const existing = await findPrediction(
+        normalizeScoutKey(scoutName),
+        normalizeEventKey(eventKey),
+        match
+    );
+    if (!existing || existing.withdrawn) return;
+    await gamificationDB.predictions.put({ ...existing, withdrawn: true, timestamp: Date.now() });
+};
+
+/**
  * Get prediction for specific match
  */
 export const getPredictionForMatch = async (
     scoutName: string,
     eventKey: string,
-    matchNumber: number
+    match: PredictedMatch
 ): Promise<MatchPrediction | undefined> => {
     const normalizedScoutName = normalizeScoutKey(scoutName);
     const normalizedEventKey = normalizeEventKey(eventKey);
-    if (!normalizedScoutName) {
-        return undefined;
-    }
-    if (!normalizedEventKey) {
+    if (!normalizedScoutName || !normalizedEventKey) {
         return undefined;
     }
 
-    return await gamificationDB.predictions
-        .where('[scoutName+eventKey+matchNumber]')
-        .equals([normalizedScoutName, normalizedEventKey, matchNumber])
-        .first();
+    const prediction = await findPrediction(normalizedScoutName, normalizedEventKey, match);
+    return prediction?.withdrawn ? undefined : prediction;
 };
 
 /**
@@ -514,6 +554,7 @@ export const getAllPredictionsForScout = async (scoutName: string): Promise<Matc
     return await gamificationDB.predictions
         .where('scoutName')
         .equals(normalizedScoutName)
+        .filter(prediction => !prediction.withdrawn)
         .reverse()
         .toArray();
 };
@@ -523,17 +564,19 @@ export const getAllPredictionsForScout = async (scoutName: string): Promise<Matc
  */
 export const getAllPredictionsForMatch = async (
     eventKey: string,
-    matchNumber: number
+    match: PredictedMatch
 ): Promise<MatchPrediction[]> => {
     const normalizedEventKey = normalizeEventKey(eventKey);
-    if (!normalizedEventKey) {
+    const parsed = readMatch(match);
+    if (!normalizedEventKey || !parsed) {
         return [];
     }
 
+    const matchKey = buildMatchKey(parsed.matchType, parsed.matchNumber);
     return await gamificationDB.predictions
         .where('eventKey')
         .equals(normalizedEventKey)
-        .and(prediction => prediction.matchNumber === matchNumber)
+        .and(prediction => !prediction.withdrawn && predictionMatchKey(prediction) === matchKey)
         .toArray();
 };
 

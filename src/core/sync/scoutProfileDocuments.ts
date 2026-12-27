@@ -1,4 +1,5 @@
 import type { MatchPrediction, Scout, ScoutAchievement } from '@/core/types/gamification';
+import { predictionMatchKey } from '../types/gamification';
 import {
   createCanonicalDocumentIdentity,
   normalizeScoutProfileName,
@@ -260,8 +261,11 @@ function normalizeAchievement(
   };
 }
 
-function getPredictionKey(prediction: MatchPrediction): string {
-  return `${prediction.eventKey}:${prediction.matchNumber}`;
+/** One choice per match. Compared across devices, so the event has to be normalized. */
+export function getPredictionKey(
+  prediction: Pick<MatchPrediction, 'eventKey' | 'matchNumber' | 'matchKey'>
+): string {
+  return `${prediction.eventKey.trim().toLowerCase()}:${predictionMatchKey(prediction)}`;
 }
 
 function comparePredictions(a: MatchPrediction, b: MatchPrediction): number {
@@ -275,7 +279,8 @@ function compareAchievements(a: ScoutAchievement, b: ScoutAchievement): number {
 function samePredictionExceptVerification(a: MatchPrediction, b: MatchPrediction): boolean {
   return (
     a.eventKey === b.eventKey &&
-    a.matchNumber === b.matchNumber &&
+    predictionMatchKey(a) === predictionMatchKey(b) &&
+    !a.withdrawn === !b.withdrawn &&
     a.predictedWinner === b.predictedWinner &&
     a.actualWinner === b.actualWinner &&
     a.isCorrect === b.isCorrect &&

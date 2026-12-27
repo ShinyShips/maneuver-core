@@ -10,6 +10,7 @@ import {
   clearStoredEventTeams,
   setCurrentEvent
 } from '@/core/lib/tba';
+import { adoptSchedule } from '@/core/lib/matchScheduleStorage';
 
 export const useTBAData = () => {
   // Match Data Loading state
@@ -72,32 +73,10 @@ export const useTBAData = () => {
 
       qualMatchesCleaned.sort((a, b) => a.matchNum - b.matchNum);
 
-      localStorage.setItem("matchData", JSON.stringify(qualMatchesCleaned));
-      localStorage.setItem("eventKey", tbaEventKey);
-
-      // Update events list
-      const savedEvents = localStorage.getItem("eventsList");
-      let eventsList: string[] = [];
-
-      if (savedEvents) {
-        try {
-          eventsList = JSON.parse(savedEvents);
-        } catch {
-          eventsList = [];
-        }
-      }
-
-      if (!eventsList.includes(tbaEventKey)) {
-        eventsList.push(tbaEventKey);
-        eventsList.sort();
-        localStorage.setItem("eventsList", JSON.stringify(eventsList));
-      }
+      adoptSchedule(qualMatchesCleaned, tbaEventKey);
 
       const successMessage = `Match data loaded: ${qualMatchesCleaned.length} matches for ${tbaEventKey}`;
       toast.success(successMessage);
-
-      // Update current event in localStorage after successful load
-      setCurrentEvent(tbaEventKey.trim());
 
       // Clear API key from memory after successful fetch if not remembering
       if (!rememberForSession) {

@@ -10,6 +10,7 @@ import { useWorkflowNavigation } from "@/core/hooks/useWorkflowNavigation";
 import { BrokenDownButton } from "@/core/components/scoring/BrokenDownButton";
 import { NoShowButton } from "@/core/components/scoring/NoShowButton";
 import { useBrokenDown } from "@/core/hooks/useBrokenDown";
+import { afterSubmit } from "@/core/lib/scoutingFlow";
 import { submitMatchData } from "@/core/lib/submitMatch";
 import { useGame } from "@/core/contexts/GameContext";
 import { workflowConfig } from "@/game-template/game-schema";
@@ -98,6 +99,11 @@ const AutoScoringPage = () => {
     setUndoHistory((prev: any) => prev.slice(0, -1));
   };
 
+  const leaveMatch = () => {
+    const next = afterSubmit(states);
+    navigate(next.to, { state: next.state });
+  };
+
   const handleBack = () => {
     const prevRoute = getPrevRoute('autoScoring') || '/auto-start';
     navigate(prevRoute, {
@@ -113,7 +119,8 @@ const AutoScoringPage = () => {
       inputs: states?.inputs,
       transformation,
       noShow: true,
-      onSuccess: () => navigate('/game-start'),
+      isRescout: !!states?.rescout,
+        onSuccess: leaveMatch,
     });
 
   const handleProceed = async () => {
@@ -122,7 +129,8 @@ const AutoScoringPage = () => {
       const success = await submitMatchData({
         inputs: states?.inputs,
         transformation,
-        onSuccess: () => navigate('/game-start'),
+        isRescout: !!states?.rescout,
+        onSuccess: leaveMatch,
       });
       if (!success) return;
     } else {

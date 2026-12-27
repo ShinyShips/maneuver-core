@@ -39,6 +39,7 @@ import { FullscreenProvider } from '@/core/contexts/FullscreenContext';
 import { ScoutProvider } from '@/core/contexts/ScoutContext';
 import { GameProvider } from '@/core/contexts/GameContext';
 import { RemoteSyncRuntimeProvider } from '@/core/contexts/RemoteSyncRuntimeContext';
+import { labelOldSchedule } from '@/core/lib/matchScheduleStorage';
 import { ensureStrategySnapshotsCurrent } from '@/core/lib/strategySnapshotCache';
 import RemoteSyncPage from '@/core/pages/RemoteSyncPage';
 import RemoteSyncLayout, { RemoteSyncHome } from '@/core/pages/RemoteSyncLayout';
@@ -264,7 +265,11 @@ export function FrameworkShell<T extends ScoutingEntryBase>({
     ...defaultFrameworkShellRuntime,
     ...runtime,
   };
-  const [showSplash, setShowSplash] = useState(resolvedRuntime.showSplashScreen);
+  const [showSplash, setShowSplash] = useState(() => {
+    // Before any page reads the schedule.
+    labelOldSchedule();
+    return resolvedRuntime.showSplashScreen;
+  });
   const resolvedRouter = useMemo(
     () => router ?? createFrameworkRouter({ gameBindings, homePageLogo: logo }),
     [router, gameBindings, logo]

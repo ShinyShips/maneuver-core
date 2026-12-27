@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/core/components/ui/card";
 import { Button } from "@/core/components/ui/button";
@@ -20,7 +20,14 @@ import {
   CORE_SCOUT_OPTION_KEYS,
   ScoutOptionsSheet,
 } from "@/core/components/GameStartComponents/ScoutOptionsSheet";
-import { createMatchPrediction, getPredictionForMatch } from "@/core/lib/scoutGamificationUtils";
+import {
+  createMatchPrediction,
+  getPredictionForMatch,
+  withdrawMatchPrediction,
+} from "@/core/lib/scoutGamificationUtils";
+import { buildMatchKey, isMatchNumber, isMatchType, matchLabel, type MatchType } from "@/core/lib/matchKeys";
+import { loadSchedule } from "@/core/lib/matchScheduleStorage";
+import type { RescoutState } from "@/core/lib/scoutingFlow";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { useWorkflowNavigation } from "@/core/hooks/useWorkflowNavigation";
 import { clearScoutingLocalStorage } from "@/core/lib/utils";
@@ -35,7 +42,16 @@ const DEFAULT_SCOUT_OPTIONS: ScoutOptionsState = {
   [CORE_SCOUT_OPTION_KEYS.placeholderOptionB]: false,
 };
 
+const MATCH_NUMBER_KEY = "currentMatchNumber";
+const MATCH_TYPE_KEY = "currentMatchType";
+
+/** Starts over for each visit, such as the next team of an alliance that is scouted again. */
 const GameStartPage = () => {
+  const location = useLocation();
+  return <GameStartForm key={location.key} />;
+};
+
+const GameStartForm = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const states = location.state;
@@ -43,20 +59,9 @@ const GameStartPage = () => {
   const { getNextRoute, isConfigValid } = useWorkflowNavigation();
   const { currentScout } = useScout();
 
-  // Debug log when currentScout changes
-  useEffect(() => {
-    console.log('📋 GameStartPage: currentScout =', currentScout);
-  }, [currentScout]);
-
-  // Detect re-scout mode from location.state - use useMemo to recalculate when location.state changes
-  const rescoutData = useMemo(() => states?.rescout, [states]);
-  const isRescoutMode = rescoutData?.isRescout || false;
-  const rescoutMatch = rescoutData?.matchNumber;
-  const rescoutTeam = rescoutData?.teamNumber;
-  const rescoutAlliance = rescoutData?.alliance;
-  const rescoutEventKey = rescoutData?.eventKey;
-  const rescoutTeams = useMemo(() => rescoutData?.teams || [], [rescoutData?.teams]);
-  const currentTeamIndex = rescoutData?.currentTeamIndex || 0;
+  const rescout: RescoutState | undefined = states?.rescout?.isRescout ? states.rescout : undefined;
+  const isRescoutMode = rescout !== undefined;
+  const rescoutTeam = rescout?.teams[rescout.currentTeamIndex] ?? "";
 
   const parsePlayerStation = () => {
     const playerStation = localStorage.getItem("playerStation");
@@ -78,39 +83,36 @@ const GameStartPage = () => {
 
   const stationInfo = parsePlayerStation();
 
-  const getInitialMatchNumber = () => {
-    if (states?.inputs?.matchNumber) {
-      return states.inputs.matchNumber;
-    }
-
-    const storedMatchNumber = localStorage.getItem("currentMatchNumber");
-    return storedMatchNumber || "1";
-  };
-
-  const [alliance, setAlliance] = useState(
-    states?.inputs?.alliance || stationInfo.alliance || ""
+  const [alliance, setAlliance] = useState<string>(
+    rescout?.alliance || states?.inputs?.alliance || stationInfo.alliance || ""
   );
-  const [matchNumber, setMatchNumber] = useState<string>(() => String(getInitialMatchNumber()));
-  const predictionMatch = Number(matchNumber);
-  const validPredictionMatch = Number.isSafeInteger(predictionMatch) && predictionMatch > 0;
-  const [matchType, setMatchType] = useState<"qm" | "sf" | "f">("qm");
-  const [debouncedMatchNumber, setDebouncedMatchNumber] = useState(matchNumber);
-  const [selectTeam, setSelectTeam] = useState(() => {
-    // Check rescout data first for single team mode
-    if (rescoutData?.teamNumber) {
-      return rescoutData.teamNumber;
-    }
-    // Check rescout data for batch mode
-    if (rescoutData?.teams && rescoutData.teams.length > 0) {
-      const currentIndex = rescoutData.currentTeamIndex || 0;
-      return rescoutData.teams[currentIndex] || "";
-    }
-    // Fall back to inputs or empty
-    return states?.inputs?.selectTeam || "";
+  const [matchNumber, setMatchNumber] = useState<string>(() =>
+    String(
+      rescout?.matchNumber || states?.inputs?.matchNumber || localStorage.getItem(MATCH_NUMBER_KEY) || "1"
+    )
+  );
+  const [matchType, setMatchType] = useState<MatchType>(() => {
+    const saved = rescout?.matchType || states?.inputs?.matchType || localStorage.getItem(MATCH_TYPE_KEY);
+    return isMatchType(saved) ? saved : "qm";
   });
-  const [eventKey, setEventKey] = useState(
-    states?.inputs?.eventKey || localStorage.getItem("eventKey") || ""
+  const [selectTeam, setSelectTeam] = useState<string>(
+    rescoutTeam || states?.inputs?.selectTeam || ""
   );
+  const [eventKey, setEventKeyOnly] = useState<string>(
+    rescout?.eventKey || states?.inputs?.eventKey || localStorage.getItem("eventKey") || ""
+  );
+  const [wantsPractice, setWantsPractice] = useState<boolean>(
+    !!(states?.isPractice || states?.inputs?.isPractice)
+  );
+  // Made-up teams are only for before there is a schedule.
+  const isPractice = wantsPractice && !isRescoutMode && loadSchedule(eventKey).length === 0;
+  const setEventKey = useCallback((nextEventKey: string) => {
+    setEventKeyOnly(nextEventKey);
+    setWantsPractice(false);
+  }, []);
+  const isValidMatch = isMatchNumber(matchNumber);
+  const matchKey = isValidMatch ? buildMatchKey(matchType, matchNumber) : "";
+  const canPredict = isValidMatch && !isRescoutMode && !isPractice;
   const [predictedWinner, setPredictedWinner] = useState<"red" | "blue" | "none">("none");
   const [scoutOptions, setScoutOptions] = useState<ScoutOptionsState>(() => {
     const stored = localStorage.getItem(SCOUT_OPTIONS_STORAGE_KEY);
@@ -127,83 +129,53 @@ const GameStartPage = () => {
     }
   });
 
-  // Debounce matchNumber for team selection
+  // The scout's own place in the event. Scouting an old match again or practicing doesn't move it.
   useEffect(() => {
-    const timeout = setTimeout(() => {
-      setDebouncedMatchNumber(matchNumber);
-    }, 500);
-    return () => clearTimeout(timeout);
-  }, [matchNumber]);
+    if (isRescoutMode || isPractice) return;
+    if (matchNumber) localStorage.setItem(MATCH_NUMBER_KEY, matchNumber);
+    localStorage.setItem(MATCH_TYPE_KEY, matchType);
+  }, [matchNumber, matchType, isRescoutMode, isPractice]);
 
-  // Effect to save match number to localStorage when it changes
+  // Show what this scout predicted for this very match
   useEffect(() => {
-    if (matchNumber) {
-      localStorage.setItem("currentMatchNumber", matchNumber);
-    }
-  }, [matchNumber]);
-
-  // Effect to load existing prediction when match/event changes
-  useEffect(() => {
-    const loadExistingPrediction = async () => {
-      if (currentScout && eventKey && validPredictionMatch) {
-        try {
-          const existingPrediction = await getPredictionForMatch(currentScout, eventKey, predictionMatch);
-          if (existingPrediction) {
-            setPredictedWinner(existingPrediction.predictedWinner);
-          } else {
-            setPredictedWinner("none");
-          }
-        } catch (error) {
-          console.error("Error loading existing prediction:", error);
-          setPredictedWinner("none");
-        }
-      } else {
-        setPredictedWinner("none");
-      }
+    let isCurrent = true;
+    const show = (winner: "red" | "blue" | "none") => {
+      if (isCurrent) setPredictedWinner(winner);
     };
-
-    loadExistingPrediction();
-  }, [predictionMatch, validPredictionMatch, eventKey, currentScout]);
+    if (currentScout && eventKey && matchKey) {
+      getPredictionForMatch(currentScout, eventKey, matchKey)
+        .then(prediction => show(prediction?.predictedWinner ?? "none"))
+        .catch(error => {
+          console.error("Error loading existing prediction:", error);
+          show("none");
+        });
+    } else {
+      show("none");
+    }
+    return () => {
+      isCurrent = false;
+    };
+  }, [matchKey, eventKey, currentScout]);
 
   useEffect(() => {
     localStorage.setItem(SCOUT_OPTIONS_STORAGE_KEY, JSON.stringify(scoutOptions));
   }, [scoutOptions]);
 
-  // Effect to pre-fill fields when in re-scout mode
-  useEffect(() => {
-    if (isRescoutMode) {
-      if (rescoutMatch) {
-        setMatchNumber(String(rescoutMatch));
-      }
-      if (rescoutAlliance) {
-        setAlliance(rescoutAlliance as 'red' | 'blue');
-      }
-      if (rescoutEventKey) {
-        setEventKey(rescoutEventKey);
-      }
-
-      // Single team or batch mode
-      if (rescoutTeam) {
-        setSelectTeam(rescoutTeam);
-      } else if (rescoutTeams.length > 0 && currentTeamIndex < rescoutTeams.length) {
-        const teamToScout = rescoutTeams[currentTeamIndex];
-        setSelectTeam(teamToScout);
-      }
-    }
-  }, [isRescoutMode, rescoutMatch, rescoutTeam, rescoutAlliance, rescoutEventKey, rescoutTeams, currentTeamIndex]);
-
   // Function to handle prediction changes and save them immediately
   const handlePredictionChange = async (newPrediction: "red" | "blue" | "none") => {
     setPredictedWinner(newPrediction);
+    if (!currentScout || !eventKey || !canPredict) return;
 
-    if (newPrediction !== "none" && currentScout && eventKey && validPredictionMatch) {
-      try {
-        await createMatchPrediction(currentScout, eventKey, predictionMatch, newPrediction);
+    try {
+      if (newPrediction === "none") {
+        await withdrawMatchPrediction(currentScout, eventKey, matchKey);
+      } else {
+        await createMatchPrediction(currentScout, eventKey, matchKey, newPrediction);
         toast.success(`Prediction updated: ${newPrediction} alliance to win`);
-      } catch (error) {
-        console.error("Error saving prediction:", error);
-        toast.error("Failed to save prediction");
       }
+    } catch (error) {
+      console.error("Error saving prediction:", error);
+      toast.error("Failed to save prediction");
     }
   };
 
@@ -244,17 +216,21 @@ const GameStartPage = () => {
       toast.error("Fill In All Fields To Proceed");
       return false;
     }
+
+    if (!isValidMatch) {
+      toast.error("Enter a match number of 1 or more");
+      return false;
+    }
     return true;
   };
 
   const handleStartScouting = async () => {
     if (!validateInputs()) return;
 
-    // Save prediction if one was made
-    if (predictedWinner !== "none" && currentScout && eventKey && validPredictionMatch) {
+    // Save prediction if one was made before the scout or event was chosen
+    if (predictedWinner !== "none" && currentScout && eventKey && canPredict) {
       try {
-        await createMatchPrediction(currentScout, eventKey, predictionMatch, predictedWinner);
-        toast.success(`Prediction saved: ${predictedWinner} alliance to win`);
+        await createMatchPrediction(currentScout, eventKey, matchKey, predictedWinner);
       } catch (error) {
         console.error("Error saving prediction:", error);
         toast.error("Failed to save prediction");
@@ -262,9 +238,11 @@ const GameStartPage = () => {
     }
 
     // Save inputs to localStorage (similar to ProceedBackButton logic)
-    localStorage.setItem("matchNumber", matchNumber);
-    localStorage.setItem("selectTeam", selectTeam);
-    localStorage.setItem("alliance", alliance);
+    if (!isRescoutMode && !isPractice) {
+      localStorage.setItem("matchNumber", matchNumber);
+      localStorage.setItem("selectTeam", selectTeam);
+      localStorage.setItem("alliance", alliance);
+    }
     localStorage.setItem(SCOUT_OPTIONS_STORAGE_KEY, JSON.stringify(scoutOptions));
 
     // Nothing from a match that was left unfinished may carry into this one.
@@ -281,38 +259,17 @@ const GameStartPage = () => {
           selectTeam,
           eventKey,
           scoutOptions,
+          ...(isPractice && { isPractice }),
         },
-        ...(isRescoutMode && {
-          rescout: {
-            isRescout: true,
-            matchNumber: rescoutMatch,
-            teamNumber: rescoutTeams.length > 0 ? rescoutTeams[currentTeamIndex] : rescoutTeam,
-            alliance: rescoutAlliance,
-            eventKey: rescoutEventKey,
-            teams: rescoutTeams,
-            currentTeamIndex,
-          },
-        }),
+        ...(rescout && { rescout }),
       },
     });
   };
 
   const handleGoBack = () => {
-    navigate("/");
+    navigate(isRescoutMode ? "/match-validation" : "/");
   };
 
-
-  const handleMatchNumberChange = (value: string) => {
-    setMatchNumber(value);
-  };
-
-  useEffect(() => {
-    if (!matchNumber) return;
-    const timeout = setTimeout(() => {
-      localStorage.setItem("currentMatchNumber", matchNumber);
-    }, 500);
-    return () => clearTimeout(timeout);
-  }, [matchNumber]);
 
   return (
     <div className="min-h-screen pt-4 2xl:pt-12 w-full flex flex-col items-center px-4 pb-24 2xl:pb-6">
@@ -335,15 +292,17 @@ const GameStartPage = () => {
         )}
 
         {/* Re-scout mode banner */}
-        {isRescoutMode && (
+        {rescout && (
           <Alert className="flex border-amber-500 bg-amber-50 dark:bg-amber-950/20 py-3">
             <div className="flex items-center gap-3 w-full">
               <RefreshCw className="h-4 w-4 text-amber-600 shrink-0" />
               <div className="text-sm text-amber-800 dark:text-amber-200">
-                <span className="font-semibold">Re-scouting:</span> <strong>{rescoutEventKey && `${rescoutEventKey} `}</strong> Match <strong>{rescoutMatch}</strong> for Team <strong>{rescoutTeams.length > 0 ? rescoutTeams[currentTeamIndex] : rescoutTeam}</strong>
-                {rescoutTeams.length > 0 && (
+                <span className="font-semibold">Re-scouting:</span>{" "}
+                {rescout.eventKey} {matchLabel(rescout.matchType, rescout.matchNumber)} for Team{" "}
+                <strong>{rescoutTeam}</strong>
+                {rescout.teams.length > 1 && (
                   <span className="ml-2 opacity-75">
-                    ({currentTeamIndex + 1}/{rescoutTeams.length})
+                    ({rescout.currentTeamIndex + 1}/{rescout.teams.length})
                   </span>
                 )}
               </div>
@@ -397,7 +356,7 @@ const GameStartPage = () => {
               <div className="flex gap-2">
                 <Select
                   value={matchType}
-                  onValueChange={(value) => setMatchType(value as "qm" | "sf" | "f")}
+                  onValueChange={(value) => setMatchType(value as MatchType)}
                   disabled={isRescoutMode}
                 >
                   <SelectTrigger className="w-24 h-12">
@@ -415,7 +374,7 @@ const GameStartPage = () => {
                   inputMode="numeric"
                   placeholder={matchType === "qm" ? "e.g., 24" : matchType === "sf" ? "e.g., 1" : "e.g., 1"}
                   value={matchNumber}
-                  onChange={(e) => handleMatchNumberChange(e.target.value)}
+                  onChange={(e) => setMatchNumber(e.target.value)}
                   className={`text-lg flex-1 h-12 ${isRescoutMode ? 'bg-muted cursor-not-allowed' : ''}`}
                   disabled={isRescoutMode}
                 />
@@ -481,7 +440,7 @@ const GameStartPage = () => {
                 <Button
                   variant={predictedWinner === "red" ? "default" : "outline"}
                   onClick={() => handlePredictionChange("red")}
-                  disabled={isRescoutMode || !validPredictionMatch}
+                  disabled={!canPredict}
                   className={`h-10 text-sm font-medium ${predictedWinner === "red"
                     ? "bg-red-500 hover:bg-red-600 text-white"
                     : "hover:bg-red-50 hover:text-red-600 hover:border-red-300"
@@ -492,7 +451,7 @@ const GameStartPage = () => {
                 <Button
                   variant={predictedWinner === "blue" ? "default" : "outline"}
                   onClick={() => handlePredictionChange("blue")}
-                  disabled={isRescoutMode || !validPredictionMatch}
+                  disabled={!canPredict}
                   className={`h-10 text-sm font-medium ${predictedWinner === "blue"
                     ? "bg-blue-500 hover:bg-blue-600 text-white"
                     : "hover:bg-blue-50 hover:text-blue-600 hover:border-blue-300"
@@ -503,7 +462,7 @@ const GameStartPage = () => {
                 <Button
                   variant={predictedWinner === "none" ? "default" : "outline"}
                   onClick={() => handlePredictionChange("none")}
-                  disabled={isRescoutMode}
+                  disabled={!canPredict}
                   className="h-10 text-sm font-medium"
                 >
                   No Prediction
@@ -519,16 +478,22 @@ const GameStartPage = () => {
             {/* Team Selection */}
             <div className="space-y-2">
               <Label>Team Selection</Label>
-              <div className={isRescoutMode ? "opacity-50 pointer-events-none" : ""}>
+              {isRescoutMode ? (
+                <p className="rounded-lg border p-3 text-xl font-semibold">{rescoutTeam}</p>
+              ) : (
                 <GameStartSelectTeam
-                  defaultSelectTeam={selectTeam}
-                  setSelectTeam={setSelectTeam}
-                  selectedMatch={debouncedMatchNumber}
-                  selectedAlliance={alliance}
-                  selectedEventKey={eventKey}
-                  preferredTeamPosition={stationInfo.teamPosition}
+                  value={selectTeam}
+                  onChange={setSelectTeam}
+                  eventKey={eventKey}
+                  matchType={matchType}
+                  matchNumber={matchNumber}
+                  alliance={alliance}
+                  scoutName={currentScout ?? ""}
+                  position={stationInfo.teamPosition}
+                  isPractice={isPractice}
+                  onPracticeChange={setWantsPractice}
                 />
-              </div>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -545,24 +510,20 @@ const GameStartPage = () => {
           <Button
             onClick={handleStartScouting}
             className="flex-2 h-12 text-lg font-semibold"
-            disabled={
-              isRescoutMode
-                ? false  // In re-scout mode, fields are pre-filled so always allow
-                : (!matchNumber || !alliance || !selectTeam || !currentScout || !eventKey)
-            }
+            disabled={!isValidMatch || !alliance || !selectTeam || !currentScout || !eventKey}
           >
             Start Scouting
           </Button>
         </div>
 
         {/* Status Indicator */}
-        {matchNumber && alliance && selectTeam && currentScout && eventKey && (
+        {isValidMatch && alliance && selectTeam && currentScout && eventKey && (
           <Card className="w-full border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950/20">
             <CardContent>
               <div className="flex items-center gap-2">
                 <Badge className="bg-green-600">Ready</Badge>
                 <span className="text-sm text-green-700 dark:text-green-300">
-                  {eventKey} • Match {matchNumber} •{" "}
+                  {eventKey} • {matchLabel(matchType, matchNumber)} •{" "}
                   {alliance.charAt(0).toUpperCase() + alliance.slice(1)} Alliance
                   • Team {selectTeam} • {currentScout}
                 </span>

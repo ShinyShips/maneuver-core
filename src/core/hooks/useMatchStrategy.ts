@@ -6,6 +6,7 @@ import {
 import { useAllTeamStats } from '@/core/hooks/useAllTeamStats';
 import { useMatchPlan } from '@/core/hooks/useMatchPlan';
 import type { Alliance } from '@/core/lib/allianceTypes';
+import { loadSchedule } from '@/core/lib/matchScheduleStorage';
 import { pickedAuto, SLOTS } from '@/core/lib/matchPlan';
 import { loadScoutingData } from '@/core/lib/scoutingDataUtils';
 import { collectTeamAutos, type TeamAuto } from '@/core/lib/teamAutos';
@@ -18,23 +19,6 @@ const LOOKUP_DELAY_MS = 500;
 
 const normalize = (eventKey: string | null | undefined) => (eventKey ?? '').trim().toLowerCase();
 const currentEvent = () => (localStorage.getItem('eventKey') ?? '').trim();
-
-interface ScheduledMatch {
-  matchNum: number;
-  redAlliance?: (string | number)[];
-  blueAlliance?: (string | number)[];
-}
-
-/** The saved schedule doesn't say which event it is for, so it counts for the current one only. */
-function loadSchedule(eventKey: string): ScheduledMatch[] {
-  if (!eventKey || normalize(eventKey) !== normalize(currentEvent())) return [];
-  try {
-    const schedule = JSON.parse(localStorage.getItem('matchData') || '[]');
-    return Array.isArray(schedule) ? schedule : [];
-  } catch {
-    return [];
-  }
-}
 
 function loadAlliances(): Alliance[] {
   try {
@@ -53,9 +37,8 @@ async function findMatchTeams(
   matchNumber: number,
   eventKey: string
 ): Promise<(number | null)[] | null> {
-  const scheduled = loadSchedule(eventKey).find(({ matchNum }) => Number(matchNum) === matchNumber);
-  if (scheduled?.redAlliance && scheduled.blueAlliance)
-    return toSlots(scheduled.redAlliance, scheduled.blueAlliance);
+  const scheduled = loadSchedule(eventKey).find(({ matchNum }) => matchNum === matchNumber);
+  if (scheduled) return toSlots(scheduled.redAlliance, scheduled.blueAlliance);
 
   const entries = (await loadScoutingEntriesByMatch(matchNumber)).filter(
     entry => !eventKey || normalize(entry.eventKey) === normalize(eventKey)
@@ -111,7 +94,7 @@ export const useMatchStrategy = () => {
         .filter(({ eventKey }) => !event || normalize(eventKey) === normalize(event))
         .map(({ teamNumber }) => teamNumber);
       // Teams from the schedule can be picked before anyone has scouted them.
-      const scheduled = loadSchedule(event).flatMap(({ redAlliance = [], blueAlliance = [] }) =>
+      const scheduled = loadSchedule(event).flatMap(({ redAlliance, blueAlliance }) =>
         [...redAlliance, ...blueAlliance].map(Number)
       );
       setAvailableTeams(

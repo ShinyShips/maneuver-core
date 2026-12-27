@@ -23,6 +23,7 @@ import {
   SelectValue,
 } from '@/core/components/ui/select';
 import { createMatchSchedulePayload } from '@/core/lib/matchScheduleTransfer';
+import { loadSchedule } from '@/core/lib/matchScheduleStorage';
 import { useQueuedMatchCount } from '@/core/hooks/useRemoteSyncQueueHealth';
 import { downloadTextFile } from '@/core/lib/downloadUtils';
 import { Loader2 } from 'lucide-react';
@@ -255,13 +256,11 @@ const JSONDataTransferPage = () => {
           return;
         }
         case 'matchSchedule': {
-          const matchDataStr = localStorage.getItem('matchData');
-          const matches = matchDataStr ? JSON.parse(matchDataStr) : [];
           const eventKey = localStorage.getItem('eventKey') || '';
-          const payload = createMatchSchedulePayload(matches, eventKey);
+          const payload = createMatchSchedulePayload(loadSchedule(eventKey), eventKey);
 
           if (!payload) {
-            alert('No match schedule data found.');
+            alert('No schedule is loaded for the selected event.');
             return;
           }
 
@@ -410,13 +409,11 @@ const JSONDataTransferPage = () => {
           }
         }
         case 'matchSchedule': {
-          const matchDataStr = localStorage.getItem('matchData');
-          const matches = matchDataStr ? JSON.parse(matchDataStr) : [];
           const eventKey = localStorage.getItem('eventKey') || '';
-          const payload = createMatchSchedulePayload(matches, eventKey);
+          const payload = createMatchSchedulePayload(loadSchedule(eventKey), eventKey);
 
           if (!payload) {
-            alert('No match schedule data found.');
+            alert('No schedule is loaded for the selected event.');
             return;
           }
 

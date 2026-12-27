@@ -27,9 +27,10 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
       "This page is where you begin each scouting session by setting up match details.",
       "1. Make sure your scout name is selected in the sidebar first",
       "2. Add or select an event name",
-      "3. Enter the match number you're about to scout (match numbers will auto increment)",
-      "5. Choose your alliance color (Red/Blue) based on your position",
-      "6. Select the team number you'll be watching, enter a team number if match data is not available",
+      "3. Choose Qual, Semi or Final, and enter the match number. It goes up by one after each match.",
+      "4. Choose your alliance color (Red/Blue) based on your position",
+      "5. Select the team you'll be watching. If the match isn't in the schedule, type the team number.",
+      "6. Predict the winner if you like. No Prediction takes it back.",
       "7. Double-check all information before proceeding to Auto phase",
       "Pro tip: Selecting your role will auto select alliance color and team slot to make selection faster."
     ]

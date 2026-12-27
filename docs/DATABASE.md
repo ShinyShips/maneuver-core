@@ -374,15 +374,7 @@ await updateScoutPoints('Alice', 10);
 const scouts = await getAllScouts();  // Ordered by stakes DESC
 
 // Save match prediction
-await savePrediction({
-  id: 'pred-alice-2025mrcmp-qm42',
-  scoutName: 'Alice',
-  eventName: '2025mrcmp',
-  matchNumber: 'qm42',
-  predictedWinner: 'red',
-  timestamp: Date.now(),
-  verified: false
-});
+await savePrediction('Alice', '2025mrcmp', 'qm42', 'red');
 
 // Unlock achievement
 await unlockAchievement('Alice', 'first_prediction');

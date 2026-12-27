@@ -45,6 +45,21 @@ High-level flow:
 3. The final page calls the yearly `transformation` implementation
 4. The shell saves the normalized scouting entry to IndexedDB
 
+## Game Start
+
+**Teams** come from the schedule of the selected event, found by match number. If this very match isn't in it, the scout types the team. The page never shows teams from another match or another event.
+
+- The schedule is saved with its event in `src/core/lib/matchScheduleStorage.ts`, and only that file reads or writes it. If the event doesn't match, `loadSchedule()` returns nothing. Loading or receiving a schedule replaces the old one and selects its event.
+- Playoff matches have no schedule, so their teams are always typed.
+- A team that was scouted but isn't scheduled takes a scheduled team's place, marked "In for 2056". Another scout's swap never takes this device's own place.
+- **Practice with made-up teams** is offered only while there is no schedule. Practice matches are never saved, so they can't reach stats or other devices, and they don't move the match number.
+
+**Match type** stays as it was for the next match. Semi 3 is saved as `sf3m1` and Final 2 as `f1m2` (`src/core/lib/matchKeys.ts`).
+
+**Scouting an old match again**, from Match Validation, goes through every team that was chosen and then returns there. It never changes the scout's own match number, type or event. Every page that can submit uses `afterSubmit()` from `src/core/lib/scoutingFlow.ts` to know where to go next.
+
+**Predictions** are saved and scored by match key, so Qual 3 and Semi 3 are separate. One without a key is from an older version and counts for the qualification match. No Prediction marks the choice as withdrawn instead of deleting it, because Remote Sync would bring a deleted one back.
+
 ## Buttons or the field map
 
 Each season chooses how scouts record auto and teleop, with `scoringInput` in `game-schema.ts`:
