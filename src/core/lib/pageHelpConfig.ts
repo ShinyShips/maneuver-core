@@ -109,12 +109,14 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
   "/match-strategy": {
     title: "Match Strategy",
     content: [
-      "Plan strategy for upcoming matches using scouted data.",
-      "1. Draw on the field to visualize robot paths and scoring zones.",
-      "2. Switch tabs to strategize scoring and paths for different phases of the game",
-      "3. Enter the teams on each alliance or enter a match number to auto-fill the data.",
-      "4. Compare alliance abilities in each phase of the game.",
-      "Pro tip: Using the save all button will create an image with all drawings from each phase, team numbers, and match number"
+      "Compare the alliances and explain your plan before a match.",
+      "1. Enter a match number to fill in the teams, or tap a slot to pick one. You can type any team number.",
+      "2. Compare the alliances' points at the top. Open Teams for every team's stats, and use the menu in the middle to choose where the numbers come from.",
+      "3. Draw on the field. Each phase keeps its own drawing and robot positions.",
+      "4. Drag a robot to move it. Tap it, then drag its white handle, to turn it. The thick side is the front.",
+      "5. Your plan stays on this device until you clear it. Clear All keeps the teams and match number.",
+      "6. Save All downloads one image with every phase.",
+      "The bar on a team shows how many matches were scouted. It is dashed when there are fewer than 3, so the averages may be unreliable."
     ]
   },
   "/pick-list": {

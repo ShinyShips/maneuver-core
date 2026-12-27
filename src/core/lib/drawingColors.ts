@@ -22,3 +22,11 @@ export const PRESET_COLORS = [
     { value: '#6b7280', label: 'Grey' },           // Grey
     { value: '#ffffff', label: 'White' },          // White
 ];
+
+/** Shares of the field's length, so that a line looks the same on every screen. */
+export const PEN_SIZES = [
+  { label: 'Small', short: 'S', width: 0.002 },
+  { label: 'Medium', short: 'M', width: 0.005 },
+  { label: 'Large', short: 'L', width: 0.01 },
+  { label: 'X-Large', short: 'XL', width: 0.02 },
+];

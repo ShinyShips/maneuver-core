@@ -1,0 +1,279 @@
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/core/components/ui/dropdown-menu';
+import { Popover, PopoverAnchor, PopoverContent } from '@/core/components/ui/popover';
+import type { Alliance } from '@/core/lib/allianceTypes';
+import { slotName, type StrategyPhase } from '@/core/lib/matchPlan';
+import { addUp, formatPoints, type TeamNumbers } from '@/core/lib/strategyStats';
+import { cn } from '@/core/lib/utils';
+import type { StatPhase } from '@/core/types/match-strategy';
+import { ChevronDown } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { TeamPicker } from './TeamPicker';
+
+/** A team with this many matches scouted has a full bar. */
+const FULL_BAR = 8;
+/** With fewer matches than this, the averages can still change a lot. */
+const FEW_MATCHES = 3;
+
+const TABLE: { phase: StatPhase; label: string; current: StrategyPhase }[] = [
+  { phase: 'auto', label: 'Auto', current: 'autonomous' },
+  { phase: 'teleop', label: 'Teleop', current: 'teleop' },
+  { phase: 'endgame', label: 'Endgame', current: 'endgame' },
+];
+const SIDES = {
+  blue: { name: 'Blue', slots: [3, 4, 5], text: 'text-blue-600 dark:text-blue-400' },
+  red: { name: 'Red', slots: [0, 1, 2], text: 'text-red-600 dark:text-red-400' },
+};
+type Side = keyof typeof SIDES;
+
+interface ComparisonBarProps {
+  teams: (number | null)[];
+  /** By slot. Null if the source knows nothing about the team. */
+  numbers: (TeamNumbers | null)[];
+  /** By slot. Leave out when the source isn't our own scouting. */
+  matchCounts?: number[];
+  phase: StrategyPhase;
+  availableTeams: number[];
+  alliances: Alliance[];
+  onTeamChange: (slot: number, team: number | null) => void;
+  onAllianceChange: (side: Side, alliance: Alliance) => void;
+}
+
+/** Both alliances' points, side by side, and the way to change each team. */
+export function ComparisonBar({
+  teams,
+  numbers,
+  matchCounts,
+  phase,
+  availableTeams,
+  alliances,
+  onTeamChange,
+  onAllianceChange,
+}: ComparisonBarProps) {
+  const [openSlot, setOpenSlot] = useState<number | null>(null);
+  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
+  // The list stays open and moves along, so it hangs from whichever button is being filled.
+  const anchor = useRef<HTMLButtonElement | null>(null);
+  if (openSlot !== null) anchor.current = buttons.current[openSlot] ?? null;
+
+  const pick = (slot: number, team: number | null) => {
+    onTeamChange(slot, team);
+    // The rest of this alliance comes first, and then the other one.
+    const order = [...Array(5).keys()].map(step => (slot + 1 + step) % 6);
+    const next = team === null ? undefined : order.find(other => teams[other] === null);
+    setOpenSlot(next ?? null);
+  };
+
+  const pointsOf = (side: Side, statPhase: StatPhase) =>
+    addUp(
+      SIDES[side].slots.map(slot => numbers[slot] ?? null),
+      statPhase
+    );
+
+  const total = (side: Side) => {
+    const { name, slots, text } = SIDES[side];
+    const { points, count } = pointsOf(side, 'overall');
+    const label = <span className={cn('text-sm font-semibold', text)}>{name}</span>;
+    return (
+      <div
+        className={cn(
+          'flex w-20 shrink-0 xl:w-24 flex-col justify-center',
+          side === 'red' && 'lg:order-last lg:items-end'
+        )}
+      >
+        {alliances.length > 0 ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              aria-label={`Choose an alliance for ${name}`}
+              className="flex min-h-7 items-center gap-1 rounded hover:underline"
+            >
+              {label}
+              <ChevronDown className={cn('size-4', text)} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align={side === 'red' ? 'end' : 'start'}>
+              {alliances.map(alliance => (
+                <DropdownMenuItem
+                  key={alliance.id}
+                  className="min-h-11"
+                  onClick={() => onAllianceChange(side, alliance)}
+                >
+                  Alliance {alliance.allianceNumber}
+                  <span className="text-muted-foreground">
+                    {[alliance.captain, alliance.pick1, alliance.pick2].filter(Boolean).join(', ')}
+                  </span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          label
+        )}
+        <span data-testid={`${side}-total`} className="text-2xl leading-7 font-bold tabular-nums">
+          {formatPoints(points)}
+        </span>
+        <span className="text-xs text-muted-foreground">
+          {count < slots.length && slots.some(slot => teams[slot])
+            ? `${count} of ${slots.length} teams`
+            : 'Total points'}
+        </span>
+      </div>
+    );
+  };
+
+  const teamButton = (slot: number) => {
+    const team = teams[slot] ?? null;
+    const matches = matchCounts?.[slot] ?? 0;
+    const points = numbers[slot]?.totals.overall;
+    return (
+      <button
+        key={slot}
+        ref={element => {
+          buttons.current[slot] = element;
+        }}
+        type="button"
+        data-team-slot={slot}
+        aria-haspopup="dialog"
+        aria-expanded={openSlot === slot}
+        aria-label={
+          team
+            ? `${slotName(slot)}, team ${team}, ${points === undefined ? 'no stats' : `${formatPoints(points)} points`}`
+            : `Pick ${slotName(slot)}`
+        }
+        onClick={() => setOpenSlot(openSlot === slot ? null : slot)}
+        className="relative flex h-14 min-w-0 flex-1 flex-col justify-center rounded-lg border bg-background px-1.5 pb-1 sm:px-2 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring aria-expanded:ring-2 aria-expanded:ring-foreground"
+      >
+        <span className="flex min-w-0 items-center gap-1 text-sm sm:gap-1.5 sm:text-base">
+          <span
+            className={cn(
+              'grid size-5 shrink-0 place-items-center rounded text-xs font-bold text-white',
+              slot < 3 ? 'bg-red-600' : 'bg-blue-600'
+            )}
+          >
+            {(slot % 3) + 1}
+          </span>
+          <span className={cn('truncate', !team && 'text-muted-foreground')}>{team ?? 'Pick'}</span>
+        </span>
+        {team && (
+          <span className="text-sm leading-4 font-semibold tabular-nums">
+            {points === undefined ? (
+              <span className="font-normal text-muted-foreground">No stats</span>
+            ) : (
+              formatPoints(points)
+            )}
+          </span>
+        )}
+        {team && matchCounts && (
+          <span
+            title={`${matches} ${matches === 1 ? 'match' : 'matches'} scouted`}
+            className="absolute inset-x-2 bottom-1 h-1 overflow-hidden rounded-full bg-muted"
+          >
+            <span
+              className="block h-full"
+              style={{
+                width: `${Math.min(1, matches / FULL_BAR) * 100}%`,
+                background:
+                  matches < FEW_MATCHES
+                    ? 'repeating-linear-gradient(90deg, #f59e0b 0 6px, transparent 6px 9px)'
+                    : 'var(--muted-foreground)',
+              }}
+            />
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  const alliance = (side: Side) => (
+    <div className="flex min-w-0 flex-1 items-center gap-2">
+      {total(side)}
+      <div className="flex min-w-0 flex-1 gap-1 sm:gap-2">{SIDES[side].slots.map(teamButton)}</div>
+    </div>
+  );
+
+  return (
+    <section
+      aria-label="Alliance comparison"
+      className="flex shrink-0 flex-col gap-2 rounded-xl border bg-card p-2 lg:flex-row lg:items-center xl:gap-4 xl:px-4"
+    >
+      {alliance('blue')}
+      <div className="flex shrink-0 justify-center">
+        <table className="text-sm leading-5 tabular-nums">
+          <tbody>
+            {TABLE.map(({ phase: statPhase, label, current }) => {
+              const blue = pointsOf('blue', statPhase).points;
+              const red = pointsOf('red', statPhase).points;
+              return (
+                <tr key={statPhase}>
+                  <td
+                    className={cn(
+                      'min-w-12 pr-2 text-right',
+                      SIDES.blue.text,
+                      (blue ?? 0) > (red ?? 0) && 'font-bold'
+                    )}
+                  >
+                    {formatPoints(blue)}
+                  </td>
+                  <th
+                    scope="row"
+                    className={cn(
+                      'rounded px-3 font-normal text-muted-foreground',
+                      current === phase && 'bg-muted text-foreground'
+                    )}
+                  >
+                    {label}
+                  </th>
+                  <td
+                    className={cn(
+                      'min-w-12 pl-2',
+                      SIDES.red.text,
+                      (red ?? 0) > (blue ?? 0) && 'font-bold'
+                    )}
+                  >
+                    {formatPoints(red)}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {alliance('red')}
+
+      <Popover
+        open={openSlot !== null}
+        onOpenChange={isOpen => {
+          if (!isOpen) setOpenSlot(null);
+        }}
+      >
+        <PopoverAnchor virtualRef={anchor as React.RefObject<HTMLButtonElement>} />
+        <PopoverContent
+          aria-label="Choose a team"
+          collisionPadding={8}
+          className="p-3"
+          onInteractOutside={event => {
+            // The buttons open, move and close the list themselves.
+            if ((event.target as Element).closest('[data-team-slot]')) event.preventDefault();
+          }}
+          onCloseAutoFocus={event => {
+            event.preventDefault();
+            anchor.current?.focus();
+          }}
+        >
+          {openSlot !== null && (
+            <TeamPicker
+              key={openSlot}
+              slot={openSlot}
+              teams={teams}
+              availableTeams={availableTeams}
+              onPick={team => pick(openSlot, team)}
+            />
+          )}
+        </PopoverContent>
+      </Popover>
+    </section>
+  );
+}

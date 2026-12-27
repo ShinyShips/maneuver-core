@@ -91,6 +91,8 @@
 }
 
 @custom-variant dark (&:is(.dark *));
+/* A phone held sideways. */
+@custom-variant short (@media (max-height: 500px));
 
 :root {
   font-family: "Titillium Web", system-ui, Avenir, Helvetica, Arial, sans-serif;

@@ -8,23 +8,30 @@ import {
   type Point,
 } from './coordinates';
 
-/** A finger that moved less than this, in pixels, tapped. */
-const TAP_DISTANCE = 10;
-/** Points closer together than this share of the field add size but no detail. */
-const MIN_STEP = 0.005;
-
 interface PathDrawingOptions {
   enabled: boolean;
   view: FieldView;
   /** Lines stay inside this area. */
   bounds?: Bounds;
   tapOnly?: boolean;
+  /** A finger that moved less than this, in pixels, tapped. */
+  tapDistance?: number;
+  /** Points closer together than this share of the field add size but no detail. */
+  minStep?: number;
   /** One point for a tap, or every point of a line. */
   onDone: (points: Point[]) => void;
 }
 
 /** Turns one touch on the field into a tapped spot or a drawn line. */
-export function usePathDrawing({ enabled, view, bounds, tapOnly, onDone }: PathDrawingOptions) {
+export function usePathDrawing({
+  enabled,
+  view,
+  bounds,
+  tapOnly,
+  tapDistance = 10,
+  minStep = 0.005,
+  onDone,
+}: PathDrawingOptions) {
   const [points, setPoints] = useState<Point[]>([]);
   const touch = useRef<{
     id: number;
@@ -73,10 +80,10 @@ export function usePathDrawing({ enabled, view, bounds, tapOnly, onDone }: PathD
         const current = touch.current;
         if (!current || current.id !== event.pointerId || tapOnly) return;
         current.moved ||=
-          Math.hypot(event.clientX - current.x, event.clientY - current.y) >= TAP_DISTANCE;
+          Math.hypot(event.clientX - current.x, event.clientY - current.y) >= tapDistance;
         const point = toPoint(event);
         const last = current.points.at(-1)!;
-        if (!current.moved || Math.hypot(point.x - last.x, point.y - last.y) < MIN_STEP) return;
+        if (!current.moved || Math.hypot(point.x - last.x, point.y - last.y) < minStep) return;
         current.points = [...current.points, point];
         setPoints(current.points);
       },

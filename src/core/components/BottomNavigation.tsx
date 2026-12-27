@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { Binoculars, QrCode, TrendingUp, Map, Cloud } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { cn } from '@/core/lib/utils';
@@ -69,6 +70,22 @@ export function BottomNavigation() {
   const isDevelopment = import.meta.env.DEV;
   const shouldShow = isMobile && (isPWA || isDevelopment);
 
+  const barRef = useRef<HTMLDivElement>(null);
+  // Lets a page that fills the screen stop above the bar.
+  useLayoutEffect(() => {
+    const bar = barRef.current;
+    if (!shouldShow || !bar) return;
+    const root = document.documentElement;
+    const measure = () => root.style.setProperty('--bottom-nav-height', `${bar.offsetHeight}px`);
+    const observer = new ResizeObserver(measure);
+    observer.observe(bar);
+    measure();
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty('--bottom-nav-height');
+    };
+  }, [shouldShow]);
+
   if (!shouldShow) {
     return null;
   }
@@ -81,6 +98,7 @@ export function BottomNavigation() {
   return (
     <>
       <div
+        ref={barRef}
         className="fixed bottom-0 left-0 right-0 z-50 bg-background border-t border-border"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >

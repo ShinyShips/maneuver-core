@@ -2,6 +2,7 @@ import { Button } from '@/core/components/ui/button';
 import { Card } from '@/core/components/ui/card';
 import { useFieldOrientation } from '@/core/hooks/useFieldOrientation';
 import { useIsMobile } from '@/core/hooks/use-mobile';
+import { isTyping } from '@/core/lib/isTyping';
 import { cn } from '@/core/lib/utils';
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -52,10 +53,6 @@ export interface PathRecorderProps {
 }
 
 const PROCEEDED_KEY = 'fieldMap.proceededAfter';
-
-const isTyping = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
-  (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
 /** Records what a robot does by where it happens on the field. */
 export function PathRecorder({

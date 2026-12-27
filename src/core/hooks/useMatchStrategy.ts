@@ -1,316 +1,205 @@
-/**
- * Match Strategy Hook
- * 
- * Manages state for the Match Strategy page including:
- * - Team selection (6 teams: 3 red, 3 blue)
- * - Match number lookup (auto-fills teams from match data)
- * - Alliance selection (for elimination matches)
- * - Team stats retrieval using centralized useAllTeamStats
- */
+import { loadScoutingEntriesByMatch } from '@/core/db/database';
+import { useAllTeamStats } from '@/core/hooks/useAllTeamStats';
+import { useMatchPlan } from '@/core/hooks/useMatchPlan';
+import type { Alliance } from '@/core/lib/allianceTypes';
+import { SLOTS } from '@/core/lib/matchPlan';
+import { loadScoutingData } from '@/core/lib/scoutingDataUtils';
+import type { TeamStats } from '@/core/types/team-stats';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { useState, useEffect, useCallback } from "react";
-import { loadScoutingData } from "@/core/lib/scoutingDataUtils";
-import { loadScoutingEntriesByMatch } from "@/core/db/database";
-import { useAllTeamStats } from "@/core/hooks/useAllTeamStats";
-import type { Alliance } from "../lib/allianceTypes";
-import type { TeamStats } from "@/core/types/team-stats";
+const EVENT_KEY = 'matchStrategyEventFilter';
+/** How long to wait for more digits before looking a match up. */
+const LOOKUP_DELAY_MS = 500;
 
-const MATCH_STRATEGY_EVENT_FILTER_STORAGE_KEY = "matchStrategyEventFilter";
+const normalize = (eventKey: string | null | undefined) => (eventKey ?? '').trim().toLowerCase();
+const currentEvent = () => (localStorage.getItem('eventKey') ?? '').trim();
 
-function getCurrentEventKey(): string {
-    if (typeof window === "undefined") {
-        return "";
-    }
-
-    return (localStorage.getItem("eventKey") || "").trim();
+interface ScheduledMatch {
+  matchNum: number;
+  redAlliance?: (string | number)[];
+  blueAlliance?: (string | number)[];
 }
 
-function getInitialSelectedEvent(): string {
-    if (typeof window === "undefined") {
-        return "";
-    }
-
-    const savedEvent = (localStorage.getItem(MATCH_STRATEGY_EVENT_FILTER_STORAGE_KEY) || "").trim();
-    if (savedEvent) {
-        return savedEvent;
-    }
-
-    return getCurrentEventKey();
+/** The saved schedule doesn't say which event it is for, so it counts for the current one only. */
+function loadSchedule(eventKey: string): ScheduledMatch[] {
+  if (!eventKey || normalize(eventKey) !== normalize(currentEvent())) return [];
+  try {
+    const schedule = JSON.parse(localStorage.getItem('matchData') || '[]');
+    return Array.isArray(schedule) ? schedule : [];
+  } catch {
+    return [];
+  }
 }
 
-function getCanonicalEventKey(eventKey: string, availableEvents: string[]): string {
-    const normalizedEventKey = eventKey.trim().toLowerCase();
-    if (!normalizedEventKey) {
-        return "";
-    }
-
-    return availableEvents.find((candidate) => candidate.trim().toLowerCase() === normalizedEventKey) ?? "";
+function loadAlliances(): Alliance[] {
+  try {
+    const alliances = JSON.parse(localStorage.getItem('confirmedAlliances') || '[]');
+    return Array.isArray(alliances) ? alliances : [];
+  } catch {
+    return [];
+  }
 }
 
-function filterEntriesByEvent<T extends { eventKey?: string | null }>(entries: T[], eventKey: string): T[] {
-    const normalizedEventKey = eventKey.trim().toLowerCase();
-    if (!normalizedEventKey) {
-        return entries;
-    }
+/** Red's three teams and then Blue's, with null for the ones that are missing. */
+const toSlots = (red: (string | number)[], blue: (string | number)[]) =>
+  SLOTS.map(slot => Number(slot < 3 ? red[slot] : blue[slot - 3]) || null);
 
-    return entries.filter((entry) => entry.eventKey?.trim().toLowerCase() === normalizedEventKey);
+async function findMatchTeams(
+  matchNumber: number,
+  eventKey: string
+): Promise<(number | null)[] | null> {
+  const scheduled = loadSchedule(eventKey).find(({ matchNum }) => Number(matchNum) === matchNumber);
+  if (scheduled?.redAlliance && scheduled.blueAlliance)
+    return toSlots(scheduled.redAlliance, scheduled.blueAlliance);
+
+  const entries = (await loadScoutingEntriesByMatch(matchNumber)).filter(
+    entry => !eventKey || normalize(entry.eventKey) === normalize(eventKey)
+  );
+  const teamsOf = (alliance: 'red' | 'blue') =>
+    [
+      ...new Set(
+        entries
+          .filter(entry => entry.allianceColor === alliance && entry.teamNumber)
+          .map(entry => entry.teamNumber)
+      ),
+    ].sort((a, b) => a - b);
+  const teams = toSlots(teamsOf('red'), teamsOf('blue'));
+  return teams.some(team => team !== null) ? teams : null;
 }
 
+export type MatchLookup = 'idle' | 'searching' | 'found' | 'missing';
+
+/** The match plan, with what this device knows about its event, match and teams. */
 export const useMatchStrategy = () => {
-    const [selectedTeams, setSelectedTeams] = useState<(number | null)[]>(Array(6).fill(null));
-    const [availableTeams, setAvailableTeams] = useState<number[]>([]);
-    const [availableEvents, setAvailableEvents] = useState<string[]>([]);
-    const [selectedEvent, setSelectedEvent] = useState<string>(getInitialSelectedEvent);
-    const [matchNumber, setMatchNumber] = useState<string>("");
-    const [isLookingUpMatch, setIsLookingUpMatch] = useState(false);
-    const [confirmedAlliances, setConfirmedAlliances] = useState<Alliance[]>([]);
-    const [selectedBlueAlliance, setSelectedBlueAlliance] = useState<string>("");
-    const [selectedRedAlliance, setSelectedRedAlliance] = useState<string>("");
+  const matchPlan = useMatchPlan();
+  const { plan, setTeams } = matchPlan;
+  const [selectedEvent, setSelectedEvent] = useState(
+    () => (localStorage.getItem(EVENT_KEY) ?? '').trim() || currentEvent()
+  );
+  const [availableEvents, setAvailableEvents] = useState<string[]>([]);
+  const [availableTeams, setAvailableTeams] = useState<number[]>([]);
+  const [alliances, setAlliances] = useState<Alliance[]>([]);
+  const [lookup, setLookup] = useState<MatchLookup>('idle');
+  const { teamStats } = useAllTeamStats(selectedEvent || undefined);
 
-    // Get all team stats using centralized hook
-    const { teamStats: allTeamStats } = useAllTeamStats(selectedEvent || undefined);
+  const loadEventData = useCallback(async () => {
+    setAlliances(loadAlliances());
+    try {
+      const entries = await loadScoutingData();
+      const events = [
+        ...new Set([...entries.map(({ eventKey }) => (eventKey ?? '').trim()), currentEvent()]),
+      ]
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b));
+      const find = (eventKey: string) =>
+        events.find(event => normalize(event) === normalize(eventKey));
+      const event = find(selectedEvent) ?? find(currentEvent()) ?? events[0] ?? '';
+      setAvailableEvents(events);
+      setSelectedEvent(event);
 
-    // Function to get stats for a specific team
-    const getTeamStats = useCallback((teamNumber: number | null): TeamStats | null => {
-        if (teamNumber === null) return null;
-        const stats = allTeamStats.find(s => s.teamNumber === teamNumber);
-        return stats || null;
-    }, [allTeamStats]);
+      const teams = entries
+        .filter(({ eventKey }) => !event || normalize(eventKey) === normalize(event))
+        .map(({ teamNumber }) => teamNumber);
+      // Teams from the schedule can be picked before anyone has scouted them.
+      const scheduled = loadSchedule(event).flatMap(({ redAlliance = [], blueAlliance = [] }) =>
+        [...redAlliance, ...blueAlliance].map(Number)
+      );
+      setAvailableTeams(
+        [...new Set([...teams, ...scheduled])].filter(team => team > 0).sort((a, b) => a - b)
+      );
+    } catch (error) {
+      console.error('Error loading scouting data:', error);
+    }
+  }, [selectedEvent]);
 
-    // Debounced match number lookup
-    const lookupMatchTeams = useCallback(async (matchNum: string) => {
-        if (!matchNum.trim()) return;
-
-        setIsLookingUpMatch(true);
-        try {
-            const matchNumberValue = parseInt(matchNum.trim());
-            const currentEventKey = getCurrentEventKey();
-            const shouldUseStoredMatchData = !!selectedEvent
-                && !!currentEventKey
-                && selectedEvent.trim().toLowerCase() === currentEventKey.trim().toLowerCase();
-
-            // First check localStorage match data (from TBA API)
-            const matchDataStr = shouldUseStoredMatchData ? localStorage.getItem("matchData") : null;
-            if (matchDataStr) {
-                try {
-                    const matchData = JSON.parse(matchDataStr);
-                    const match = matchData.find((m: any) => m.matchNum === matchNumberValue);
-
-                    if (match && match.redAlliance && match.blueAlliance) {
-                        const redTeams = match.redAlliance.slice(0, 3);
-                        const blueTeams = match.blueAlliance.slice(0, 3);
-
-                        const newSelectedTeams = Array(6).fill(null);
-
-                        for (let i = 0; i < redTeams.length && i < 3; i++) {
-                            newSelectedTeams[i] = Number(redTeams[i]);
-                        }
-
-                        for (let i = 0; i < blueTeams.length && i < 3; i++) {
-                            newSelectedTeams[i + 3] = Number(blueTeams[i]);
-                        }
-
-                        setSelectedTeams(newSelectedTeams);
-                        setIsLookingUpMatch(false);
-                        return;
-                    }
-                } catch (error) {
-                    console.error("Error parsing match data:", error);
-                }
-            }
-
-            // Fallback: Try scouting database
-            const matchEntries = filterEntriesByEvent(await loadScoutingEntriesByMatch(matchNumberValue), selectedEvent);
-
-            const redTeams: number[] = [];
-            const blueTeams: number[] = [];
-
-            matchEntries.forEach(entry => {
-                if (entry.teamNumber) {
-                    if (entry.allianceColor === "red") {
-                        if (!redTeams.includes(entry.teamNumber)) {
-                            redTeams.push(entry.teamNumber);
-                        }
-                    } else if (entry.allianceColor === "blue") {
-                        if (!blueTeams.includes(entry.teamNumber)) {
-                            blueTeams.push(entry.teamNumber);
-                        }
-                    }
-                }
-            });
-
-            if (redTeams.length > 0 || blueTeams.length > 0) {
-                redTeams.sort((a, b) => a - b);
-                blueTeams.sort((a, b) => a - b);
-
-                const newSelectedTeams = Array(6).fill(null);
-
-                for (let i = 0; i < 3; i++) {
-                    newSelectedTeams[i] = redTeams[i] || null;
-                }
-
-                for (let i = 0; i < 3; i++) {
-                    newSelectedTeams[i + 3] = blueTeams[i] || null;
-                }
-
-                setSelectedTeams(newSelectedTeams);
-            } else {
-                console.log("No match entries found for match number:", matchNum);
-            }
-        } catch (error) {
-            console.error("Error looking up match teams:", error);
-        } finally {
-            setIsLookingUpMatch(false);
-        }
-    }, [selectedEvent]);
-
-    const loadStrategyData = useCallback(async () => {
-        try {
-            const data = await loadScoutingData();
-            const currentEventKey = getCurrentEventKey();
-            const nextAvailableEvents = Array.from(new Set(
-                data
-                    .map((entry) => entry.eventKey)
-                    .filter((eventKey): eventKey is string => typeof eventKey === "string" && eventKey.trim().length > 0)
-                    .concat(currentEventKey ? [currentEventKey] : [])
-            )).sort((a, b) => a.localeCompare(b));
-
-            setAvailableEvents(nextAvailableEvents);
-
-            const effectiveSelectedEvent = getCanonicalEventKey(selectedEvent, nextAvailableEvents)
-                || getCanonicalEventKey(currentEventKey, nextAvailableEvents)
-                || nextAvailableEvents[0]
-                || "";
-
-            if (effectiveSelectedEvent !== selectedEvent) {
-                setSelectedEvent(effectiveSelectedEvent);
-            }
-
-            const filteredData = filterEntriesByEvent(data, effectiveSelectedEvent);
-            const teams = [...new Set(
-                filteredData
-                    .map((entry) => entry.teamNumber)
-                    .filter((teamNumber): teamNumber is number => typeof teamNumber === "number")
-            )];
-
-            teams.sort((a, b) => a - b);
-            setAvailableTeams(teams);
-        } catch (error) {
-            console.error("Error loading scouting data:", error);
-        }
-    }, [selectedEvent]);
-
-    // Load initial data
-    useEffect(() => {
-        const loadConfirmedAlliances = () => {
-            try {
-                const savedAlliances = localStorage.getItem("confirmedAlliances");
-                if (savedAlliances) {
-                    setConfirmedAlliances(JSON.parse(savedAlliances));
-                }
-            } catch (error) {
-                console.error("Error loading confirmed alliances:", error);
-            }
-        };
-
-        void loadStrategyData();
-        loadConfirmedAlliances();
-    }, [loadStrategyData]);
-
-    useEffect(() => {
-        if (!selectedEvent) {
-            localStorage.removeItem(MATCH_STRATEGY_EVENT_FILTER_STORAGE_KEY);
-            return;
-        }
-
-        localStorage.setItem(MATCH_STRATEGY_EVENT_FILTER_STORAGE_KEY, selectedEvent);
-    }, [selectedEvent]);
-
-    // Debounced match lookup
-    useEffect(() => {
-        const timeoutId = setTimeout(() => {
-            if (matchNumber.trim()) {
-                lookupMatchTeams(matchNumber);
-            }
-        }, 500);
-
-        return () => clearTimeout(timeoutId);
-    }, [matchNumber, lookupMatchTeams]);
-
-    useEffect(() => {
-        const handlePotentialDataChange = () => {
-            void loadStrategyData();
-        };
-
-        const handleVisibilityChange = () => {
-            if (document.visibilityState === "visible") {
-                void loadStrategyData();
-            }
-        };
-
-        window.addEventListener("storage", handlePotentialDataChange);
-        window.addEventListener("focus", handlePotentialDataChange);
-        document.addEventListener("visibilitychange", handleVisibilityChange);
-
-        return () => {
-            window.removeEventListener("storage", handlePotentialDataChange);
-            window.removeEventListener("focus", handlePotentialDataChange);
-            document.removeEventListener("visibilitychange", handleVisibilityChange);
-        };
-    }, [loadStrategyData]);
-
-    const handleTeamChange = (index: number, teamNumber: number | null) => {
-        const newSelectedTeams = [...selectedTeams];
-        newSelectedTeams[index] = teamNumber;
-        setSelectedTeams(newSelectedTeams);
+  useEffect(() => {
+    void loadEventData();
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void loadEventData();
     };
-
-    const applyAllianceToRed = (allianceId: string) => {
-        setSelectedRedAlliance(allianceId === "none" ? "" : allianceId);
-        if (allianceId === "none") return;
-
-        const alliance = confirmedAlliances.find(a => a.id.toString() === allianceId);
-        if (!alliance) return;
-
-        const newSelectedTeams = [...selectedTeams];
-        newSelectedTeams[0] = alliance.captain || null;
-        newSelectedTeams[1] = alliance.pick1 || null;
-        newSelectedTeams[2] = alliance.pick2 || null;
-        setSelectedTeams(newSelectedTeams);
+    window.addEventListener('storage', refresh);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('storage', refresh);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
     };
+  }, [loadEventData]);
 
-    const applyAllianceToBlue = (allianceId: string) => {
-        setSelectedBlueAlliance(allianceId === "none" ? "" : allianceId);
-        if (allianceId === "none") return;
+  useEffect(() => {
+    if (selectedEvent) localStorage.setItem(EVENT_KEY, selectedEvent);
+    else localStorage.removeItem(EVENT_KEY);
+  }, [selectedEvent]);
 
-        const alliance = confirmedAlliances.find(a => a.id.toString() === allianceId);
-        if (!alliance) return;
+  const lookupTimer = useRef<ReturnType<typeof setTimeout>>();
+  const latestLookup = useRef(0);
+  const cancelLookup = () => {
+    clearTimeout(lookupTimer.current);
+    latestLookup.current += 1;
+    setLookup('idle');
+  };
+  useEffect(
+    () => () => {
+      clearTimeout(lookupTimer.current);
+      latestLookup.current += 1;
+    },
+    []
+  );
 
-        const newSelectedTeams = [...selectedTeams];
-        newSelectedTeams[3] = alliance.captain || null;
-        newSelectedTeams[4] = alliance.pick1 || null;
-        newSelectedTeams[5] = alliance.pick2 || null;
-        setSelectedTeams(newSelectedTeams);
-    };
+  /**
+   * For a number someone typed. Only then are the teams filled in, so that a reload never replaces
+   * teams that were picked by hand.
+   */
+  const changeMatchNumber = (value: string) => {
+    matchPlan.setMatchNumber(value);
+    cancelLookup();
+    const matchNumber = Number(value);
+    if (!Number.isInteger(matchNumber) || matchNumber <= 0) return;
+    const id = latestLookup.current;
+    lookupTimer.current = setTimeout(async () => {
+      setLookup('searching');
+      const teams = await findMatchTeams(matchNumber, selectedEvent).catch(error => {
+        console.error('Error looking up match teams:', error);
+        return null;
+      });
+      // Something newer was typed or picked while this was searching.
+      if (id !== latestLookup.current) return;
+      if (teams) setTeams(teams);
+      setLookup(teams ? 'found' : 'missing');
+    }, LOOKUP_DELAY_MS);
+  };
 
-    return {
-        // State
-        selectedTeams,
-        availableTeams,
-        availableEvents,
-        selectedEvent,
-        matchNumber,
-        isLookingUpMatch,
-        confirmedAlliances,
-        selectedBlueAlliance,
-        selectedRedAlliance,
+  const changeTeam = (slot: number, team: number | null) => {
+    cancelLookup();
+    matchPlan.setTeam(slot, team);
+  };
 
-        // Functions
-        getTeamStats,
-        handleTeamChange,
-        applyAllianceToRed,
-        applyAllianceToBlue,
-        setSelectedEvent,
-        setMatchNumber
-    };
+  const applyAlliance = (side: 'red' | 'blue', { captain, pick1, pick2 }: Alliance) => {
+    cancelLookup();
+    const picks = [captain, pick1, pick2].map(team => team || null);
+    setTeams(
+      side === 'red' ? [...picks, ...plan.teams.slice(3)] : [...plan.teams.slice(0, 3), ...picks]
+    );
+  };
+
+  /** By slot. Null for a team nobody has scouted. */
+  const scouted = useMemo<(TeamStats | null)[]>(
+    () => plan.teams.map(team => teamStats.find(stats => stats.teamNumber === team) ?? null),
+    [plan.teams, teamStats]
+  );
+
+  return {
+    ...matchPlan,
+    selectedEvent,
+    setSelectedEvent,
+    availableEvents,
+    availableTeams,
+    alliances,
+    scouted,
+    lookup,
+    changeMatchNumber,
+    changeTeam,
+    applyAlliance,
+  };
 };
