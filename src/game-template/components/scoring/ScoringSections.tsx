@@ -76,6 +76,9 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/core/components/ui/card";
 import { Button } from "@/core/components/ui/button";
 import { AlertTriangle } from "lucide-react";
+import { PathRecorder } from "@/core/field-map";
+import { fieldMapConfig } from "@/game-template/field-map-config";
+import { scoringInput } from "@/game-template/game-schema";
 
 interface ScoringSectionsProps {
   phase: 'auto' | 'teleop';
@@ -92,6 +95,10 @@ interface ScoringSectionsProps {
   teamNumber?: string | number;
   onBack?: () => void;
   onProceed?: () => void;
+  alliance?: 'red' | 'blue';
+  scoutOptions?: Record<string, unknown>;
+  // Set when this page is where a no-show gets recorded
+  onNoShow?: () => Promise<unknown>;
   // The page has its own Broken Down button. Full-screen implementations need to show one too.
   isBrokenDown?: boolean;
   onBrokenDownToggle?: () => void;
@@ -108,7 +115,21 @@ interface ScoringSectionsProps {
  * 
  * Replace this entire component with your game-specific implementation.
  */
-export function ScoringSections({
+export function ScoringSections(props: ScoringSectionsProps) {
+  const { phase, matchNumber, matchType, teamNumber, alliance = 'blue', ...rest } = props;
+  if (scoringInput[phase] === 'buttons') return <ScoringButtons {...props} />;
+  return (
+    <PathRecorder
+      {...rest}
+      config={fieldMapConfig}
+      phase={phase}
+      alliance={alliance}
+      match={{ matchNumber, matchType, teamNumber }}
+    />
+  );
+}
+
+function ScoringButtons({
   phase,
   onAddAction,
   actions = [],

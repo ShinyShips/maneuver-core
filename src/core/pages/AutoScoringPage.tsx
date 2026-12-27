@@ -160,6 +160,9 @@ const AutoScoringPage = () => {
             teamNumber={states?.inputs?.selectTeam}
             onBack={handleBack}
             onProceed={handleProceed}
+            alliance={states?.inputs?.alliance}
+            scoutOptions={states?.inputs?.scoutOptions}
+            onNoShow={workflowConfig.pages.autoStart ? undefined : handleNoShow}
             isBrokenDown={brokenDown.isDown}
             onBrokenDownToggle={toggleBrokenDown}
           />

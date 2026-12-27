@@ -45,6 +45,16 @@ High-level flow:
 3. The final page calls the yearly `transformation` implementation
 4. The shell saves the normalized scouting entry to IndexedDB
 
+## Buttons or the field map
+
+Each season chooses how scouts record auto and teleop, with `scoringInput` in `game-schema.ts`:
+
+- `'buttons'`: the season's scoring buttons
+- `'map'`: scouts tap what the robot did on a picture of the field, and can draw where it drove. See
+  [FIELD_MAP.md](FIELD_MAP.md).
+
+With the map in auto, the Auto Start page turns off, because the map asks for the start position.
+
 ## Broken Down and No Show
 
 Both work the same in every game, so the shell owns them.

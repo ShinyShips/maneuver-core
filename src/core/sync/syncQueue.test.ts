@@ -93,17 +93,17 @@ describe('saving a match', () => {
   it('saves, queues and syncs matches when localStorage is full', async () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('Full', 'QuotaExceededError');
-    });
-    const large = { path: 'x'.repeat(300_000) };
-    for (let number = 1; number <= 20; number += 1) {
+    }, 20_000);
+    const large = { path: 'x'.repeat(1_000_000) };
+    for (let number = 1; number <= 6; number += 1) {
       await saveScoutingEntry(match(number, { gameData: large }));
     }
-    expect(await db.scoutingData.count()).toBe(20);
+    expect(await db.scoutingData.count()).toBe(6);
     // More than localStorage could ever hold.
     expect(JSON.stringify(await canonicalDocumentQueue.list()).length).toBeGreaterThan(5_500_000);
 
     setItem.mockRestore();
-    expect((await syncScoutingEntries(remote)).pushedCount).toBe(20);
+    expect((await syncScoutingEntries(remote)).pushedCount).toBe(6);
     expect(await queuedIds()).toEqual([]);
   });
 

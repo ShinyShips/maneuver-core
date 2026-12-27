@@ -36,6 +36,7 @@
 | Topic                                        | Purpose                                              |
 | -------------------------------------------- | ---------------------------------------------------- |
 | [SCOUTING_WORKFLOW.md](SCOUTING_WORKFLOW.md) | Shared scouting route flow and yearly-owned surfaces |
+| [FIELD_MAP.md](FIELD_MAP.md) | Recording matches on a picture of the field, and setting it up for a season |
 | [TEAM_STATS.md](TEAM_STATS.md)               | Team statistics page and analysis bindings           |
 | [STRATEGY_OVERVIEW.md](STRATEGY_OVERVIEW.md) | Strategy table configuration and usage               |
 | [MATCH_STRATEGY.md](MATCH_STRATEGY.md)       | Match-specific strategy workflow                     |

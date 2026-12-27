@@ -43,9 +43,20 @@ export interface WorkflowConfig {
     };
 }
 
+/**
+ * How scouts record each phase.
+ * - 'buttons': the scoring buttons in ScoringSections.tsx
+ * - 'map': taps and lines on the field, set up in field-map-config.ts. Auto needs this for Match
+ *   Strategy to show and play the autos you scouted.
+ */
+export const scoringInput: Record<'auto' | 'teleop', 'buttons' | 'map'> = {
+    auto: 'buttons',
+    teleop: 'buttons',
+};
+
 export const workflowConfig: WorkflowConfig = {
     pages: {
-        autoStart: true,      // Starting position selection page
+        autoStart: scoringInput.auto === 'buttons', // Starting position page. The map asks for it itself.
         autoScoring: true,    // Auto period scoring (required)
         teleopScoring: true,  // Teleop period scoring (required)
         endgame: true,        // Endgame page with status toggles & submit

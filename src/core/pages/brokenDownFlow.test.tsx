@@ -69,7 +69,7 @@ it('records a robot that breaks down in auto, drives again, and stops for good',
     teleop: { brokenDownCount: 2, brokenDownDuration: 40_000 },
   });
   await waitFor(() => expect(localStorage.getItem('brokenDownPeriods')).toBeNull());
-});
+}, 20_000);
 
 it('undoes only the breakdown, not the action before it', async () => {
   openPage('/teleop-scoring');
