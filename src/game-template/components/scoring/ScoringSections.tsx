@@ -92,6 +92,9 @@ interface ScoringSectionsProps {
   teamNumber?: string | number;
   onBack?: () => void;
   onProceed?: () => void;
+  // The page has its own Broken Down button. Full-screen implementations need to show one too.
+  isBrokenDown?: boolean;
+  onBrokenDownToggle?: () => void;
 }
 
 /**
@@ -118,6 +121,7 @@ export function ScoringSections({
   onUndo: _onUndo,
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   canUndo: _canUndo,
+  isBrokenDown = false,
 }: ScoringSectionsProps) {
   // Example: Count how many times each action has been performed
   // Teams can use this to display running totals or provide visual feedback
@@ -127,7 +131,8 @@ export function ScoringSections({
   const action4Count = actions.filter(a => a.actionType === 'action4').length;
 
   return (
-    <div className="space-y-4">
+    // A robot that can't drive isn't scoring, so this prevents stray presses.
+    <fieldset disabled={isBrokenDown} className="space-y-4">
       {/* Placeholder Notice */}
       <Card className="border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/20">
         <CardContent className="pt-6">
@@ -249,7 +254,7 @@ export function ScoringSections({
           </CardContent>
         </Card>
       )}
-    </div>
+    </fieldset>
   );
 }
 

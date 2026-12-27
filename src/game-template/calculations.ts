@@ -11,6 +11,7 @@
 
 import type { ScoutingEntry } from "@/game-template/scoring";
 import type { TeamStats } from "@/core/types/team-stats";
+import { didBreakDown } from "@/core/lib/brokenDown";
 import { scoringCalculations } from "./scoring";
 
 export interface ScoredMatchMetrics {
@@ -20,7 +21,8 @@ export interface ScoredMatchMetrics {
     totalPoints: number;
 }
 
-const isIncludedInStats = (match: ScoutingEntry): boolean => !match.ignoreForStats;
+// A no-show isn't a match with zero points. It's counted on its own instead.
+const isIncludedInStats = (match: ScoutingEntry): boolean => !match.ignoreForStats && !match.noShow;
 
 export const scoreMatchForStats = (match: ScoutingEntry): ScoredMatchMetrics => {
     const autoPoints = scoringCalculations.calculateAutoPoints({ gameData: match.gameData } as any);
@@ -58,6 +60,8 @@ export const calculateTeamStats = (teamMatches: ScoutingEntry[]): Omit<TeamStats
 
     const includedMatches = teamMatches.filter(isIncludedInStats);
     const matchCount = includedMatches.length;
+    const brokeDownCount = includedMatches.filter(didBreakDown).length;
+    const noShowCount = teamMatches.filter(match => match.noShow && !match.ignoreForStats).length;
 
     const scoredMatches = teamMatches.map(match => ({
         match,
@@ -69,6 +73,7 @@ export const calculateTeamStats = (teamMatches: ScoutingEntry[]): Omit<TeamStats
     if (matchCount === 0) {
         return {
             ...getEmptyStats(),
+            noShowCount,
             rawValues: {
                 totalPoints: [],
                 autoPoints: [],
@@ -154,6 +159,8 @@ export const calculateTeamStats = (teamMatches: ScoutingEntry[]): Omit<TeamStats
 
     return {
         matchCount,
+        brokeDownCount,
+        noShowCount,
 
         // Aggregate scores
         totalPoints: round(totalPoints / matchCount),
@@ -245,6 +252,8 @@ function calculateStartPositions(
 function getEmptyStats(): Omit<TeamStats, 'teamNumber' | 'eventKey'> {
     return {
         matchCount: 0,
+        brokeDownCount: 0,
+        noShowCount: 0,
         totalPoints: 0,
         autoPoints: 0,
         teleopPoints: 0,

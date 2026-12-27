@@ -8,6 +8,7 @@
 import { db, saveScoutingEntry } from '@/core/db/database';
 import { captureRescout } from '@/core/sync/remoteSyncDocumentStatus';
 import { isSubstantiveComment } from '@/core/lib/commentValidation';
+import { downTotals, endMatch, loadDownPeriods } from '@/core/lib/brokenDown';
 import { clearScoutingLocalStorage } from '@/core/lib/utils';
 import { toast } from 'sonner';
 import type { DataTransformation } from '@/types';
@@ -187,6 +188,14 @@ export async function submitMatchData({
       startPosition: inputs.startPosition,
     });
 
+    // Broken down time is the same in every game, so the season's code doesn't handle it.
+    const downPeriods = endMatch(loadDownPeriods());
+    const gameData = {
+      ...transformedGameData,
+      auto: { ...(transformedGameData.auto as object), ...downTotals(downPeriods, 'auto') },
+      teleop: { ...(transformedGameData.teleop as object), ...downTotals(downPeriods, 'teleop') },
+    };
+
     // Create the scouting entry
     const scoutingEntry: Record<string, unknown> = {
       id: entryId,
@@ -197,7 +206,7 @@ export async function submitMatchData({
       matchKey: matchKey,
       allianceColor: inputs.alliance,
       timestamp: Date.now(),
-      gameData: transformedGameData,
+      gameData,
       comments: comment,
     };
 

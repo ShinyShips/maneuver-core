@@ -58,8 +58,9 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
       "2. Click coral pickup buttons when the robot collects coral pieces",
       "3. Record algae collection and processing in the Algae section",
       "4. Toggle 'Passed Starting Line' if the robot only leaves its starting zone",
-      "5. Use the 'Undo Last Action' button to correct any mistakes",
-      "6. Watch for the flashing 'Ending Soon!' indicator as auto period concludes",
+      "5. Press Broken Down (or X) if the robot can't drive, and again if it starts driving",
+      "6. Use the 'Undo Last Change' button to correct any mistakes",
+      "7. Watch for the flashing 'Ending Soon!' indicator as auto period concludes",
       "The sidebar shows your recent actions and current match info for reference."
     ]
   },
@@ -73,9 +74,10 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
       "2. Click pickup buttons when the robot collects coral or algae pieces",
       "3. Track algae processing and net scoring in the Algae section",
       "4. Toggle 'Played Defense' when the robot actively defends against opponents",
-      "5. Monitor the 'Recent Actions' sidebar to verify your entries",
-      "6. Use 'Undo Last Action' to correct any recording errors",
-      "7. Click 'Continue to Endgame' when your robot heads to perform endgame actions",
+      "5. Press Broken Down (or X) if the robot can't drive, and again if it starts driving",
+      "6. Monitor the 'Recent Actions' sidebar to verify your entries",
+      "7. Use 'Undo Last Change' to correct any recording errors",
+      "8. Click 'Continue to Endgame' when your robot heads to perform endgame actions",
       "Pro tip: The current coral/algae counts show what the robot is currently holding."
     ]
   },
@@ -86,7 +88,7 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
       "![Endgame Demo](./assets/tutorials/endgame-demo.gif)",
       "Complete the match by recording endgame activities and final observations.",
       "1. In the Climbing section, select one option: Shallow Climb, Deep Climb, or Park",
-      "2. Mark any issues that occurred: 'Climb Failed' or 'Broke Down'",
+      "2. Mark any issues that occurred, such as 'Climb Failed'",
       "3. Add detailed comments about robot performance, strategy, or notable events",
       "4. Review the match summary to ensure all information is correct",
       "5. Click 'Submit Match Data' to save the complete scouting report",

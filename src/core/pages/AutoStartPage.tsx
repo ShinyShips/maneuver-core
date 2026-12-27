@@ -3,16 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/core/components/ui/card";
 import { Button } from "@/core/components/ui/button";
 import { Badge } from "@/core/components/ui/badge";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/core/components/ui/alert-dialog";
+import { NoShowButton } from "@/core/components/scoring/NoShowButton";
 import { toast } from "sonner";
 import { AlertTriangle } from "lucide-react";
 import { AutoStartFieldSelector } from "@/game-template/components";
@@ -46,7 +37,6 @@ const AutoStartPage = () => {
   const [startPos6, setStartPos6] = useState(
     states?.inputs?.startPoses?.[5] || null
   );
-  const [showNoShowDialog, setShowNoShowDialog] = useState(false);
 
   const startPosition = [
     startPos1,
@@ -128,16 +118,12 @@ const AutoStartPage = () => {
         : startPosition,
     };
 
-    const success = await submitMatchData({
+    await submitMatchData({
       inputs: updatedInputs,
       transformation,
       noShow: true,
       onSuccess: () => navigate('/game-start'),
     });
-
-    if (success) {
-      setShowNoShowDialog(false);
-    }
   };
 
   const selectedPosition = startPosition.findIndex(pos => pos === true);
@@ -236,13 +222,7 @@ const AutoStartPage = () => {
 
           {/* Action Buttons */}
           <div className="flex gap-4 w-full lg:mt-auto">
-            <Button
-              variant="destructive"
-              onClick={() => setShowNoShowDialog(true)}
-              className="h-12 px-4 text-base font-semibold"
-            >
-              No Show
-            </Button>
+            <NoShowButton onConfirm={handleNoShow} className="h-12 px-4 text-base font-semibold" />
             <Button
               variant="outline"
               onClick={handleBack}
@@ -261,23 +241,6 @@ const AutoStartPage = () => {
         </div>
 
       </div>
-
-      <AlertDialog open={showNoShowDialog} onOpenChange={setShowNoShowDialog}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Confirm No Show</AlertDialogTitle>
-            <AlertDialogDescription>
-              This will immediately submit a no-show entry for this match and advance to the next match.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel className="p-2">Cancel</AlertDialogCancel>
-            <AlertDialogAction className="p-2" onClick={handleNoShow}>
-              Confirm No Show
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 };

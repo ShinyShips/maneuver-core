@@ -45,6 +45,21 @@ High-level flow:
 3. The final page calls the yearly `transformation` implementation
 4. The shell saves the normalized scouting entry to IndexedDB
 
+## Broken Down and No Show
+
+Both work the same in every game, so the shell owns them.
+
+- **Broken Down** means the robot is on the field but can't drive: dead, disconnected or tipped over. A
+  broken mechanism goes in the comment instead. The button is on the Auto and Teleop pages (or press X).
+  A robot that breaks down in auto stays down in teleop until the scout presses it again.
+- Each match saves `brokenDownCount` and `brokenDownDuration` (milliseconds) in `gameData.auto` and
+  `gameData.teleop`. Stats count the match once, however often the robot stopped. Use `didBreakDown()`
+  from `src/core/lib/brokenDown.ts`.
+- **No Show** means the robot never appeared. It has its own count and is left out of averages. The
+  button is on Auto Start, or on the Auto page if a season turns Auto Start off.
+- `ScoringSections` receives `isBrokenDown` and `onBrokenDownToggle`. A full-screen version covers the
+  page's own button, so it needs to show one.
+
 ## Current responsibilities
 
 ### Framework shell

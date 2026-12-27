@@ -1,6 +1,6 @@
 import type { TeamStats } from "./team-stats";
 
-export const STRATEGY_SNAPSHOT_CACHE_VERSION = 1;
+export const STRATEGY_SNAPSHOT_CACHE_VERSION = 2;
 export const STRATEGY_SNAPSHOT_METADATA_ID = "strategy-snapshot-cache";
 
 export interface StrategySnapshot extends TeamStats {

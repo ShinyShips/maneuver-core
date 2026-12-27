@@ -23,6 +23,7 @@ import {
 import { createMatchPrediction, getPredictionForMatch } from "@/core/lib/scoutGamificationUtils";
 import { AlertTriangle, RefreshCw } from "lucide-react";
 import { useWorkflowNavigation } from "@/core/hooks/useWorkflowNavigation";
+import { clearScoutingLocalStorage } from "@/core/lib/utils";
 import { useScout } from "@/core/contexts/ScoutContext";
 import { useGame } from "@/core/contexts/GameContext";
 import type { ScoutOptionsState } from "@/types";
@@ -266,8 +267,8 @@ const GameStartPage = () => {
     localStorage.setItem("alliance", alliance);
     localStorage.setItem(SCOUT_OPTIONS_STORAGE_KEY, JSON.stringify(scoutOptions));
 
-    localStorage.setItem("autoStateStack", JSON.stringify([]));
-    localStorage.setItem("teleopStateStack", JSON.stringify([]));
+    // Nothing from a match that was left unfinished may carry into this one.
+    clearScoutingLocalStorage();
 
     const nextRoute = getNextRoute('gameStart') || '/auto-scoring';
     navigate(nextRoute, {

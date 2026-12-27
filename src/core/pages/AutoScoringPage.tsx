@@ -7,6 +7,9 @@ import { toast } from "sonner";
 import { ArrowRight } from "lucide-react";
 import { ScoringSections, StatusToggles } from "@/game-template/components";
 import { useWorkflowNavigation } from "@/core/hooks/useWorkflowNavigation";
+import { BrokenDownButton } from "@/core/components/scoring/BrokenDownButton";
+import { NoShowButton } from "@/core/components/scoring/NoShowButton";
+import { useBrokenDown } from "@/core/hooks/useBrokenDown";
 import { submitMatchData } from "@/core/lib/submitMatch";
 import { useGame } from "@/core/contexts/GameContext";
 import { workflowConfig } from "@/game-template/game-schema";
@@ -37,6 +40,7 @@ const AutoScoringPage = () => {
   const [scoringActions, setScoringActions] = useState(getSavedState());
   const [robotStatus, setRobotStatus] = useState(getSavedStatus());
   const [undoHistory, setUndoHistory] = useState(getSavedHistory());
+  const brokenDown = useBrokenDown('auto');
 
   // Save state to localStorage whenever actions change
   useEffect(() => {
@@ -67,6 +71,11 @@ const AutoScoringPage = () => {
     setRobotStatus((prev: any) => ({ ...prev, ...updates }));
   };
 
+  const toggleBrokenDown = () => {
+    const before = brokenDown.toggle();
+    setUndoHistory((history: any) => [...history, { type: 'brokenDown', data: before }]);
+  };
+
   const undoLastAction = () => {
     if (undoHistory.length === 0) {
       toast.error("No actions to undo");
@@ -81,6 +90,8 @@ const AutoScoringPage = () => {
     } else if (lastChange.type === 'status') {
       // Restore previous status
       setRobotStatus(lastChange.data);
+    } else if (lastChange.type === 'brokenDown') {
+      brokenDown.undo(lastChange.data);
     }
 
     // Remove from undo history
@@ -96,6 +107,14 @@ const AutoScoringPage = () => {
       },
     });
   };
+
+  const handleNoShow = () =>
+    submitMatchData({
+      inputs: states?.inputs,
+      transformation,
+      noShow: true,
+      onSuccess: () => navigate('/game-start'),
+    });
 
   const handleProceed = async () => {
     if (isSubmitPage) {
@@ -141,6 +160,8 @@ const AutoScoringPage = () => {
             teamNumber={states?.inputs?.selectTeam}
             onBack={handleBack}
             onProceed={handleProceed}
+            isBrokenDown={brokenDown.isDown}
+            onBrokenDownToggle={toggleBrokenDown}
           />
 
           {/* Action Buttons - Mobile Only */}
@@ -208,7 +229,9 @@ const AutoScoringPage = () => {
                             {change.data.level && ` (${change.data.level})`}
                           </>
                         ) : (
-                          <span className="text-blue-600 dark:text-blue-400">Status Change</span>
+                          <span className="text-blue-600 dark:text-blue-400">
+                            {change.type === 'brokenDown' ? 'Broken Down' : 'Status Change'}
+                          </span>
                         )}
                       </span>
                       <Badge variant="outline" className="text-xs">
@@ -241,6 +264,8 @@ const AutoScoringPage = () => {
               </Card>
             )}
 
+            <BrokenDownButton isDown={brokenDown.isDown} onToggle={toggleBrokenDown} />
+
             {/* Undo Button */}
             <Button
               variant="outline"
@@ -250,6 +275,11 @@ const AutoScoringPage = () => {
             >
               Undo Last Change
             </Button>
+
+            {/* Seasons that skip the start position page still need a way to record this. */}
+            {!workflowConfig.pages.autoStart && (
+              <NoShowButton onConfirm={handleNoShow} className="w-full" />
+            )}
 
             {/* Action Buttons - Desktop Only */}
             <div className="hidden lg:flex gap-4 w-full">

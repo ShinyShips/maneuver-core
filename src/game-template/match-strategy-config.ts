@@ -65,6 +65,20 @@ export const matchStrategyConfig: {
                     color: 'text-blue-600',
                     format: 'number',
                     decimals: 1
+                },
+                {
+                    key: 'brokeDownCount',
+                    label: 'Breakdowns',
+                    color: 'text-red-600',
+                    format: 'number',
+                    decimals: 0
+                },
+                {
+                    key: 'noShowCount',
+                    label: 'No Shows',
+                    color: 'text-orange-600',
+                    format: 'number',
+                    decimals: 0
                 }
             ]
         },

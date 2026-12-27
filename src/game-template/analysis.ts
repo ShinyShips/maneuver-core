@@ -14,6 +14,7 @@
  * 5. Update getStartPositionConfig() for your field layout
  */
 
+import { didBreakDown } from "@/core/lib/brokenDown";
 import type { StrategyAnalysis, TeamStats } from "@/types/game-interfaces";
 import type { ScoutingEntryBase } from "@/types/scouting-entry";
 import type {
@@ -58,6 +59,7 @@ interface TeamStatsTemplate extends TeamStats {
     mobilityRate: number;
     endgameSuccessRate: number;
     breakdownRate: number;
+    noShowRate: number;
 
     // Start position percentages
     startPositions: Record<string, number>;
@@ -84,6 +86,7 @@ export interface MatchResult {
     endgamePoints: number;
     endgameSuccess: boolean;
     brokeDown: boolean;
+    noShow: boolean;
     ignoreForStats?: boolean;
     startPosition: number;
     comment: string;
@@ -130,14 +133,20 @@ export const strategyAnalysis: StrategyAnalysis<ScoutingEntryTemplate> = {
                 mobilityRate: 0,
                 endgameSuccessRate: 0,
                 breakdownRate: 0,
+                noShowRate: 0,
                 startPositions: {},
                 matchResults: [],
             };
         }
 
         // Keep all matches for display, but exclude flagged ones from aggregate stats.
-        const includedEntries = entries.filter(entry => !entry.ignoreForStats);
+        // A no-show isn't a match with zero points, so it's counted on its own.
+        const countedEntries = entries.filter(entry => !entry.ignoreForStats);
+        const includedEntries = countedEntries.filter(entry => !entry.noShow);
         const matchCount = includedEntries.length;
+        const noShowRate = countedEntries.length
+            ? Math.round(((countedEntries.length - matchCount) / countedEntries.length) * 100)
+            : 0;
 
         // Calculate totals
         // CUSTOMIZE: Add your game's scoring calculations
@@ -149,7 +158,7 @@ export const strategyAnalysis: StrategyAnalysis<ScoutingEntryTemplate> = {
             acc.teleopAction1 += gameData?.teleop?.action1Count || 0;
             acc.teleopAction2 += gameData?.teleop?.action2Count || 0;
             acc.endgameSuccess += gameData?.endgame?.option1 ? 1 : 0;
-            acc.breakdown += gameData?.endgame?.option2 ? 1 : 0;
+            acc.breakdown += didBreakDown(entry) ? 1 : 0;
 
             // Track start positions
             const pos = gameData?.auto?.startPosition;
@@ -189,7 +198,8 @@ export const strategyAnalysis: StrategyAnalysis<ScoutingEntryTemplate> = {
                 teleopPoints,
                 endgamePoints,
                 endgameSuccess: endgameSuccess || false,
-                brokeDown: entry.gameData?.endgame?.option2 || false,
+                brokeDown: didBreakDown(entry),
+                noShow: !!entry.noShow,
                 ignoreForStats: !!entry.ignoreForStats,
                 startPosition: entry.gameData?.auto?.startPosition ?? -1,
                 comment: entry.comments || '',
@@ -198,7 +208,7 @@ export const strategyAnalysis: StrategyAnalysis<ScoutingEntryTemplate> = {
             };
         });
 
-        const includedMatchResults = matchResults.filter(match => !match.ignoreForStats);
+        const includedMatchResults = matchResults.filter(match => !match.ignoreForStats && !match.noShow);
 
         if (matchCount === 0) {
             return {
@@ -225,6 +235,7 @@ export const strategyAnalysis: StrategyAnalysis<ScoutingEntryTemplate> = {
                 mobilityRate: 0,
                 endgameSuccessRate: 0,
                 breakdownRate: 0,
+                noShowRate,
                 startPositions: {},
                 matchResults: matchResults.sort((a, b) => compareMatchLabels(a.matchLabel ?? a.matchNumber, b.matchLabel ?? b.matchNumber)),
             };
@@ -285,6 +296,7 @@ export const strategyAnalysis: StrategyAnalysis<ScoutingEntryTemplate> = {
             mobilityRate: 0, // CUSTOMIZE: Add mobility tracking
             endgameSuccessRate: Math.round((totals.endgameSuccess / matchCount) * 100),
             breakdownRate: Math.round((totals.breakdown / matchCount) * 100),
+            noShowRate,
             startPositions,
             matchResults: matchResults.sort((a, b) => compareMatchLabels(a.matchLabel ?? a.matchNumber, b.matchLabel ?? b.matchNumber)),
         };
@@ -362,6 +374,7 @@ export const strategyAnalysis: StrategyAnalysis<ScoutingEntryTemplate> = {
                     { key: 'mobilityRate', label: 'Mobility Success' },
                     { key: 'endgameSuccessRate', label: 'Endgame Success' },
                     { key: 'breakdownRate', label: 'Breakdown Rate' },
+                    { key: 'noShowRate', label: 'No-Show Rate' },
                 ],
             },
         ];
@@ -376,6 +389,7 @@ export const strategyAnalysis: StrategyAnalysis<ScoutingEntryTemplate> = {
         return [
             { key: 'endgameSuccess', label: 'Endgame ✓', variant: 'secondary', showWhen: true },
             { key: 'brokeDown', label: 'Broke Down', variant: 'destructive', showWhen: true },
+            { key: 'noShow', label: 'No Show', variant: 'destructive', showWhen: true },
         ];
     },
 

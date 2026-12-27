@@ -19,6 +19,7 @@ export const SCOUTING_DATA_HEADER = [
 ];
 import { clsx, type ClassValue } from "clsx"
 import { twMerge } from "tailwind-merge"
+import { BROKEN_DOWN_STORAGE_KEY } from "./brokenDown"
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -60,11 +61,12 @@ export const convertTeamRole = (value: string | null) => {
 
 /**
  * Clears all scouting session data from localStorage
- * This includes actions, robot status, and undo history for all phases
+ * This includes actions, robot status, broken down time, and undo history for all phases
  * 
  * Use this when:
  * - Match is successfully submitted (EndgamePage)
  * - User confirms abandoning a match (NavigationConfirmDialog)
+ * - Scouting a new match starts (GameStartPage)
  * - Resetting scouting state
  */
 export function clearScoutingLocalStorage() {
@@ -75,4 +77,5 @@ export function clearScoutingLocalStorage() {
   localStorage.removeItem("endgameRobotStatus");
   localStorage.removeItem("autoUndoHistory");
   localStorage.removeItem("teleopUndoHistory");
+  localStorage.removeItem(BROKEN_DOWN_STORAGE_KEY);
 }

@@ -148,7 +148,7 @@ export const toggles = {
         },
         toggle2: {
             label: "Toggle 2",
-            description: "Example: Broke Down",
+            description: "Example: Needed Help",
             points: 0,
             group: "toggles",
         },
