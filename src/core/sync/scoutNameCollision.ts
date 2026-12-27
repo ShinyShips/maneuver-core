@@ -90,7 +90,7 @@ export async function resolveScoutNameCollision(
 
   if (input.decision === 'join-existing') {
     markScoutProfileIdentityBound(input.datasetId, input.documentId);
-    enqueueScoutProfileUpsert(collision.localName);
+    await enqueueScoutProfileUpsert(collision.localName);
   } else {
     const replacementIdentity = normalizeScoutProfileName(input.replacementName);
 
@@ -99,17 +99,16 @@ export async function resolveScoutNameCollision(
     }
 
     const connection = loadRemoteSyncConnection();
-    const oldQueueItemIds = canonicalDocumentQueue
-      .list({
-        datasetId: input.datasetId,
-        deviceId: connection?.datasetId === input.datasetId ? connection.deviceId : undefined,
-        documentType: 'scout-profile',
-      })
-      .filter(item => item.documentId === input.documentId)
-      .map(item => item.id);
-    canonicalDocumentQueue.acknowledge(oldQueueItemIds);
+    const queuedProfiles = await canonicalDocumentQueue.list({
+      datasetId: input.datasetId,
+      deviceId: connection?.datasetId === input.datasetId ? connection.deviceId : undefined,
+      documentType: 'scout-profile',
+    });
+    await canonicalDocumentQueue.acknowledge(
+      queuedProfiles.filter(item => item.documentId === input.documentId).map(item => item.id)
+    );
     await getScoutProfileSyncPort().renameProfile(collision.localName, input.replacementName);
-    enqueueScoutProfileUpsert(input.replacementName);
+    await enqueueScoutProfileUpsert(input.replacementName);
   }
 
   savePendingScoutNameCollisions(

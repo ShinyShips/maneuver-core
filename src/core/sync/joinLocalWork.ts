@@ -29,7 +29,7 @@ export async function collectLocalWorkForJoin(
   const { datasetId, deviceId } = connection;
   const reserved = new Set(
     [
-      ...canonicalDocumentQueue.list().filter(item => item.datasetId !== datasetId),
+      ...(await canonicalDocumentQueue.list()).filter(item => item.datasetId !== datasetId),
       ...(loadRejoinRecoveryContext()?.queuedDocuments ?? []),
     ].map(item => createCanonicalDocumentKey(item.documentType, item.documentId))
   );

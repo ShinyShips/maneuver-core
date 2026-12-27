@@ -5,6 +5,7 @@ import { clearGamificationData as clearGameData } from "@/game-template/gamifica
 import { gamificationDB as gameDB } from "@/game-template/gamification";
 import { clearAllPitScoutingData } from "@/core/lib/pitScoutingUtils";
 import { clearAllTBACache, clearEventCache, clearEventValidationResults } from "@/core/lib/tbaCache";
+import { canonicalDocumentQueue } from "@/core/sync/canonicalDocumentQueue";
 import { loadRemoteSyncConnection } from "@/core/sync/remoteSyncConnection";
 import { createScoutRemoteSyncClientForConnection } from "@/core/sync/remoteSyncClientFactory";
 import { clearStoredEventTeams, clearStoredNexusData } from "@/core/lib/tba";
@@ -246,6 +247,7 @@ export const useDataCleaning = (
       await clearAllPitScoutingData();
       await clearGameData();
       await clearAllTBACache();
+      await canonicalDocumentQueue.clear();
 
       localStorage.clear();
 

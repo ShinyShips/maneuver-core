@@ -74,7 +74,7 @@ export async function queueCorrection() {
   await cleanup(datasetId);
   const repair = await prepareRestore(owner.versions, dataset, file, dataset.displayName);
   await repair.commit('saved');
-  return canonicalDocumentQueue.list().length;
+  return (await canonicalDocumentQueue.list()).length;
 }
 
 export async function loseReviewResponse() {
@@ -110,7 +110,7 @@ export async function queueRescout() {
     },
     noShow: true,
   });
-  return { ...result, queued: canonicalDocumentQueue.list().length };
+  return { ...result, queued: (await canonicalDocumentQueue.list()).length };
 }
 
 export async function checkRescout() {
@@ -122,6 +122,6 @@ export async function checkRescout() {
     noShow: live.documents[0].payload.noShow,
     revision: live.documents[0].revision,
     reviews: (await owner.versions.reviews.list(datasetId)).length,
-    queued: canonicalDocumentQueue.list().length,
+    queued: (await canonicalDocumentQueue.list()).length,
   };
 }

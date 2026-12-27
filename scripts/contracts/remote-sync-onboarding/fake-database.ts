@@ -1,4 +1,5 @@
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
+import { createInMemorySyncQueueStore } from '@/core/sync/testing/inMemorySyncQueueStore';
 
 let entries: ScoutingEntryBase<Record<string, unknown>>[] = [];
 
@@ -11,6 +12,8 @@ export function __setRemoteSyncOnboardingEntries(
 export function __getRemoteSyncOnboardingEntries(): ScoutingEntryBase<Record<string, unknown>>[] {
   return structuredClone(entries);
 }
+
+export const syncQueueStore = createInMemorySyncQueueStore();
 
 export const db = {
   scoutingData: {

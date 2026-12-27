@@ -31,7 +31,12 @@ let unsubscribeLocalChanges: (() => void) | undefined;
 export function configureScoutProfileSyncPort(port: ScoutProfileSyncPort): () => void {
   unsubscribeLocalChanges?.();
   configuredPort = port;
-  unsubscribeLocalChanges = port.subscribeLocalChanges(enqueueScoutProfileUpsert);
+  unsubscribeLocalChanges = port.subscribeLocalChanges(scoutName => {
+    // The profile is already saved, so there is nobody to report this to.
+    enqueueScoutProfileUpsert(scoutName).catch(error =>
+      console.error('This scout profile was saved but not queued to sync:', error)
+    );
+  });
 
   return () => {
     if (configuredPort !== port) return;

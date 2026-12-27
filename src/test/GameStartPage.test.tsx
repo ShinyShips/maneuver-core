@@ -64,7 +64,7 @@ async function checkProfileAndScoring() {
   saveRemoteSyncConnection(connection);
   const disconnect = configureScoutProfileSyncPort(createScoutProfileSyncAdapter());
   try {
-    enqueueScoutProfileUpsert('Casey');
+    await enqueueScoutProfileUpsert('Casey');
     expect((await syncScoutingEntries(remote)).pushedCount).toBe(1);
     expect((await syncScoutingEntries(remote)).pushedCount).toBe(0);
     const scored = await processPredictionRewardsForMatches([match]);

@@ -23,6 +23,7 @@ import {
   SelectValue,
 } from '@/core/components/ui/select';
 import { createMatchSchedulePayload } from '@/core/lib/matchScheduleTransfer';
+import { useQueuedMatchCount } from '@/core/hooks/useRemoteSyncQueueHealth';
 import { downloadTextFile } from '@/core/lib/downloadUtils';
 import { Loader2 } from 'lucide-react';
 import {
@@ -31,7 +32,6 @@ import {
   getScopedOnlineExportDefault,
   isLocalScoutingExportWarningAcknowledged,
   loadRemoteSyncConnection,
-  canonicalDocumentQueue,
   SCOUTING_EXPORT_SCOPE_LABELS,
   type ScoutingDataExportRequest,
 } from '@/core/sync';
@@ -61,6 +61,7 @@ const JSONDataTransferPage = () => {
   >('scouting');
   const [activeDownload, setActiveDownload] = useState<'json' | 'csv' | null>(null);
   const remoteConnection = loadRemoteSyncConnection();
+  const queuedMatchCount = useQueuedMatchCount();
   const [scoutingExportSource, setScoutingExportSource] =
     useState<ScoutingExportSource>('device-local');
   const [scopedEventKeysText, setScopedEventKeysText] = useState(() =>
@@ -526,9 +527,7 @@ const JSONDataTransferPage = () => {
               connected={remoteConnection !== null}
               source={scoutingExportSource}
               eventKeysText={scopedEventKeysText}
-              pendingUnsyncedChanges={
-                canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' }).length
-              }
+              pendingUnsyncedChanges={queuedMatchCount}
               localWarningConfirmationRequired={localWarningConfirmationRequired}
               remoteFailure={remoteExportFailure}
               onSourceChange={source => {

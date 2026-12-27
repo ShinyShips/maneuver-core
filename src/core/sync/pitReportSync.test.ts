@@ -276,7 +276,7 @@ describe('pit reports', () => {
     await a.save(report({ teamNumber: 254, weight: '110' as unknown as number }));
     await a.save(report());
     await a.sync();
-    expect(canonicalDocumentQueue.list()).toHaveLength(0);
+    expect(await canonicalDocumentQueue.list()).toHaveLength(0);
     expect(teamReport()).toBeDefined();
   });
 

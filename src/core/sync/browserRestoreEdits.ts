@@ -51,11 +51,11 @@ export async function applyPreservingPendingEdit(
 ) {
   const { datasetId, deviceId } = connection;
   const { documentType, documentId } = document;
-  const queued = () =>
-    canonicalDocumentQueue
-      .list({ datasetId, deviceId })
-      .find(item => item.documentType === documentType && item.documentId === documentId);
-  const item = submitted ?? queued();
+  const queued = async () =>
+    (await canonicalDocumentQueue.list({ datasetId, deviceId, documentType })).find(
+      item => item.documentId === documentId
+    );
+  const item = submitted ?? (await queued());
   // Replaying an already applied deletion (e.g. after a cursor reset)
   // must not consume the rescout that was made in response to it.
   if (
@@ -70,8 +70,8 @@ export async function applyPreservingPendingEdit(
     documentType === 'scout-profile'
       ? await getScoutProfileSyncPort().loadProfile(documentId)
       : undefined;
-  const assertUnchanged = () => {
-    if (!sameQueuedWrite(item, queued()))
+  const assertUnchanged = async () => {
+    if (!sameQueuedWrite(item, await queued()))
       throw new Error('Local work changed before replacement. Retry sync.');
   };
   if (item) {
@@ -81,8 +81,8 @@ export async function applyPreservingPendingEdit(
     const unchanged =
       stableJsonStringify(local) === stableJsonStringify(restored) ||
       (await isAppliedCopy(connection, document, local));
-    // Read, deduplicate and save synchronously after the asynchronous comparison.
-    assertUnchanged();
+    await assertUnchanged();
+    // Read, deduplicate and save without waiting, so another change can't slip in between.
     const edits = loadPreservedEdits(datasetId, deviceId);
     const previousToken = JSON.stringify([item.id, item.writeToken, item.queuedAt, cursor]);
     const preserved = edits.some(edit => edit.token === token || edit.token === previousToken);
@@ -103,11 +103,11 @@ export async function applyPreservingPendingEdit(
       window.dispatchEvent(new Event(preservedEditsChanged));
     }
   }
-  assertUnchanged();
+  await assertUnchanged();
   await apply(profile);
   await rememberAppliedDocument(connection, document);
-  if (item) canonicalDocumentQueue.acknowledgeUnchanged([item]);
-  if (!queued()) {
+  if (item) await canonicalDocumentQueue.acknowledgeUnchanged([item]);
+  if (!(await queued())) {
     markRemoteSyncDocumentsSynced(datasetId, [
       documentType === 'scout-profile' ? `scout-profile:${documentId}` : documentId,
     ]);

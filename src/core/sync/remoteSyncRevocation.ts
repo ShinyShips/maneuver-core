@@ -4,22 +4,27 @@ import { RemoteSyncDeviceRevokedError } from './remoteSyncErrors';
 import { canonicalDocumentQueue } from './canonicalDocumentQueue';
 import { captureRejoinRecoveryContext } from './rejoinRecoveryPreparation';
 
-export function disconnectRemoteSyncDeviceIfRevoked(
+export async function disconnectRemoteSyncDeviceIfRevoked(
   error: unknown,
   connection: RemoteSyncConnection
-): boolean {
+): Promise<boolean> {
   if (!(error instanceof RemoteSyncDeviceRevokedError)) {
     return false;
   }
 
-  captureRejoinRecoveryContext(connection);
-  canonicalDocumentQueue.discardDevice(connection.datasetId, connection.deviceId);
+  await captureRejoinRecoveryContext(connection);
   const currentConnection = loadRemoteSyncConnection();
   if (
     currentConnection?.datasetId === connection.datasetId &&
     currentConnection.deviceId === connection.deviceId
   ) {
     clearRemoteSyncConnection();
+  }
+  // Something may have been queued during the first capture. Nothing leaves the queue uncaptured.
+  let captured = await captureRejoinRecoveryContext(connection);
+  while (captured.length) {
+    await canonicalDocumentQueue.acknowledgeUnchanged(captured);
+    captured = await captureRejoinRecoveryContext(connection);
   }
   return true;
 }

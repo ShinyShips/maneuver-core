@@ -1,12 +1,16 @@
 import type { PitScoutingEntryBase } from '@/core/types/pit-scouting';
 import { mergePitReports } from '@/core/lib/pitReportMerge';
 import { getPitReportDocumentId } from '../pitReportDocuments';
-import type { PitReportLocalChange, PitReportSyncPort } from '../pitReportSyncPort';
+import type {
+  PitReportLocalChange,
+  PitReportSyncPort,
+  RemovePitReportOptions,
+} from '../pitReportSyncPort';
 
 export class InMemoryPitReportSyncPort implements PitReportSyncPort {
   private readonly reports = new Map<string, PitScoutingEntryBase>();
   private readonly heldPhotos = new Map<string, { timestamp: number; robotPhoto: string }>();
-  private readonly listeners = new Set<(change: PitReportLocalChange) => void>();
+  private readonly listeners = new Set<(change: PitReportLocalChange) => void | Promise<void>>();
 
   async loadAll() {
     return structuredClone([...this.reports.values()]);
@@ -29,7 +33,7 @@ export class InMemoryPitReportSyncPort implements PitReportSyncPort {
   async remove(
     documentIds: readonly string[],
     save: (reports: PitScoutingEntryBase[]) => void,
-    { holdPhotos = false } = {}
+    { holdPhotos = false, afterRemove }: RemovePitReportOptions = {}
   ) {
     const found = documentIds.flatMap(id => {
       const report = this.reports.get(id);
@@ -40,6 +44,7 @@ export class InMemoryPitReportSyncPort implements PitReportSyncPort {
       if (holdPhotos && robotPhoto) this.heldPhotos.set(id, { robotPhoto, timestamp });
       this.reports.delete(id);
     }
+    await afterRemove?.();
   }
 
   async takeHeldPhoto(documentId: string, timestamp: number) {
@@ -49,7 +54,7 @@ export class InMemoryPitReportSyncPort implements PitReportSyncPort {
     return held.robotPhoto;
   }
 
-  subscribeLocalChanges(listener: (change: PitReportLocalChange) => void) {
+  subscribeLocalChanges(listener: (change: PitReportLocalChange) => void | Promise<void>) {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
@@ -64,7 +69,7 @@ export class InMemoryPitReportSyncPort implements PitReportSyncPort {
     const saved = isEdit || !current ? report : mergePitReports(current, report);
     this.reports.set(documentId, structuredClone(saved));
     for (const listener of this.listeners)
-      listener({ operation: 'upsert', report: structuredClone(saved), isEdit, rescout });
+      await listener({ operation: 'upsert', report: structuredClone(saved), isEdit, rescout });
   }
 }
 

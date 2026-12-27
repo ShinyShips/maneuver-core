@@ -137,10 +137,10 @@ export async function joinTeamDataset(
   const localWork = await collectLocalWorkForJoin(admittedConnection);
   let scopeChange: EventSyncScopeChangeResult;
   try {
-    canonicalDocumentQueue.enqueueAll(localWork);
+    await canonicalDocumentQueue.enqueueAll(localWork);
     scopeChange = await applyEventSyncScopeChangePlan(plan, admittedConnection);
   } catch (error) {
-    canonicalDocumentQueue.discardDevice(
+    await canonicalDocumentQueue.discardDevice(
       admittedConnection.datasetId,
       admittedConnection.deviceId
     );

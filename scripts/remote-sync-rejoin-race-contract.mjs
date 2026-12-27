@@ -51,7 +51,7 @@ try {
   await saveScoutingEntry(originalEntry);
   phase = 'initial profile write';
   await gamificationDB.scouts.put(originalProfile.scout);
-  captureRejoinRecoveryContext(revoked);
+  await captureRejoinRecoveryContext(revoked);
   const rejoined = { ...revoked, deviceId: 'rejoined' };
   saveRemoteSyncConnection(rejoined);
 
@@ -85,19 +85,19 @@ try {
     latestProfile, 'a profile correction during capture survives in the durable recovery batch');
   assert.equal(await db.scoutingData.get(originalEntry.id), undefined);
   assert.equal(await port.loadProfile('Alice'), undefined);
-  assert.equal(canonicalDocumentQueue.list().length, 0, 'only isolated versions leave the normal upload queue');
+  assert.equal((await canonicalDocumentQueue.list()).length, 0, 'only isolated versions leave the normal upload queue');
   console.log('Concurrent match/profile capture retained latest payloads.');
 
   // A failed synchronous archive must abort deletion in BOTH real providers.
   await saveScoutingEntry(latestEntry);
   await gamificationDB.scouts.put(latestProfile.scout);
-  const queuedBeforeFailure = canonicalDocumentQueue.list();
+  const queuedBeforeFailure = await canonicalDocumentQueue.list();
   const quotaFailure = () => { throw new Error('archive quota exceeded'); };
   await assert.rejects(archiveScoutingEntryReplica([latestEntry.id], quotaFailure), /quota exceeded/);
   await assert.rejects(port.archiveProfile('Alice', quotaFailure), /quota exceeded/);
   assert.deepEqual(await db.scoutingData.get(latestEntry.id), latestEntry);
   assert.deepEqual(await port.loadProfile('Alice'), latestProfile);
-  assert.deepEqual(canonicalDocumentQueue.list(), queuedBeforeFailure, 'archive failure retains pending work');
+  assert.deepEqual(await canonicalDocumentQueue.list(), queuedBeforeFailure, 'archive failure retains pending work');
   console.log('Failed archive retains both live payloads and pending notifications.');
 
   // Edits queued while deletion is in progress belong to the next version. Neither
@@ -119,7 +119,7 @@ try {
   await nextProfileWrite;
   assert.deepEqual(await db.scoutingData.get(latestEntry.id), nextEntry);
   assert.deepEqual(await port.loadProfile('Alice'), nextProfile);
-  assert.deepEqual(canonicalDocumentQueue.list().map(item => item.documentType).sort(),
+  assert.deepEqual((await canonicalDocumentQueue.list()).map(item => item.documentType).sort(),
     ['match-scouting-entry', 'scout-profile'], 'writes after removal retain both queue notifications');
 
   // A waiting remote transaction must not suppress an already active LOCAL one.
@@ -144,7 +144,7 @@ try {
   // If deletion itself fails after the durable archive, a retry must read a newer
   // local version rather than deleting it using the earlier saved snapshot.
   phase = 'failed deletion and retry';
-  captureRejoinRecoveryContext(rejoined);
+  await captureRejoinRecoveryContext(rejoined);
   const secondRejoin = { ...rejoined, deviceId: 'rejoined-again' };
   saveRemoteSyncConnection(secondRejoin);
   const rejectDeletion = (_key, scout) => {
@@ -170,11 +170,11 @@ try {
   await localWrite;
   assert.equal(await staleApply, false, 'a queued newer local write wins before incoming precedence is checked');
   assert.deepEqual(await db.scoutingData.get(localMatch.id), localMatch);
-  const queuedLocal = canonicalDocumentQueue.list();
+  const queuedLocal = await canonicalDocumentQueue.list();
   const newerIncoming = { ...originalEntry, timestamp: 6000, gameData: { score: 6000 } };
   assert.equal(await applyRemoteScoutingEntryIfNewer(newerIncoming), true);
   assert.deepEqual(await db.scoutingData.get(localMatch.id), newerIncoming);
-  assert.deepEqual(canonicalDocumentQueue.list(), queuedLocal, 'remote application never emits a local outbox intent');
+  assert.deepEqual(await canonicalDocumentQueue.list(), queuedLocal, 'remote application never emits a local outbox intent');
   assert.deepEqual((await db.strategySnapshots.get('3314::2026test')).testTimestamps, [6000],
     'the accepted remote write updates its derived projection');
   const correctedLocal = { ...localMatch, lastCorrectedAt: 7000, correctionCount: 1 };

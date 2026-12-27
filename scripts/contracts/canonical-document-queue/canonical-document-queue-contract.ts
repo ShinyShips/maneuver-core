@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { MemoryStorage } from '../../remote-sync-test-browser-env.mjs';
-import {
-  CANONICAL_DOCUMENT_QUEUE_STORAGE_KEY,
-  createCanonicalDocumentQueue,
-} from '@/core/sync/canonicalDocumentQueue';
+import { syncQueueStore } from '@/core/db/database';
+import { createCanonicalDocumentQueue } from '@/core/sync/canonicalDocumentQueue';
+import { createInMemorySyncQueueStore } from '@/core/sync/testing/inMemorySyncQueueStore';
 
 const storage = new MemoryStorage();
 const matchCandidate = {
@@ -65,7 +64,8 @@ let now = 100;
 let changeCount = 0;
 let workAvailableCount = 0;
 const queue = createCanonicalDocumentQueue({
-  storage,
+  store: syncQueueStore,
+  legacyStorage: () => storage,
   now: () => ++now,
   publishChange: () => {
     changeCount += 1;
@@ -76,7 +76,7 @@ const queue = createCanonicalDocumentQueue({
 });
 
 assert.deepEqual(
-  queue.list().map(item => ({
+  (await queue.list()).map(item => ({
     type: item.documentType,
     deviceId: item.deviceId,
     operation: item.operation,
@@ -88,18 +88,18 @@ assert.deepEqual(
   ],
   'legacy upserts migrate while obsolete ordinary-device tombstones are discarded'
 );
-assert.deepEqual(queue.getHealth(), {
+assert.deepEqual(await queue.getHealth(), {
   state: 'offline',
   pendingWrites: 2,
   blockedReason: 'legacy',
 });
 assert.deepEqual(
   [...storage.values.keys()],
-  [CANONICAL_DOCUMENT_QUEUE_STORAGE_KEY],
-  'migration leaves one durable queue/health storage key'
+  [],
+  'the old copies are removed once their contents are in the database'
 );
 
-queue.enqueue({
+await queue.enqueue({
   datasetId: 'dataset-a',
   deviceId: 'device-b',
   documentType: 'match-scouting-entry',
@@ -107,7 +107,7 @@ queue.enqueue({
   operation: 'upsert',
   document: matchCandidate,
 });
-queue.enqueue({
+await queue.enqueue({
   datasetId: 'dataset-a',
   deviceId: 'device-a',
   documentType: 'match-scouting-entry',
@@ -115,22 +115,22 @@ queue.enqueue({
   operation: 'upsert',
   document: matchCandidate,
 });
-assert.equal(queue.list().length, 3, 'dedupe includes device identity');
+assert.equal((await queue.list()).length, 3, 'dedupe includes device identity');
 assert.equal(
-  queue
-    .list({ datasetId: 'dataset-a', documentType: 'match-scouting-entry' })
-    .find(item => item.deviceId === 'device-a')?.operation,
+  (await queue.list({ datasetId: 'dataset-a', documentType: 'match-scouting-entry' })).find(
+    item => item.deviceId === 'device-a'
+  )?.operation,
   'upsert',
   'a new intent deterministically replaces the prior intent for one Canonical document'
 );
 
-const deviceB = queue.list().find(item => item.deviceId === 'device-b');
+const deviceB = (await queue.list()).find(item => item.deviceId === 'device-b');
 assert.ok(deviceB);
-queue.markAttempted([deviceB.id]);
-assert.equal(queue.list().find(item => item.id === deviceB.id)?.attempts, 1);
-queue.acknowledge([deviceB.id]);
-assert.equal(queue.getHealth().pendingWrites, 2);
-const retainedDeviceBProfile = queue.enqueue({
+await queue.markAttempted([deviceB.id]);
+assert.equal((await queue.list()).find(item => item.id === deviceB.id)?.attempts, 1);
+await queue.acknowledge([deviceB.id]);
+assert.equal((await queue.getHealth()).pendingWrites, 2);
+const retainedDeviceBProfile = await queue.enqueue({
   datasetId: 'dataset-a',
   deviceId: 'device-b',
   documentType: 'scout-profile',
@@ -138,14 +138,14 @@ const retainedDeviceBProfile = queue.enqueue({
   operation: 'upsert',
   scoutName: 'Scout B',
 });
-queue.discardDevice('dataset-a', 'device-a');
+await queue.discardDevice('dataset-a', 'device-a');
 assert.deepEqual(
-  queue.list().map(item => ({ id: item.id, deviceId: item.deviceId })),
+  (await queue.list()).map(item => ({ id: item.id, deviceId: item.deviceId })),
   [{ id: retainedDeviceBProfile.id, deviceId: 'device-b' }],
   'revocation discard removes every document type for only the selected device'
 );
-queue.acknowledge([retainedDeviceBProfile.id]);
-assert.equal(queue.getHealth().pendingWrites, 0);
+await queue.acknowledge([retainedDeviceBProfile.id]);
+assert.equal((await queue.getHealth()).pendingWrites, 0);
 assert.ok(changeCount >= 4, 'one lifecycle publishes coherent queue change notifications');
 assert.equal(
   workAvailableCount,
@@ -154,10 +154,10 @@ assert.equal(
 );
 
 const sameTickQueue = createCanonicalDocumentQueue({
-  storage: new MemoryStorage(),
+  store: createInMemorySyncQueueStore(),
   now: () => 500,
 });
-sameTickQueue.enqueue({
+await sameTickQueue.enqueue({
   datasetId: 'dataset-a',
   deviceId: 'device-a',
   documentType: 'match-scouting-entry',
@@ -165,7 +165,7 @@ sameTickQueue.enqueue({
   operation: 'upsert',
   document: { ...matchCandidate, payload: { ...matchCandidate.payload, marker: 'z-old' } },
 });
-sameTickQueue.enqueue({
+await sameTickQueue.enqueue({
   datasetId: 'dataset-a',
   deviceId: 'device-a',
   documentType: 'match-scouting-entry',
@@ -174,16 +174,16 @@ sameTickQueue.enqueue({
   document: { ...matchCandidate, payload: { ...matchCandidate.payload, marker: 'a-new' } },
 });
 assert.equal(
-  sameTickQueue.list()[0]?.documentType === 'match-scouting-entry'
-    ? sameTickQueue.list()[0].document.payload.marker
+  (await sameTickQueue.list())[0]?.documentType === 'match-scouting-entry'
+    ? (await sameTickQueue.list())[0].document.payload.marker
     : undefined,
   'a-new',
   'the later enqueue wins even when two local writes share one clock tick'
 );
-const attemptedSameTickItem = sameTickQueue.list()[0];
+const attemptedSameTickItem = (await sameTickQueue.list())[0];
 assert.ok(attemptedSameTickItem);
-sameTickQueue.markAttempted([attemptedSameTickItem.id]);
-sameTickQueue.enqueue({
+await sameTickQueue.markAttempted([attemptedSameTickItem.id]);
+await sameTickQueue.enqueue({
   datasetId: 'dataset-a',
   deviceId: 'device-a',
   documentType: 'match-scouting-entry',
@@ -194,31 +194,30 @@ sameTickQueue.enqueue({
 assert.deepEqual(
   {
     marker:
-      sameTickQueue.list()[0]?.documentType === 'match-scouting-entry'
-        ? sameTickQueue.list()[0].document.payload.marker
+      (await sameTickQueue.list())[0]?.documentType === 'match-scouting-entry'
+        ? (await sameTickQueue.list())[0].document.payload.marker
         : undefined,
-    attempts: sameTickQueue.list()[0]?.attempts,
+    attempts: (await sameTickQueue.list())[0]?.attempts,
   },
   { marker: 'replaced', attempts: 0 },
   'a later same-tick upsert replaces attempted lifecycle state'
 );
-sameTickQueue.acknowledgeUnchanged([attemptedSameTickItem]);
+await sameTickQueue.acknowledgeUnchanged([attemptedSameTickItem]);
 assert.equal(
-  sameTickQueue.list().length,
+  (await sameTickQueue.list()).length,
   1,
   'acknowledging an older same-tick write preserves newer intent'
 );
-const latestSameTickItem = sameTickQueue.list()[0];
-sameTickQueue.markAttempted([latestSameTickItem.id]);
-sameTickQueue.acknowledgeUnchanged([latestSameTickItem]);
+const latestSameTickItem = (await sameTickQueue.list())[0];
+await sameTickQueue.markAttempted([latestSameTickItem.id]);
+await sameTickQueue.acknowledgeUnchanged([latestSameTickItem]);
 assert.equal(
-  sameTickQueue.list().length,
+  (await sameTickQueue.list()).length,
   0,
   'attempt counters do not invalidate matching version acknowledgment'
 );
 
-const versionStorage = new MemoryStorage();
-const versionQueue = createCanonicalDocumentQueue({ storage: versionStorage, now: () => 10 });
+const versionQueue = createCanonicalDocumentQueue({ store: syncQueueStore, now: () => 10 });
 const profileIntent = {
   datasetId: 'dataset-a',
   deviceId: 'device-a',
@@ -227,17 +226,17 @@ const profileIntent = {
   scoutName: 'Scout A',
   operation: 'upsert' as const,
 };
-const firstVersion = versionQueue.enqueue(profileIntent);
-const reopenedQueue = createCanonicalDocumentQueue({ storage: versionStorage, now: () => 10 });
-const newVersion = reopenedQueue.enqueue(profileIntent);
+const firstVersion = await versionQueue.enqueue(profileIntent);
+const reopenedQueue = createCanonicalDocumentQueue({ store: syncQueueStore, now: () => 10 });
+const newVersion = await reopenedQueue.enqueue(profileIntent);
 assert.notEqual(newVersion.writeToken, firstVersion.writeToken);
-reopenedQueue.acknowledgeUnchanged([firstVersion]);
+await reopenedQueue.acknowledgeUnchanged([firstVersion]);
 assert.equal(
-  reopenedQueue.list().length,
+  (await reopenedQueue.list()).length,
   1,
   'a reopened queue preserves a newer same-tick profile write'
 );
-reopenedQueue.acknowledgeUnchanged([newVersion]);
-assert.equal(reopenedQueue.list().length, 0);
+await reopenedQueue.acknowledgeUnchanged([newVersion]);
+assert.equal((await reopenedQueue.list()).length, 0);
 
 console.log('Canonical document queue contract passed.');

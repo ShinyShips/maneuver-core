@@ -20,6 +20,8 @@ const vite = await createServer({
     load(id) {
       if (id !== databaseId) return;
       return `
+        import { createInMemorySyncQueueStore } from '@/core/sync/testing/inMemorySyncQueueStore';
+        export const syncQueueStore = createInMemorySyncQueueStore();
         const entries = new Map();
         export const db = { scoutingData: {
           get: async id => structuredClone(entries.get(id)),
@@ -40,13 +42,13 @@ const vite = await createServer({
         }
         export async function archiveScoutingEntryReplica(documentIds, archive) {
           const current = documentIds.flatMap(id => entries.has(id) ? [structuredClone(entries.get(id))] : []);
-          archive(current);
+          await archive(current);
           for (const id of documentIds) entries.delete(id);
         }
         export async function saveScoutingEntry(entry) {
           entries.set(entry.id, structuredClone(entry));
           const { enqueueScoutingEntryUpsert } = await import('@/core/sync/canonicalDocumentQueue');
-          enqueueScoutingEntryUpsert(entry);
+          await enqueueScoutingEntryUpsert(entry);
         }
       `;
     },
@@ -117,8 +119,8 @@ try {
   await port.saveLocalProfile(revokedProfile);
   await adapter.revokeJoinedDevice({ datasetId: dataset.datasetId,
     actorDeviceId: 'reviewer', targetDeviceId: revoked.deviceId });
-  captureRejoinRecoveryContext(revoked);
-  canonicalDocumentQueue.discardDevice(dataset.datasetId, revoked.deviceId);
+  await captureRejoinRecoveryContext(revoked);
+  await canonicalDocumentQueue.discardDevice(dataset.datasetId, revoked.deviceId);
   clearRemoteSyncConnection();
   const rejoined = await join('rejoined');
   const archiveProfile = port.archiveProfile.bind(port);
@@ -180,7 +182,7 @@ try {
     'explicit submitted-version approval replaces newer local and queued match data');
   assert.deepEqual(await port.loadProfile('Scout A'), revokedProfile,
     'explicit submitted-version approval replaces rather than merges queued profile state');
-  assert.equal(canonicalDocumentQueue.getHealth().pendingWrites, 0,
+  assert.equal((await canonicalDocumentQueue.getHealth()).pendingWrites, 0,
     'replaced queued documents cannot undo the operator decision');
   const largeRecovery = {
     datasetId: dataset.datasetId, revokedDeviceId: revoked.deviceId,
@@ -250,7 +252,7 @@ try {
   await syncScoutingEntries(racingAdapter);
   assert.deepEqual(await port.loadProfile('Scout A'), concurrentEdit,
     'a local profile edit while push is in flight survives the older server response');
-  assert.equal(canonicalDocumentQueue.list({ datasetId: dataset.datasetId }).length, 1,
+  assert.equal((await canonicalDocumentQueue.list({ datasetId: dataset.datasetId })).length, 1,
     'the newer profile edit retains its own queued intent');
   await syncScoutingEntries(adapter);
   const concurrentChanges = await adapter.pullChanges({ datasetId: dataset.datasetId, deviceId: 'trusted', afterCursor: 0 });
@@ -290,7 +292,7 @@ try {
   });
   assert.deepEqual(await db.scoutingData.get(entry.id), concurrentMatchEdit,
     'an older match push response cannot overwrite a newer local match correction');
-  assert.equal(canonicalDocumentQueue.list({ datasetId: dataset.datasetId }).length, 1,
+  assert.equal((await canonicalDocumentQueue.list({ datasetId: dataset.datasetId })).length, 1,
     'match push acknowledgments also retain the newer queued version');
   await syncScoutingEntries(adapter);
   const matchChanges = await adapter.pullChanges({ datasetId: dataset.datasetId, deviceId: 'trusted', afterCursor: 0 });

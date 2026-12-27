@@ -1,4 +1,5 @@
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
+import { createInMemorySyncQueueStore } from '@/core/sync/testing/inMemorySyncQueueStore';
 
 type Entry = ScoutingEntryBase<Record<string, unknown>>;
 let entries: Entry[] = [];
@@ -35,6 +36,7 @@ const scoutingDataTable = {
   },
 };
 
+export const syncQueueStore = createInMemorySyncQueueStore();
 export const db = { scoutingData: scoutingDataTable };
 export const pitDB = {
   pitScoutingData: {
@@ -80,10 +82,10 @@ export async function applyRemoteScoutingEntryIfNewer(entry: Entry): Promise<boo
 
 export async function archiveScoutingEntryReplica(
   documentIds: readonly string[],
-  archive: (selected: Entry[]) => void
+  archive: (selected: Entry[]) => void | Promise<void>
 ): Promise<void> {
   const ids = new Set(documentIds);
-  archive(structuredClone(entries.filter(entry => ids.has(entry.id))));
+  await archive(structuredClone(entries.filter(entry => ids.has(entry.id))));
   entries = entries.filter(entry => !ids.has(entry.id));
 }
 

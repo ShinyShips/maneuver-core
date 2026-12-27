@@ -6,9 +6,7 @@ import { loadRemoteSyncConnection, type RemoteSyncConnection } from './remoteSyn
 import {
   canonicalDocumentQueue,
   createValidPitReport,
-  type MatchScoutingQueueItem,
-  type PitReportQueueItem,
-  type ScoutProfileQueueItem,
+  type CanonicalDocumentQueueItem,
 } from './canonicalDocumentQueue';
 import { createScoutingEntrySyncDocumentCandidate } from './scoutingEntryDocuments';
 import { createScoutProfileSyncDocumentCandidate } from './scoutProfileDocuments';
@@ -65,9 +63,17 @@ export interface RejectedRejoinRecoveryEntry extends RejoinRecoveryEntry {
   submittedAt: number;
 }
 
-export function captureRejoinRecoveryContext(connection: RemoteSyncConnection): void {
-  if (typeof window === 'undefined') return;
+/** Copy a disconnected device's unsent work for review. Returns the queue items it copied. */
+export async function captureRejoinRecoveryContext(
+  connection: RemoteSyncConnection
+): Promise<CanonicalDocumentQueueItem[]> {
+  if (typeof window === 'undefined') return [];
 
+  const queued = await canonicalDocumentQueue.list({
+    datasetId: connection.datasetId,
+    deviceId: connection.deviceId,
+  });
+  // No waiting from here on, so that two captures can't overwrite each other.
   const existing = loadRejoinRecoveryContext();
   const sameRevocation =
     existing?.datasetId === connection.datasetId &&
@@ -79,26 +85,10 @@ export function captureRejoinRecoveryContext(connection: RemoteSyncConnection): 
       document
     );
   }
-  for (const { document } of canonicalDocumentQueue
-    .list({ datasetId: connection.datasetId, deviceId: connection.deviceId })
-    .filter(item => item.documentType !== 'scout-profile') as (
-    | MatchScoutingQueueItem
-    | PitReportQueueItem
-  )[]) {
-    queuedDocuments.set(
-      createCanonicalDocumentKey(document.documentType, document.documentId),
-      document
-    );
-  }
   const queuedScoutNames = new Set(sameRevocation ? existing.queuedScoutNames : []);
-  for (const scoutName of (
-    canonicalDocumentQueue.list({
-      datasetId: connection.datasetId,
-      deviceId: connection.deviceId,
-      documentType: 'scout-profile',
-    }) as ScoutProfileQueueItem[]
-  ).map(item => item.scoutName)) {
-    queuedScoutNames.add(scoutName);
+  for (const item of queued) {
+    if (item.documentType === 'scout-profile') queuedScoutNames.add(item.scoutName);
+    else queuedDocuments.set(createCanonicalDocumentKey(item.documentType, item.documentId), item.document);
   }
   const context: RevokedDeviceRecoveryContext = {
     datasetId: connection.datasetId,
@@ -109,6 +99,7 @@ export function captureRejoinRecoveryContext(connection: RemoteSyncConnection): 
   };
   window.localStorage.setItem(REJOIN_RECOVERY_CONTEXT_KEY, JSON.stringify(context));
   window.dispatchEvent(new CustomEvent('remoteSyncRejoinRecoveryChanged'));
+  return queued;
 }
 
 export function loadRejoinRecoveryContext(): RevokedDeviceRecoveryContext | null {
@@ -216,10 +207,7 @@ async function isolateRecoveryDocuments(
 ): Promise<void> {
   // Save the review copy first, then remove the live record. Otherwise a later correction or
   // achievement would upload the whole record without review.
-  const archiveCurrent = (
-    documents: RejoinRecoveryDocumentCandidate[],
-    keys: Set<string>
-  ): void => {
+  const archiveCurrent = (documents: RejoinRecoveryDocumentCandidate[]): void => {
     const current = loadRejoinRecoveryContext();
     if (!current || current.datasetId !== context.datasetId ||
         current.revokedDeviceId !== context.revokedDeviceId || current.detectedAt !== context.detectedAt) {
@@ -236,18 +224,24 @@ async function isolateRecoveryDocuments(
     window.localStorage.setItem(REJOIN_RECOVERY_CONTEXT_KEY, JSON.stringify({
       ...current, queuedDocuments: [...saved.values()],
     } satisfies RevokedDeviceRecoveryContext));
-    canonicalDocumentQueue.acknowledge(
-      canonicalDocumentQueue.list({ datasetId: context.datasetId })
-        .filter(item => keys.has(createCanonicalDocumentKey(item.documentType, item.documentId)))
-        .map(item => item.id)
-    );
   };
-  const matchDocuments = context.queuedDocuments
-    .filter(document => document.documentType === 'match-scouting-entry');
-  await archiveScoutingEntryReplica(matchDocuments.map(document => document.documentId), entries => {
-    archiveCurrent(entries.map(createScoutingEntrySyncDocumentCandidate), new Set(matchDocuments.map(document =>
-      createCanonicalDocumentKey(document.documentType, document.documentId)
-    )));
+  const queuedFor = async (
+    documentType: CanonicalDocumentQueueItem['documentType'],
+    documentIds: string[]
+  ) => {
+    const ids = new Set(documentIds);
+    const queued = await canonicalDocumentQueue.list({ datasetId: context.datasetId, documentType });
+    return queued.filter(item => ids.has(item.documentId));
+  };
+  const matchDocumentIds = context.queuedDocuments
+    .filter(document => document.documentType === 'match-scouting-entry')
+    .map(document => document.documentId);
+  // The live matches and their queue items go in one step.
+  await archiveScoutingEntryReplica(matchDocumentIds, async entries => {
+    archiveCurrent(entries.map(createScoutingEntrySyncDocumentCandidate));
+    await canonicalDocumentQueue.acknowledgeUnchanged(
+      await queuedFor('match-scouting-entry', matchDocumentIds)
+    );
   });
   const pitDocumentIds = context.queuedDocuments
     .filter(document => document.documentType === 'pit-scouting-entry')
@@ -255,21 +249,25 @@ async function isolateRecoveryDocuments(
   if (pitDocumentIds.length) {
     await getPitReportSyncPort()?.remove(
       pitDocumentIds,
-      reports =>
-        archiveCurrent(
-          reports.flatMap(report => createValidPitReport(report) ?? []),
-          new Set(pitDocumentIds.map(id => createCanonicalDocumentKey('pit-scouting-entry', id)))
-        ),
-      { holdPhotos: true }
+      reports => archiveCurrent(reports.flatMap(report => createValidPitReport(report) ?? [])),
+      {
+        holdPhotos: true,
+        afterRemove: async () =>
+          canonicalDocumentQueue.acknowledgeUnchanged(
+            await queuedFor('pit-scouting-entry', pitDocumentIds)
+          ),
+      }
     );
   }
   for (const document of context.queuedDocuments) {
     if (document.documentType === 'scout-profile') {
+      // A profile's queue item holds only the name. If the profile changes after this and is
+      // still archived, there is nothing left to send. If it's made again, that is new work.
+      const queued = await queuedFor('scout-profile', [document.documentId]);
       await getScoutProfileSyncPort().archiveProfile(document.documentId, payload => {
-        archiveCurrent(payload ? [createScoutProfileSyncDocumentCandidate(payload)] : [], new Set([
-          createCanonicalDocumentKey(document.documentType, document.documentId),
-        ]));
+        archiveCurrent(payload ? [createScoutProfileSyncDocumentCandidate(payload)] : []);
       });
+      await canonicalDocumentQueue.acknowledgeUnchanged(queued);
     }
   }
   // The next sync downloads the team's version of these records again, including ones that

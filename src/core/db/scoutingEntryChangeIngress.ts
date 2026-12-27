@@ -10,6 +10,8 @@ export type ScoutingEntryChange =
 export interface ScoutingEntryChangeStore {
   load(documentIds: readonly string[]): Promise<Array<ScoutingEntryRecord | undefined>>;
   commit(changes: readonly ScoutingEntryChange[]): Promise<void>;
+  /** Save the matches and their Remote sync work together. If either fails, neither is saved. */
+  transactionWithOutbox(work: () => Promise<void>): Promise<void>;
 }
 
 export interface ScoutingEntryChangeProjection {
@@ -62,8 +64,6 @@ export function createScoutingEntryChangeIngress(
       if (previous) previousByDocumentId.set(documentId, previous);
     });
 
-    await options.store.commit(normalizedChanges);
-
     const upserts = normalizedChanges.flatMap(change =>
       change.operation === 'upsert' ? [change.entry] : []
     );
@@ -78,13 +78,18 @@ export function createScoutingEntryChangeIngress(
     });
 
     if (queueRemoteSync) {
-      for (const entry of deletedEntries) {
-        await options.outbox.discard(entry.id);
-      }
-      for (const change of normalizedChanges) {
-        if (change.operation === 'upsert')
-          await options.outbox.enqueueUpsert(change.entry, change.rescout);
-      }
+      await options.store.transactionWithOutbox(async () => {
+        await options.store.commit(normalizedChanges);
+        for (const entry of deletedEntries) {
+          await options.outbox.discard(entry.id);
+        }
+        for (const change of normalizedChanges) {
+          if (change.operation === 'upsert')
+            await options.outbox.enqueueUpsert(change.entry, change.rescout);
+        }
+      });
+    } else {
+      await options.store.commit(normalizedChanges);
     }
 
     if (deletedEntries.length > 0) {

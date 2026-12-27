@@ -1,8 +1,5 @@
 import { loadRemoteSyncConnection } from './remoteSyncConnection';
-import {
-  CANONICAL_DOCUMENT_QUEUE_WORK_AVAILABLE_EVENT,
-  canonicalDocumentQueue,
-} from './canonicalDocumentQueue';
+import { CANONICAL_DOCUMENT_QUEUE_WORK_AVAILABLE_EVENT } from './canonicalDocumentQueue';
 import type { RemoteSyncRunResult } from './remoteSyncEngine';
 import { BrokenTeamRecordsError } from './remoteSyncErrors';
 
@@ -200,10 +197,6 @@ export function createRemoteSyncRuntime(
       clearRetry();
       retryAttempt = 0;
       publish({ phase: 'idle', trigger: signal });
-      return;
-    }
-
-    if (signal === 'queue' && canonicalDocumentQueue.getHealth().pendingWrites === 0) {
       return;
     }
 
