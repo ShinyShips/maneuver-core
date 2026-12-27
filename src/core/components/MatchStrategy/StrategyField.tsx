@@ -1,4 +1,9 @@
 import { toScreen, type FieldView, type Point } from '@/core/field-map/coordinates';
+import { PathCanvas } from '@/core/field-map/PathCanvas';
+import { positionAt, toSegments } from '@/core/field-map/replay';
+import type { FieldMapConfig } from '@/core/field-map/types';
+import { ownProgress, useAutoPlayback, type AutoPlayback } from '@/core/lib/autoPlayback';
+import { autoEnds, autoLength, type TeamAuto } from '@/core/lib/teamAutos';
 import { useFieldSize } from '@/core/field-map/useFieldSize';
 import { usePathDrawing } from '@/core/field-map/usePathDrawing';
 import {
@@ -19,7 +24,7 @@ import {
 import { STATION_DEPTH } from '@/core/lib/fieldLayout';
 import { DRAWING_WIDTH, loadImage } from '@/core/lib/strategyImage';
 import { cn } from '@/core/lib/utils';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import { StrategyRobot } from './StrategyRobot';
 
 /** The canvas is always the field with Blue on the left. The page turns it, not the drawing. */
@@ -27,6 +32,8 @@ const FLAT = strategyView({});
 
 /** A station's length along the wall, as a share of it. */
 const STATION_LENGTH = 0.21;
+/** How close to a path a tap has to be to mean the path, in pixels. */
+const TAP_REACH = 14;
 
 export type Pen = Pick<Stroke, 'color' | 'width' | 'erase'>;
 
@@ -42,6 +49,10 @@ interface StrategyFieldProps {
   isRotated: boolean;
   /** Stands the field on end, for a phone held upright. */
   isUpright: boolean;
+  config: FieldMapConfig;
+  /** By slot. */
+  autos: (TeamAuto | null)[];
+  playback: AutoPlayback;
   onDraw: (drawing: string) => void;
   onMoveRobot: (slot: number, pose: RobotPose) => void;
 }
@@ -57,6 +68,9 @@ export function StrategyField({
   pen,
   isRotated,
   isUpright,
+  config,
+  autos,
+  playback,
   onDraw,
   onMoveRobot,
 }: StrategyFieldProps) {
@@ -102,12 +116,43 @@ export function StrategyField({
     drawStrokes(ctx, strokes, FLAT, DRAWING_WIDTH, canvasHeight);
   };
 
+  // Paths belong to Autonomous. In the other phases, the picked autos only place the robots.
+  const shownAutos = phase === 'autonomous' ? autos : autos.map(() => null);
+  const [focused, setFocused] = useState<number | null>(null);
+  const focusedSlot = focused !== null && shownAutos[focused] ? focused : null;
+
+  /** The slot whose path was tapped. */
+  const pathAt = (tap: Point): number | undefined => {
+    const spot = toScreen(tap, view);
+    const near = SLOTS.flatMap(slot => {
+      const auto = shownAutos[slot];
+      if (!auto || (focusedSlot !== null && slot !== focusedSlot)) return [];
+      const runBy: FieldView = { ...view, alliance: allianceOf(slot), symmetry: config.symmetry };
+      const distances = toSegments(auto.actions).flatMap(({ points: line }) =>
+        line.slice(1).map((end, index) => {
+          const [from, to] = [line[index]!, end].map(point => {
+            const { x, y } = toScreen(point, runBy);
+            return { x: (x - spot.x) * size.width, y: (y - spot.y) * size.height };
+          }) as [Point, Point];
+          return distanceToLine(from, to);
+        })
+      );
+      return [{ slot, distance: Math.min(...distances) }];
+    }).sort((a, b) => a.distance - b.distance)[0];
+    return near && near.distance <= TAP_REACH ? near.slot : undefined;
+  };
+
   const { points, handlers } = usePathDrawing({
     enabled: isReady,
     view,
     tapDistance: 2,
     minStep: 0.002,
     onDone(finished) {
+      if (finished.length === 1 && !pen.erase) {
+        // A tap on a path shows only that one, and the next tap shows them all again.
+        const tapped = focusedSlot === null ? pathAt(finished[0]!) : undefined;
+        if (focusedSlot !== null || tapped !== undefined) return setFocused(tapped ?? null);
+      }
       const canvas = canvasRef.current;
       if (!canvas) return;
       paint([{ ...pen, points: finished }]);
@@ -166,6 +211,16 @@ export function StrategyField({
               />
             </div>
           </div>
+          {size.width > 0 && shownAutos.some(Boolean) && (
+            <AutoPaths
+              config={config}
+              view={view}
+              size={size}
+              autos={shownAutos}
+              focusedSlot={focusedSlot}
+              playback={playback}
+            />
+          )}
           <div
             data-testid="strategy-surface"
             className={cn('absolute inset-0 touch-none', isReady && 'cursor-crosshair')}
@@ -188,18 +243,24 @@ export function StrategyField({
           {size.width > 0 &&
             SLOTS.map(slot => {
               const team = plan.teams[slot];
+              const auto = autos[slot];
+              const ends = auto && autoEnds(auto, slot, config.symmetry);
               return (
                 team && (
-                  <StrategyRobot
+                  <PlayingRobot
                     key={`${phase}-${slot}`}
                     slot={slot}
                     team={team}
-                    pose={poseIn(plan.phases, phase, slot, layout)}
+                    pose={poseIn(plan.phases, phase, slot, layout, ends)}
+                    autos={shownAutos}
+                    symmetry={config.symmetry}
+                    playback={playback}
                     view={view}
                     field={size}
                     fieldRef={fieldRef}
                     isSelected={selected === slot}
                     onSelect={() => setSelected(slot)}
+                    onMoveStart={playback.stop}
                     onMove={pose => onMoveRobot(slot, pose)}
                   />
                 )
@@ -209,6 +270,82 @@ export function StrategyField({
       </div>
     </div>
   );
+}
+
+/** How far a line passes from the middle of the coordinates. */
+function distanceToLine(from: Point, to: Point): number {
+  const line = { x: to.x - from.x, y: to.y - from.y };
+  const length = line.x ** 2 + line.y ** 2;
+  const share = length
+    ? Math.min(1, Math.max(0, -(from.x * line.x + from.y * line.y) / length))
+    : 0;
+  return Math.hypot(from.x + line.x * share, from.y + line.y * share);
+}
+
+const longestOf = (autos: (TeamAuto | null)[]) =>
+  Math.max(0, ...autos.map(auto => (auto ? autoLength(auto) : 0)));
+
+interface AutoPathsProps {
+  config: FieldMapConfig;
+  view: FieldView;
+  size: { width: number; height: number };
+  autos: (TeamAuto | null)[];
+  focusedSlot: number | null;
+  playback: AutoPlayback;
+}
+
+/** Follows the playback by itself, so that the rest of the field isn't drawn with every frame. */
+function AutoPaths({ config, view, size, autos, focusedSlot, playback }: AutoPathsProps) {
+  const { progress } = useAutoPlayback(playback);
+  const longest = longestOf(autos);
+  const shown = SLOTS.flatMap(slot => {
+    const auto = autos[slot];
+    if (!auto || (focusedSlot !== null && focusedSlot !== slot)) return [];
+    return [{ auto, alliance: allianceOf(slot) }];
+  });
+
+  return (
+    <PathCanvas
+      config={config}
+      view={{ ...view, symmetry: config.symmetry }}
+      width={size.width}
+      height={size.height}
+      paths={[
+        ...shown.map(({ auto, alliance }) => ({
+          alliance,
+          waypoints: auto.actions,
+          opacity: progress > 0 ? 0.4 : 1,
+        })),
+        // The part that was already run.
+        ...(progress > 0 ? shown : []).map(({ auto, alliance }) => ({
+          alliance,
+          waypoints: auto.actions,
+          markers: false,
+          progress: ownProgress(progress, autoLength(auto), longest),
+        })),
+      ]}
+    />
+  );
+}
+
+interface PlayingRobotProps extends ComponentProps<typeof StrategyRobot> {
+  autos: (TeamAuto | null)[];
+  symmetry: FieldMapConfig['symmetry'];
+  playback: AutoPlayback;
+}
+
+/** A robot that runs its auto during playback. It keeps facing the same way. */
+function PlayingRobot({ autos, symmetry, playback, ...robot }: PlayingRobotProps) {
+  const { progress } = useAutoPlayback(playback);
+  const auto = autos[robot.slot];
+  const spot =
+    auto && progress > 0
+      ? positionAt(auto.actions, ownProgress(progress, autoLength(auto), longestOf(autos)))
+      : undefined;
+  const pose = spot
+    ? { ...robot.pose, ...toScreen(spot, { alliance: allianceOf(robot.slot), symmetry }) }
+    : robot.pose;
+  return <StrategyRobot {...robot} pose={pose} />;
 }
 
 interface StationProps {

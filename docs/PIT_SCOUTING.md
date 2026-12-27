@@ -43,6 +43,17 @@ It can:
 - **QR codes** share reports without photos, and need no internet.
 - **JSON files** share reports, photos or both.
 
+## Reported autos
+
+`ReportedAutosCard` lets a scout draw the autos a team says it can run. The season places it in its pit questions, and Match Strategy shows and changes the same autos.
+
+They are saved in the report as `gameData.reportedAutos`, by id (`src/core/field-map/reportedAutos.ts`):
+
+- When two reports are combined, the newest version of **each auto** wins, whichever report is newer.
+- A deleted auto leaves a marker without its path, so an older copy on another device can't bring it back.
+- Changes from Match Strategy don't make the report look newer, so they can't replace a scout's newer answers.
+- A report that holds only autos doesn't count as a pit visit. Pit Assignments and the form ignore it.
+
 ## Current data model
 
 The saved pit entry remains generic at the shell layer:

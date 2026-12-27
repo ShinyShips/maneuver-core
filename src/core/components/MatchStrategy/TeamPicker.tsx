@@ -1,6 +1,7 @@
 import { Button } from '@/core/components/ui/button';
 import { Input } from '@/core/components/ui/input';
 import { slotName, SLOTS } from '@/core/lib/matchPlan';
+import { ChevronRight, Route } from 'lucide-react';
 import { useState } from 'react';
 
 interface TeamPickerProps {
@@ -9,10 +10,12 @@ interface TeamPickerProps {
   /** Teams to offer. Any other number can be typed. */
   availableTeams: number[];
   onPick: (team: number | null) => void;
+  /** The team's auto, for a slot that has a team. */
+  auto?: { name: string | null; onOpen: () => void };
 }
 
 /** Puts a team in one slot. Typing part of a number narrows the list. */
-export function TeamPicker({ slot, teams, availableTeams, onPick }: TeamPickerProps) {
+export function TeamPicker({ slot, teams, availableTeams, onPick, auto }: TeamPickerProps) {
   const [text, setText] = useState('');
   const typed = Number(text);
   const current = teams[slot];
@@ -50,13 +53,29 @@ export function TeamPicker({ slot, teams, availableTeams, onPick }: TeamPickerPr
           </Button>
         )}
       </div>
+      {current && auto && (
+        <Button
+          type="button"
+          variant="outline"
+          className="h-11 justify-start"
+          onClick={auto.onOpen}
+        >
+          <Route />
+          Auto
+          <span className="ml-auto truncate font-normal text-muted-foreground">
+            {auto.name ?? 'None picked'}
+          </span>
+          <ChevronRight />
+        </Button>
+      )}
       <Input
-        autoFocus
+        // A filled slot is usually opened for its auto, so don't bring up the keyboard.
+        autoFocus={!current}
         inputMode="numeric"
         autoComplete="off"
         enterKeyHint="done"
         aria-label={`Team for ${slotName(slot)}`}
-        placeholder="Type a team number"
+        placeholder={current ? 'Change team' : 'Type a team number'}
         value={text}
         onChange={event => setText(event.target.value.replace(/\D/g, '').slice(0, 5))}
       />

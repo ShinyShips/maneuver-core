@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/core/components/ui/c
 import { Badge } from "@/core/components/ui/badge";
 import { ScrollArea } from "@/core/components/ui/scroll-area";
 import { loadPitScoutingByTeamAndEvent, loadPitScoutingByTeam } from "@/core/db/database";
+import { isPitVisit } from "@/core/lib/pitReportMerge";
 import type { PitScoutingEntryBase } from "@/types/database";
 import { Skeleton } from "@/core/components/ui/skeleton";
 
@@ -31,7 +32,7 @@ export function PitDataDisplay({ teamNumber, selectedEvent }: PitDataDisplayProp
                 } else {
                     // If no event selected or "all", get the most recent one for the team across events
                     const entries = await loadPitScoutingByTeam(teamNum);
-                    data = entries.sort((a, b) => b.timestamp - a.timestamp)[0];
+                    data = entries.filter(isPitVisit).sort((a, b) => b.timestamp - a.timestamp)[0];
                 }
 
                 if (isMounted) {
@@ -157,7 +158,7 @@ export function PitDataDisplay({ teamNumber, selectedEvent }: PitDataDisplayProp
                             <ScrollArea className="h-[200px] w-full rounded-md border p-4 bg-muted/10">
                                 {entry.gameData && Object.keys(entry.gameData).length > 0 ? (
                                     <div className="space-y-2">
-                                        {Object.entries(entry.gameData).map(([key, value]) => (
+                                        {Object.entries(entry.gameData).filter(([key]) => key !== 'reportedAutos').map(([key, value]) => (
                                             <div key={key} className="flex justify-between items-center py-1 border-b border-border/50 last:border-0">
                                                 <span className="text-sm font-medium capitalize">{key.replace(/([A-Z])/g, ' $1').trim()}</span>
                                                 <Badge variant="secondary" className="font-mono">

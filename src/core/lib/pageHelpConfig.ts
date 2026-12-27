@@ -114,9 +114,10 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
       "2. Compare the alliances' points at the top. Open Teams for every team's stats, and use the menu in the middle to choose where the numbers come from.",
       "3. Draw on the field. Each phase keeps its own drawing and robot positions.",
       "4. Drag a robot to move it. Tap it, then drag its white handle, to turn it. The thick side is the front.",
-      "5. Your plan stays on this device until you clear it. Clear All keeps the teams and match number.",
-      "6. Save All downloads one image with every phase.",
-      "The bar on a team shows how many matches were scouted. It is dashed when there are fewer than 3, so the averages may be unreliable."
+      "5. Tap a team, then Auto, to pick what it runs. Press Play to run every picked auto together. Tap a path to show only that one.",
+      "6. Your plan stays on this device until you clear it. Clear All keeps the teams and match number.",
+      "7. Save All downloads one image with every phase.",
+      "The path icon on a team means its auto is picked. The bar shows how many matches were scouted. It is dashed when there are fewer than 3, so the averages may be unreliable."
     ]
   },
   "/pick-list": {

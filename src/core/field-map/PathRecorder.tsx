@@ -48,6 +48,8 @@ export interface PathRecorderProps {
   proceedLabel?: string;
   /** Replaces the title, such as with a name field. */
   headerSlot?: ReactNode;
+  /** Always use the whole screen, over whatever page opened the recorder. */
+  fillsScreen?: boolean;
   /** Extra buttons, such as Save and Cancel. */
   actionSlot?: ReactNode;
 }
@@ -74,6 +76,7 @@ export function PathRecorder({
   onProceed,
   proceedLabel = phase === 'auto' ? 'Teleop' : 'Endgame',
   headerSlot,
+  fillsScreen = false,
   actionSlot,
 }: PathRecorderProps) {
   const isMatch = mode === 'match';
@@ -91,7 +94,7 @@ export function PathRecorder({
   const [isLogOpen, setIsLogOpen] = useState(false);
   const [aspectRatio, setAspectRatio] = useState(2);
   // Small screens need all the room they have.
-  const isFullscreen = fullscreenChoice ?? (isMatch && isMobile);
+  const isFullscreen = fillsScreen || (fullscreenChoice ?? (isMatch && isMobile));
 
   const containerRef = useRef<HTMLDivElement>(null);
   const field = useFieldSize(containerRef, aspectRatio, isFullscreen);
@@ -260,7 +263,7 @@ export function PathRecorder({
         onRotate={toggleRotated}
         onOpenLog={isMatch ? () => setIsLogOpen(true) : undefined}
         isFullscreen={isFullscreen}
-        onFullscreenToggle={() => setFullscreenChoice(!isFullscreen)}
+        onFullscreenToggle={fillsScreen ? undefined : () => setFullscreenChoice(!isFullscreen)}
         onBack={isMatch ? onBack : undefined}
         onProceed={isMatch ? onProceed : undefined}
         proceedLabel={secondsLeft ? `${proceedLabel} (${secondsLeft}s)` : proceedLabel}

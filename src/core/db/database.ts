@@ -10,7 +10,8 @@
  */
 
 import Dexie, { type Table } from 'dexie';
-import { mergePitReports } from '@/core/lib/pitReportMerge';
+import { withReportedAuto, type ReportedAuto } from '@/core/field-map/reportedAutos';
+import { combineReportedAutos, mergePitReports } from '@/core/lib/pitReportMerge';
 import type { PitReportLocalChange, RemovePitReportOptions } from '@/core/sync/pitReportSyncPort';
 import type { Rescout, RescoutEvidence } from '@/core/sync/remoteSyncDocumentStatus';
 import type {
@@ -640,7 +641,16 @@ export const savePitScoutingEntry = (
     const report =
       existing && !isEdit
         ? mergePitReports(existing, entry)
-        : { ...entry, id: existing?.id ?? entry.id, eventKey: existing?.eventKey ?? entry.eventKey };
+        : {
+            ...entry,
+            id: existing?.id ?? entry.id,
+            eventKey: existing?.eventKey ?? entry.eventKey,
+            // Match Strategy may have changed an auto while the form was open.
+            gameData: {
+              ...entry.gameData,
+              ...combineReportedAutos(existing?.gameData, entry.gameData),
+            },
+          };
 
     // The ids say which shared photo this is, so they only stay with the same photo.
     delete report.robotPhotoId;
@@ -653,6 +663,37 @@ export const savePitScoutingEntry = (
     await pitDB.pitScoutingData.bulkDelete(duplicates.map(duplicate => duplicate.id));
     await pitDB.pitScoutingData.put(report);
     return { operation: 'upsert', report, isEdit, rescout } as const;
+  });
+  await notifyPitReportListeners(change);
+});
+
+/**
+ * Adds, changes or deletes one reported auto, in the team's pit report for this event. The report
+ * keeps its date, because nobody looked at its other answers again.
+ */
+export const saveReportedAuto = (
+  { teamNumber, eventKey, scoutName }: Pick<PitScoutingEntryBase, 'teamNumber' | 'eventKey' | 'scoutName'>,
+  auto: ReportedAuto
+): Promise<void> => serializePitReportChange(async () => {
+  const change = await pitDB.transaction('rw', pitDB.pitScoutingData, async () => {
+    const [current, ...duplicates] = await findPitReports(teamNumber, eventKey);
+    const existing = duplicates.reduce<PitScoutingEntryBase | undefined>(
+      (combined, report) => combined && mergePitReports(combined, report),
+      current
+    );
+    const report: PitScoutingEntryBase = {
+      ...(existing ?? {
+        id: `pit-${teamNumber}-${eventKey}-${crypto.randomUUID()}`,
+        teamNumber,
+        eventKey,
+        scoutName,
+        timestamp: Date.now(),
+      }),
+      gameData: withReportedAuto(existing?.gameData ?? {}, auto),
+    };
+    await pitDB.pitScoutingData.bulkDelete(duplicates.map(duplicate => duplicate.id));
+    await pitDB.pitScoutingData.put(report);
+    return { operation: 'upsert', report, isEdit: existing !== undefined } as const;
   });
   await notifyPitReportListeners(change);
 });

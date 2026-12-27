@@ -40,9 +40,10 @@ export function StrategyTools(props: StrategyToolsProps) {
   return (
     <div
       role="toolbar"
+      data-column={props.isRow ? undefined : ''}
       aria-label="Drawing tools"
       className={cn(
-        'flex gap-0.5 overflow-auto rounded-xl border bg-card p-1 sm:gap-1',
+        'group @container flex gap-0.5 overflow-auto rounded-xl border bg-card p-1 sm:gap-1',
         props.isRow ? 'w-full' : 'max-h-full w-20 flex-col'
       )}
     >
@@ -159,7 +160,8 @@ const Tool = forwardRef<HTMLButtonElement, ToolProps>(
       )}
     >
       {children}
-      <span aria-hidden className="hidden whitespace-nowrap md:block">
+      {/* In a row that is too narrow for words, the icons are enough. */}
+      <span aria-hidden className="hidden whitespace-nowrap @xl:block md:group-data-column:block">
         {label}
       </span>
     </button>

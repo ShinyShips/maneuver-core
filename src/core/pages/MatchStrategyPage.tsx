@@ -1,31 +1,41 @@
+import { AutoPicker } from '@/core/components/MatchStrategy/AutoPicker';
 import { ComparisonBar } from '@/core/components/MatchStrategy/ComparisonBar';
 import { FieldWorkspace } from '@/core/components/MatchStrategy/FieldWorkspace';
+import { PlaybackControls } from '@/core/components/MatchStrategy/PlaybackControls';
 import { ShortcutList } from '@/core/components/MatchStrategy/ShortcutList';
 import { StatSourceSwitch } from '@/core/components/MatchStrategy/StatSourceSwitch';
 import { StrategyField } from '@/core/components/MatchStrategy/StrategyField';
 import { StrategyTools } from '@/core/components/MatchStrategy/StrategyTools';
 import { TeamsView } from '@/core/components/MatchStrategy/TeamsView';
+import { ReportedAutoRecorder } from '@/core/components/ReportedAutoRecorder';
 import { Tabs, TabsList, TabsTrigger } from '@/core/components/animate-ui/radix/tabs';
 import { Button } from '@/core/components/ui/button';
 import { GenericSelector } from '@/core/components/ui/generic-selector';
 import { Input } from '@/core/components/ui/input';
+import { saveReportedAuto } from '@/core/db/database';
+import { deletedAuto, type ReportedAuto } from '@/core/field-map/reportedAutos';
 import { useFieldOrientation } from '@/core/hooks/useFieldOrientation';
 import { useMatchStrategy } from '@/core/hooks/useMatchStrategy';
 import { useMediaQuery } from '@/core/hooks/useMediaQuery';
 import { useStatSources } from '@/core/hooks/useStatSources';
+import { createAutoPlayback } from '@/core/lib/autoPlayback';
 import { PEN_SIZES } from '@/core/lib/drawingColors';
 import { isTyping } from '@/core/lib/isTyping';
 import {
   DEFAULT_LAYOUT,
   PHASE_LABELS,
+  pickedAuto,
+  poseIn,
   STRATEGY_PHASES,
   type StrategyPhase,
 } from '@/core/lib/matchPlan';
 import { createStrategyImage, downloadBlob } from '@/core/lib/strategyImage';
+import { autoEnds, autoLength, type TeamAuto } from '@/core/lib/teamAutos';
 import { readTeamNumbers } from '@/core/lib/strategyStats';
 import { cn } from '@/core/lib/utils';
 import { STAT_SOURCES, type StatSource } from '@/core/types/match-strategy';
 import fieldImage from '@/game-template/assets/field.png';
+import { fieldMapConfig } from '@/game-template/field-map-config';
 import { matchStrategyConfig } from '@/game-template/match-strategy-config';
 import { Download, Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -38,8 +48,15 @@ type View = 'field' | 'teams';
 /** Compare the alliances, and work out a plan on the field before a match. */
 const MatchStrategyPage = () => {
   const strategy = useMatchStrategy();
-  const { plan, scouted } = strategy;
-  const [phase, setPhase] = useState<StrategyPhase>('autonomous');
+  const { plan, scouted, pickedAutos } = strategy;
+  const [phase, setPhaseOnly] = useState<StrategyPhase>('autonomous');
+  const [playback] = useState(createAutoPlayback);
+  /** The auto being drawn, and the slot to pick it for. */
+  const [recording, setRecording] = useState<{
+    slot: number;
+    team: number;
+    auto?: TeamAuto;
+  } | null>(null);
   const [view, setView] = useState<View>('field');
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isErasing, setIsErasing] = useState(false);
@@ -68,6 +85,85 @@ const MatchStrategyPage = () => {
     id => matchStrategyConfig.sources[id]
   );
 
+  const longestAuto = Math.max(0, ...pickedAutos.map(auto => (auto ? autoLength(auto) : 0)));
+  useEffect(() => playback.stop, [playback]);
+  const setPhase = (next: StrategyPhase) => {
+    playback.stop();
+    setPhaseOnly(next);
+  };
+
+  const pickAuto = (slot: number, auto: Pick<TeamAuto, 'team' | 'source' | 'id'> | null) => {
+    setPhase('autonomous');
+    strategy.pickAuto(slot, auto && { team: auto.team, source: auto.source, id: auto.id });
+  };
+
+  const saveAuto = async (team: number, eventKey: string, auto: ReportedAuto) => {
+    try {
+      await saveReportedAuto(
+        {
+          teamNumber: team,
+          eventKey,
+          scoutName: localStorage.getItem('currentScout') || 'Match Strategy',
+        },
+        auto
+      );
+      return true;
+    } catch (error) {
+      console.error('Error saving the reported auto:', error);
+      toast.error("The auto couldn't be saved. Try again.");
+      return false;
+    }
+  };
+  const deleteAuto = async ({ id, name, actions, team, eventKey, timestamp }: TeamAuto) => {
+    const auto: ReportedAuto = { id, name, actions, updatedAt: timestamp };
+    if (!(await saveAuto(team, eventKey, deletedAuto(auto)))) return;
+    toast.success(`${name} deleted`, {
+      action: {
+        label: 'Undo',
+        onClick: () => void saveAuto(team, eventKey, { ...auto, updatedAt: Date.now() }),
+      },
+    });
+  };
+
+  const renderAutos = (
+    slot: number,
+    { onBack, onClose }: { onBack: () => void; onClose: () => void }
+  ) => {
+    const team = plan.teams[slot];
+    if (!team) return null;
+    const auto = pickedAutos[slot];
+    const record = (existing?: TeamAuto) => {
+      onClose();
+      setRecording({ slot, team, auto: existing });
+    };
+    return (
+      <AutoPicker
+        slot={slot}
+        team={team}
+        autos={strategy.autos.filter(known => known.team === team)}
+        picked={auto ? pickedAuto(plan, slot) : null}
+        robot={poseIn(
+          plan.phases,
+          'autonomous',
+          slot,
+          layout,
+          auto && autoEnds(auto, slot, fieldMapConfig.symmetry)
+        )}
+        eventKey={strategy.selectedEvent}
+        config={fieldMapConfig}
+        onPick={next => {
+          pickAuto(slot, next);
+          // The list would cover the field on a phone.
+          if (isNarrow) onClose();
+        }}
+        onAdd={strategy.selectedEvent ? () => record() : undefined}
+        onEdit={record}
+        onDelete={known => void deleteAuto(known)}
+        onBack={onBack}
+      />
+    );
+  };
+
   const clearDrawing = () => {
     if (plan.phases[phase].drawing === null) return;
     const goBack = strategy.clearDrawing(phase);
@@ -76,6 +172,7 @@ const MatchStrategyPage = () => {
     });
   };
   const clearAll = () => {
+    playback.stop();
     const goBack = strategy.clearAll();
     toast.success('Every phase cleared', { action: { label: 'Undo', onClick: goBack } });
   };
@@ -89,6 +186,8 @@ const MatchStrategyPage = () => {
         phases: only ? [only] : STRATEGY_PHASES,
         fieldImage,
         layout,
+        config: fieldMapConfig,
+        autos: pickedAutos,
       });
       const match = plan.matchNumber.trim().replace(/[^\w-]+/g, '-');
       const date = new Date().toLocaleDateString('en-CA');
@@ -110,7 +209,7 @@ const MatchStrategyPage = () => {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       // A robot, a menu or a text box may have used the key already.
-      if (event.defaultPrevented || event.altKey || isTyping(event.target)) return;
+      if (recording || event.defaultPrevented || event.altKey || isTyping(event.target)) return;
       if (event.target instanceof Element && event.target.closest('[role=dialog], [role=menu]'))
         return;
       const key = event.key.toLowerCase();
@@ -194,6 +293,9 @@ const MatchStrategyPage = () => {
       pen={{ color, width: isErasing ? penWidth * 4 : penWidth, erase: isErasing }}
       isRotated={isRotated}
       isUpright={isUpright}
+      config={fieldMapConfig}
+      autos={pickedAutos}
+      playback={playback}
       onDraw={drawing => strategy.setDrawing(phase, drawing)}
       onMoveRobot={(slot, pose) => strategy.moveRobot(phase, slot, pose)}
     />
@@ -216,8 +318,31 @@ const MatchStrategyPage = () => {
       phase={phase}
       availableTeams={strategy.availableTeams}
       alliances={strategy.alliances}
+      autoNames={pickedAutos.map(auto => auto?.name ?? null)}
+      isRotated={isRotated}
+      renderAutos={renderAutos}
       onTeamChange={strategy.changeTeam}
       onAllianceChange={strategy.applyAlliance}
+    />
+  );
+
+  const recorder = recording && (
+    <ReportedAutoRecorder
+      auto={recording.auto}
+      defaultName={`Auto ${
+        strategy.autos.filter(
+          ({ team, source: from }) => team === recording.team && from === 'reported'
+        ).length + 1
+      }`}
+      onCancel={() => setRecording(null)}
+      onSave={async auto => {
+        const { slot, team, auto: existing } = recording;
+        const eventKey = existing?.eventKey || strategy.selectedEvent;
+        if (!(await saveAuto(team, eventKey, auto))) return;
+        setRecording(null);
+        pickAuto(slot, { team, source: 'reported', id: auto.id });
+        toast.success(`${auto.name} saved`);
+      }}
     />
   );
 
@@ -236,9 +361,18 @@ const MatchStrategyPage = () => {
           isUpright={isUpright}
           phaseTabs={phaseTabs}
           stats={{ menu: statsMenu, bar: comparisonBar }}
+          playback={
+            phase === 'autonomous' &&
+            longestAuto > 0 && (
+              <div className="flex w-44">
+                <PlaybackControls playback={playback} length={longestAuto} />
+              </div>
+            )
+          }
           tools={tools}
           field={field}
         />
+        {recorder}
       </div>,
       document.body
     );
@@ -304,8 +438,13 @@ const MatchStrategyPage = () => {
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+      <div className="flex shrink-0 items-center gap-1 max-sm:flex-wrap sm:gap-2">
         {phaseTabs}
+        {phase === 'autonomous' && view === 'field' && (
+          <div className="flex min-w-0 flex-1 max-sm:order-last max-sm:basis-full">
+            <PlaybackControls playback={playback} length={longestAuto} />
+          </div>
+        )}
         <Tabs
           value={view}
           onValueChange={value => setView(value as View)}
@@ -353,6 +492,7 @@ const MatchStrategyPage = () => {
           </p>
         )}
       </div>
+      {recorder}
     </div>
   );
 };

@@ -44,7 +44,7 @@ describe('match plan', () => {
     act(() => result.current.moveRobot('autonomous', 0, pose));
     act(() => result.current.setDrawing('teleop', image('b')));
     act(() => result.current.undo('autonomous'));
-    expect(result.current.plan.phases.autonomous).toEqual({ drawing: image('a'), poses: {} });
+    expect(result.current.plan.phases.autonomous).toMatchObject({ drawing: image('a'), poses: {} });
     expect(result.current.plan.phases.teleop.drawing).toBe(image('b'));
     act(() => result.current.undo('autonomous'));
     expect(result.current.plan.phases.autonomous.drawing).toBeNull();

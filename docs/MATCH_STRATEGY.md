@@ -10,6 +10,8 @@ The Match Strategy page helps a team **compare the alliances** and **explain a p
 | List of teams for one slot | `TeamPicker.tsx` |
 | Field, drawing and robots | `StrategyField.tsx`, `StrategyRobot.tsx` |
 | Drawing tools | `StrategyTools.tsx` |
+| One team's autos | `AutoPicker.tsx` |
+| Play and its slider | `PlaybackControls.tsx` |
 | Six team cards | `TeamsView.tsx` |
 
 `src/core/pages/MatchStrategyPage.tsx` puts them together. **Field** and **Teams** swap in the same spot, so nothing scrolls on a tablet or laptop. Phones scroll.
@@ -24,13 +26,13 @@ There is one plan. `useMatchPlan()` keeps it on the device and handles undo, and
 
 | `localStorage` key | Holds |
 |---|---|
-| `matchPlan` | Match number, teams, and robots that were moved |
+| `matchPlan` | Match number, teams, robots that were moved, and picked autos |
 | `fieldStrategy_autonomous`, `fieldStrategy_teleop`, `fieldStrategy_endgame` | Each phase's drawing, as a PNG |
 
 - Drawings are always saved with Blue on the left, 1600 px wide. Turning the field only changes how it is shown.
 - The strips at the ends of the field show which team is in which player station. They stay put when robots move, and Save All includes them.
 - A phase starts with the robots where the phase before it left them.
-- Undo covers drawing and robot moves, phase by phase, until the page closes.
+- Undo covers drawing, robot moves and picked autos, phase by phase, until the page closes.
 - Clear All keeps the teams and the match number.
 - Save All makes one image of all three phases (`src/core/lib/strategyImage.ts`).
 
@@ -39,6 +41,22 @@ There is one plan. `useMatchPlan()` keeps it on the device and handles undo, and
 `useMatchStrategy()` adds what the device knows about the event to the plan. A match is looked up **only when someone types its number**, first in the saved schedule and then in scouted matches. A reload never replaces teams that were picked by hand.
 
 The list offers scouted teams and teams from the schedule. Any other number can be typed.
+
+## Autos
+
+Tap a team, then **Auto**. The page never picks one by itself.
+
+| Tab | Comes from |
+|---|---|
+| **Scouted** | Matches where auto was recorded on the [field map](FIELD_MAP.md). Seasons that scout auto with buttons have none |
+| **Reported** | What the team said it runs. Add, change and delete them here or in [Pit Scouting](PIT_SCOUTING.md) |
+
+- Autos are grouped by where they start, with the start nearest to the robot first and the newest auto first in each group. Autos from other events say which one.
+- The plan keeps which auto was picked, not a copy of it, so a changed auto shows its new path. Changing the team drops the pick.
+- A robot starts Autonomous where its auto starts and Teleop where it ends, unless someone moves it.
+- Tapping a path shows only that one. The next tap shows them all again.
+- Play runs every picked auto together, all at the same speed. Real times aren't used, so no clock is shown. Moving a robot or changing the phase stops it.
+- Paths are saved from Blue's side. `src/core/lib/teamAutos.ts` turns them around for Red.
 
 ## Stat sources
 

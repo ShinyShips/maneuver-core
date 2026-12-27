@@ -16,6 +16,8 @@ export interface DrawPathOptions {
   /** Draw only the first part of the path, from 0 to 1. */
   progress?: number;
   markers?: boolean;
+  /** From 0 to 1. Solid if missing. */
+  opacity?: number;
 }
 
 export const colorOf = (config: Pick<FieldMapConfig, 'actions'>, type: string): string =>
@@ -33,6 +35,7 @@ export function drawPath(
     connected = true,
     progress,
     markers = true,
+    opacity = 1,
   }: DrawPathOptions
 ): void {
   const scale = width / 1000;
@@ -44,6 +47,7 @@ export function drawPath(
   const lineWidth = Math.max(2, 4 * scale);
 
   ctx.save();
+  ctx.globalAlpha = opacity;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   for (const { points, drawnFor } of progress === undefined

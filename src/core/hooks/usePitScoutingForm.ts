@@ -7,6 +7,7 @@ import {
 } from "@/core/db/database";
 import { captureRescout } from "@/core/sync/remoteSyncDocumentStatus";
 import { getPitReportDocumentId } from "@/core/sync/pitReportDocuments";
+import { isPitVisit } from "@/core/lib/pitReportMerge";
 import { toast } from "sonner";
 
 interface PitScoutingFormState {
@@ -97,12 +98,14 @@ export function usePitScoutingForm(): UsePitScoutingFormReturn {
         formState.eventKey
       );
 
-      if (existing) {
+      if (existing && isPitVisit(existing)) {
         applyLoadedEntry(existing, true);
         toast.success("Loaded existing pit scouting data for this team");
       } else {
         const priorEntries = await loadPitScoutingByTeam(formState.teamNumber);
-        const latestPreviousEntry = priorEntries.sort((a, b) => b.timestamp - a.timestamp)[0];
+        const latestPreviousEntry = priorEntries
+          .filter(isPitVisit)
+          .sort((a, b) => b.timestamp - a.timestamp)[0];
 
         if (latestPreviousEntry) {
           applyLoadedEntry(latestPreviousEntry, false);

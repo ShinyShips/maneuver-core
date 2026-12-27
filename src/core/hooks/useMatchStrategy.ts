@@ -1,9 +1,14 @@
-import { loadScoutingEntriesByMatch } from '@/core/db/database';
+import {
+  loadAllPitScoutingEntries,
+  loadScoutingEntriesByMatch,
+  subscribePitReportChanges,
+} from '@/core/db/database';
 import { useAllTeamStats } from '@/core/hooks/useAllTeamStats';
 import { useMatchPlan } from '@/core/hooks/useMatchPlan';
 import type { Alliance } from '@/core/lib/allianceTypes';
-import { SLOTS } from '@/core/lib/matchPlan';
+import { pickedAuto, SLOTS } from '@/core/lib/matchPlan';
 import { loadScoutingData } from '@/core/lib/scoutingDataUtils';
+import { collectTeamAutos, type TeamAuto } from '@/core/lib/teamAutos';
 import type { TeamStats } from '@/core/types/team-stats';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -79,13 +84,18 @@ export const useMatchStrategy = () => {
   const [availableEvents, setAvailableEvents] = useState<string[]>([]);
   const [availableTeams, setAvailableTeams] = useState<number[]>([]);
   const [alliances, setAlliances] = useState<Alliance[]>([]);
+  const [autos, setAutos] = useState<TeamAuto[]>([]);
   const [lookup, setLookup] = useState<MatchLookup>('idle');
   const { teamStats } = useAllTeamStats(selectedEvent || undefined);
 
   const loadEventData = useCallback(async () => {
     setAlliances(loadAlliances());
     try {
-      const entries = await loadScoutingData();
+      const [entries, pitReports] = await Promise.all([
+        loadScoutingData(),
+        loadAllPitScoutingEntries(),
+      ]);
+      setAutos(collectTeamAutos(entries, pitReports));
       const events = [
         ...new Set([...entries.map(({ eventKey }) => (eventKey ?? '').trim()), currentEvent()]),
       ]
@@ -120,7 +130,9 @@ export const useMatchStrategy = () => {
     window.addEventListener('storage', refresh);
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
+    const unsubscribe = subscribePitReportChanges(() => void loadEventData());
     return () => {
+      unsubscribe();
       window.removeEventListener('storage', refresh);
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
@@ -189,8 +201,22 @@ export const useMatchStrategy = () => {
     [plan.teams, teamStats]
   );
 
+  /** By slot. Null if none is picked, or if this device doesn't have it any more. */
+  const pickedAutos = useMemo(
+    () =>
+      SLOTS.map(slot => {
+        const pick = pickedAuto(plan, slot);
+        return (
+          (pick && autos.find(({ source, id }) => source === pick.source && id === pick.id)) ?? null
+        );
+      }),
+    [plan, autos]
+  );
+
   return {
     ...matchPlan,
+    autos,
+    pickedAutos,
     selectedEvent,
     setSelectedEvent,
     availableEvents,

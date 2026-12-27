@@ -6,7 +6,7 @@ import { Alert, AlertDescription } from "@/core/components/ui/alert";
 import { useScoutManagement } from '@/core/hooks/useScoutManagement';
 import { getAllStoredEventTeams } from '@/core/lib/tbaUtils';
 import { getStoredNexusTeams, getStoredPitAddresses, getStoredPitData } from '@/core/lib/nexusUtils';
-import { loadPitScoutingEntry } from '@/core/lib/pitScoutingUtils';
+import { loadPitVisit } from '@/core/lib/pitScoutingUtils';
 import { ScoutManagementSection } from '@/core/components/pit-assignments/ScoutManagementSection';
 import { TeamDisplaySection } from '@/core/components/pit-assignments/TeamDisplaySection';
 import { AssignmentResults } from '@/core/components/pit-assignments/AssignmentResults';
@@ -149,7 +149,7 @@ const PitAssignmentsPage: React.FC = () => {
 
       for (const teamNumber of currentTeams) {
         try {
-          const pitData = await loadPitScoutingEntry(teamNumber, eventName);
+          const pitData = await loadPitVisit(teamNumber, eventName);
           if (pitData) {
             teamsWithPitData.push(teamNumber);
           }
@@ -185,7 +185,7 @@ const PitAssignmentsPage: React.FC = () => {
       const updatedAssignments = await Promise.all(
         assignments.map(async (assignment) => {
           try {
-            const pitData = await loadPitScoutingEntry(assignment.teamNumber, eventName);
+            const pitData = await loadPitVisit(assignment.teamNumber, eventName);
             const shouldBeCompleted = !!pitData;
 
             if (assignment.completed !== shouldBeCompleted) {
@@ -234,7 +234,7 @@ const PitAssignmentsPage: React.FC = () => {
       const updatedAssignments = await Promise.all(
         assignments.map(async (assignment) => {
           try {
-            const pitData = await loadPitScoutingEntry(assignment.teamNumber, eventName);
+            const pitData = await loadPitVisit(assignment.teamNumber, eventName);
             const shouldBeCompleted = !!pitData;
 
             if (assignment.completed !== shouldBeCompleted) {
@@ -278,7 +278,7 @@ const PitAssignmentsPage: React.FC = () => {
       const updatedAssignments = await Promise.all(
         newAssignments.map(async (assignment) => {
           try {
-            const pitData = await loadPitScoutingEntry(assignment.teamNumber, eventName);
+            const pitData = await loadPitVisit(assignment.teamNumber, eventName);
             if (pitData) {
               return { ...assignment, completed: true };
             }
@@ -304,7 +304,7 @@ const PitAssignmentsPage: React.FC = () => {
     let completed = false;
     if (selectedEvent) {
       try {
-        const pitData = await loadPitScoutingEntry(teamNumber, selectedEvent);
+        const pitData = await loadPitVisit(teamNumber, selectedEvent);
         completed = !!pitData;
       } catch (error) {
         console.warn(`Error checking pit data for team ${teamNumber}:`, error);

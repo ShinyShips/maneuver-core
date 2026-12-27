@@ -4,7 +4,7 @@ import { drawPath, type DrawPathOptions } from './drawPath';
 
 export interface CanvasPath extends Pick<
   DrawPathOptions,
-  'waypoints' | 'connected' | 'progress' | 'markers'
+  'waypoints' | 'connected' | 'progress' | 'markers' | 'opacity'
 > {
   alliance: 'red' | 'blue';
 }

@@ -3,6 +3,7 @@ import {
   loadMatchPlan,
   saveMatchPlan,
   STRATEGY_PHASES,
+  type AutoPick,
   type MatchPlan,
   type PhasePlan,
   type RobotPose,
@@ -39,6 +40,23 @@ export function useMatchPlan() {
     }));
   };
 
+  /** A picked auto goes when its slot gets another team, so it can't show under the wrong one. */
+  const changeTeams = (change: (teams: (number | null)[]) => (number | null)[]) =>
+    setPlan(current => {
+      const teams = change(current.teams);
+      const { autonomous } = current.phases;
+      const autos = Object.fromEntries(
+        Object.entries(autonomous.autos).filter(
+          ([slot, pick]) => pick?.team === teams[Number(slot)]
+        )
+      );
+      return {
+        ...current,
+        teams,
+        phases: { ...current.phases, autonomous: { ...autonomous, autos } },
+      };
+    });
+
   /** Puts the drawings and robots back as they were, wherever the plan is now. */
   const restore = (phases: Partial<MatchPlan['phases']>) =>
     setPlan(current => ({ ...current, phases: { ...current.phases, ...phases } }));
@@ -46,12 +64,18 @@ export function useMatchPlan() {
   return {
     plan,
     setMatchNumber: (matchNumber: string) => setPlan(current => ({ ...current, matchNumber })),
-    setTeams: (teams: (number | null)[]) => setPlan(current => ({ ...current, teams })),
+    setTeams: (teams: (number | null)[]) => changeTeams(() => teams),
     setTeam: (slot: number, team: number | null) =>
-      setPlan(current => ({
-        ...current,
-        teams: current.teams.map((existing, index) => (index === slot ? team : existing)),
-      })),
+      changeTeams(teams => teams.map((existing, index) => (index === slot ? team : existing))),
+    /** Moves the robot to where the auto starts. Null for no auto. */
+    pickAuto: (slot: number, pick: AutoPick | null) =>
+      changePhase('autonomous', current => {
+        const autos = { ...current.autos };
+        const poses = { ...current.poses };
+        delete autos[slot];
+        delete poses[slot];
+        return { ...current, poses, autos: pick ? { ...autos, [slot]: pick } : autos };
+      }),
     /** Call when a pen or eraser line is finished. */
     setDrawing: (phase: StrategyPhase, drawing: string) =>
       changePhase(phase, current => ({ ...current, drawing })),
@@ -75,7 +99,7 @@ export function useMatchPlan() {
           phases: { ...current.phases, [phase]: { ...current.phases[phase], drawing } },
         }));
     },
-    /** Clears every phase's drawing and robots. The teams and match stay. Returns a way back. */
+    /** Clears every phase's drawing, robots and autos. The teams and match stay. Returns a way back. */
     clearAll(): () => void {
       const before = plan.phases;
       setHistory(entries =>

@@ -36,6 +36,8 @@ interface StrategyRobotProps {
   fieldRef: RefObject<HTMLElement>;
   isSelected: boolean;
   onSelect: () => void;
+  /** Called when a drag, turn or key press starts to change it. */
+  onMoveStart: () => void;
   /** Called once when a drag or a key press ends. */
   onMove: (pose: RobotPose) => void;
 }
@@ -50,6 +52,7 @@ export function StrategyRobot({
   fieldRef,
   isSelected,
   onSelect,
+  onMoveStart,
   onMove,
 }: StrategyRobotProps) {
   const [draft, setDraft] = useState<RobotPose | null>(null);
@@ -65,6 +68,11 @@ export function StrategyRobot({
   const place = (spot: Point): Point => roundPoint(toField(onScreen(spot), view));
   const center = onScreen(toScreen(shown, view));
   const angle = ((shown.rotation + viewRotation(view)) * Math.PI) / 180;
+
+  const change = (next: RobotPose) => {
+    if (!draft) onMoveStart();
+    setDraft(next);
+  };
 
   const commit = () => {
     if (draft) onMove(draft);
@@ -94,12 +102,12 @@ export function StrategyRobot({
         const spot = { x: (x - offset.x) / field.width, y: (y - offset.y) / field.height };
         const next = { ...shown, ...place(spot) };
         // A finger that rests on the robot hasn't moved it.
-        if (draft || next.x !== pose.x || next.y !== pose.y) setDraft(next);
+        if (draft || next.x !== pose.x || next.y !== pose.y) change(next);
         return;
       }
       const turned = Math.atan2(x - center.x * field.width, center.y * field.height - y);
       const degrees = (turned * 180) / Math.PI - viewRotation(view);
-      setDraft({ ...shown, rotation: normalizeRotation(Math.round(degrees / 5) * 5) });
+      change({ ...shown, rotation: normalizeRotation(Math.round(degrees / 5) * 5) });
     },
     onPointerUp(event: PointerEvent<HTMLElement>) {
       if (drag.current?.id !== event.pointerId) return;
@@ -119,14 +127,14 @@ export function StrategyRobot({
     if (!arrow && !turn) return;
     event.preventDefault();
     if (turn) {
-      setDraft({ ...shown, rotation: normalizeRotation(shown.rotation + turn) });
+      change({ ...shown, rotation: normalizeRotation(shown.rotation + turn) });
     } else if (arrow) {
       const step = field.width * (event.shiftKey ? 0.05 : 0.01);
       const spot = {
         x: center.x + (arrow[0] * step) / field.width,
         y: center.y + (arrow[1] * step) / field.height,
       };
-      setDraft({ ...shown, ...place(spot) });
+      change({ ...shown, ...place(spot) });
     }
   };
 

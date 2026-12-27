@@ -28,11 +28,20 @@ export interface RobotPose extends Point {
   rotation: number;
 }
 
+/** Which auto a robot runs. Only counts while its team is still in that slot. */
+export interface AutoPick {
+  team: number;
+  source: 'scouted' | 'reported';
+  id: string;
+}
+
 export interface PhasePlan {
   /** The drawing as a PNG, always with Blue on the left. Null if nothing is drawn. */
   drawing: string | null;
   /** Only robots that were moved in this phase. */
   poses: Partial<Record<number, RobotPose>>;
+  /** By slot. Only used in Autonomous. */
+  autos: Partial<Record<number, AutoPick>>;
 }
 
 /** The one plan used to explain the next match. It stays until someone clears it. */
@@ -46,7 +55,7 @@ const STORAGE_KEY = 'matchPlan';
 /** Each phase's drawing has its own key, the same one earlier versions used. */
 const drawingKey = (phase: StrategyPhase) => `fieldStrategy_${phase}`;
 
-const emptyPhase = (): PhasePlan => ({ drawing: null, poses: {} });
+const emptyPhase = (): PhasePlan => ({ drawing: null, poses: {}, autos: {} });
 export const emptyPhases = (): MatchPlan['phases'] => ({
   autonomous: emptyPhase(),
   teleop: emptyPhase(),
@@ -76,6 +85,7 @@ export function loadMatchPlan(): MatchPlan {
       const poses = saved?.poses?.[phase];
       if (poses && typeof poses === 'object') plan.phases[phase].poses = poses;
     }
+    if (saved?.autos && typeof saved.autos === 'object') plan.phases.autonomous.autos = saved.autos;
   } catch {
     // Damaged data. The drawings don't depend on it, so keep them.
   }
@@ -85,7 +95,10 @@ export function loadMatchPlan(): MatchPlan {
 /** Throws if the browser's storage is full. */
 export function saveMatchPlan({ matchNumber, teams, phases }: MatchPlan): void {
   const poses = Object.fromEntries(STRATEGY_PHASES.map(phase => [phase, phases[phase].poses]));
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ matchNumber, teams, poses }));
+  localStorage.setItem(
+    STORAGE_KEY,
+    JSON.stringify({ matchNumber, teams, poses, autos: phases.autonomous.autos })
+  );
   for (const phase of STRATEGY_PHASES) {
     const { drawing } = phases[phase];
     const key = drawingKey(phase);
@@ -130,16 +143,35 @@ function startingPose(slot: number, layout: FieldLayout): RobotPose {
     : { x: layout.RED_ALLIANCE_X_POSITION, y, rotation: 270 };
 }
 
-/** Where a robot is. A phase it wasn't moved in starts from the one before. */
+/** The picked auto, unless the slot has another team by now. */
+export const pickedAuto = (plan: MatchPlan, slot: number): AutoPick | null => {
+  const pick = plan.phases.autonomous.autos[slot];
+  return pick && pick.team === plan.teams[slot] ? pick : null;
+};
+
+/** Where a picked auto starts and ends, on a field with Blue on the left. */
+export interface AutoEnds {
+  start: Point;
+  end: Point;
+}
+
+/**
+ * Where a robot is. A phase it wasn't moved in starts from the one before. With an auto, it starts
+ * Autonomous where the auto starts, and Teleop where the auto ends.
+ */
 export function poseIn(
   phases: MatchPlan['phases'],
   phase: StrategyPhase,
   slot: number,
-  layout: FieldLayout
+  layout: FieldLayout,
+  auto?: AutoEnds | null
 ): RobotPose {
+  const { rotation } = startingPose(slot, layout);
   for (let index = STRATEGY_PHASES.indexOf(phase); index >= 0; index -= 1) {
     const pose = phases[STRATEGY_PHASES[index]!].poses[slot];
     if (pose) return pose;
+    if (auto && index === 1) return { ...auto.end, rotation };
+    if (auto && index === 0) return { ...auto.start, rotation };
   }
   return startingPose(slot, layout);
 }

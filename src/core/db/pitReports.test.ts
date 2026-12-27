@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PitScoutingEntryBase } from '@/core/types/pit-scouting';
-import { deletePitScoutingEntry, pitDB, savePitScoutingEntry } from './database';
+import { deletedAuto, readReportedAutos, type ReportedAuto } from '@/core/field-map/reportedAutos';
+import { isPitVisit } from '@/core/lib/pitReportMerge';
+import { deletePitScoutingEntry, pitDB, savePitScoutingEntry, saveReportedAuto } from './database';
 import { createPitReportSyncAdapter } from './pitReportSyncAdapter';
 
 const DOCUMENT_ID = '2026miket:3314';
@@ -94,5 +96,62 @@ describe('the pit report sync adapter', () => {
     expect(await port.takeHeldPhoto(DOCUMENT_ID, 999)).toBeUndefined();
     expect(await port.takeHeldPhoto(DOCUMENT_ID, saved.timestamp)).toBe('photo');
     expect(await port.takeHeldPhoto(DOCUMENT_ID, saved.timestamp)).toBeUndefined();
+  });
+});
+
+describe('reported autos', () => {
+  const auto = (id: string, name: string, updatedAt: number): ReportedAuto => ({
+    id,
+    name,
+    updatedAt,
+    actions: [{ id: 'start', type: 'start', position: { x: 0.4, y: 0.3 }, timestamp: 1 }],
+  });
+  const names = async () =>
+    Object.values(readReportedAutos((await reports())[0]?.gameData)).map(({ name }) => name);
+  const team = { teamNumber: 3314, eventKey: '2026MIKET', scoutName: 'Sam' };
+
+  it('are added without changing whose report it is or how new it is', async () => {
+    await saveReportedAuto(team, auto('a', 'Two piece', 5_000));
+    await saveReportedAuto(team, auto('b', 'Three piece', 5_000));
+    expect(await names()).toEqual(['Two piece', 'Three piece']);
+    expect(await reports()).toMatchObject([
+      { id: 'saved', scoutName: 'Alex', timestamp: 1_000, notes: 'fast', robotPhoto: 'photo' },
+    ]);
+  });
+
+  it('survive a pit form that was open when they were added', async () => {
+    await saveReportedAuto(team, auto('a', 'Two piece', 5_000));
+    // The form still has the report from before.
+    await savePitScoutingEntry(
+      { ...saved, notes: 'slow', timestamp: 6_000 },
+      { editedFrom: saved.timestamp }
+    );
+    expect(await names()).toEqual(['Two piece']);
+    expect(await reports()).toMatchObject([{ notes: 'slow' }]);
+  });
+
+  it('do not make a report count as a visit to the pit', async () => {
+    await pitDB.pitScoutingData.clear();
+    await saveReportedAuto(team, auto('a', 'Two piece', 5_000));
+    expect((await reports()).map(isPitVisit)).toEqual([false]);
+    await savePitScoutingEntry({ ...saved, id: 'visit', gameData: {}, timestamp: 6_000 });
+    expect((await reports()).map(isPitVisit)).toEqual([true]);
+    expect(await names()).toEqual(['Two piece']);
+  });
+
+  it('stay deleted when an older copy comes back', async () => {
+    const old = auto('a', 'Two piece', 5_000);
+    await saveReportedAuto(team, old);
+    await saveReportedAuto(team, deletedAuto(old));
+    await savePitScoutingEntry({
+      ...saved,
+      id: 'other',
+      timestamp: 9_000,
+      gameData: { reportedAutos: { a: old } },
+    });
+    expect(readReportedAutos((await reports())[0]?.gameData).a).toMatchObject({
+      deleted: true,
+      actions: [],
+    });
   });
 });

@@ -1,3 +1,5 @@
+import { drawPath } from '@/core/field-map/drawPath';
+import type { FieldMapConfig } from '@/core/field-map/types';
 import {
   allianceOf,
   PHASE_LABELS,
@@ -9,6 +11,7 @@ import {
   type MatchPlan,
   type StrategyPhase,
 } from './matchPlan';
+import { autoEnds, type TeamAuto } from './teamAutos';
 
 /** Drawings are kept at this width, whatever the size of the screen they were made on. */
 export const DRAWING_WIDTH = 1600;
@@ -34,6 +37,9 @@ interface ExportOptions {
   phases?: readonly StrategyPhase[];
   fieldImage: string;
   layout: FieldLayout;
+  config: FieldMapConfig;
+  /** By slot. */
+  autos: (TeamAuto | null)[];
 }
 
 /** One image with the field, drawing and robots of each phase, always with Blue on the left. */
@@ -42,6 +48,8 @@ export async function createStrategyImage({
   phases = STRATEGY_PHASES,
   fieldImage,
   layout,
+  config,
+  autos,
 }: ExportOptions): Promise<Blob> {
   const field = await loadImage(fieldImage);
   // A drawing that can't be read leaves its phase without one, instead of stopping the export.
@@ -98,6 +106,17 @@ export async function createStrategyImage({
     ctx.drawImage(field, end, top, width, height);
     const drawing = drawings[index];
     if (drawing) ctx.drawImage(drawing, end, top, width, height);
+    if (phase === 'autonomous') {
+      ctx.save();
+      ctx.translate(end, top);
+      for (const slot of SLOTS) {
+        const auto = autos[slot];
+        if (!auto) continue;
+        const view = { alliance: allianceOf(slot), symmetry: config.symmetry };
+        drawPath(ctx, { waypoints: auto.actions, config, view, width, height });
+      }
+      ctx.restore();
+    }
     for (const slot of SLOTS) {
       const team = plan.teams[slot];
       if (!team) continue;
@@ -110,7 +129,13 @@ export async function createStrategyImage({
       const middle = stationLeft + end / 2;
       write(String((slot % 3) + 1), middle, stationTop + stationHeight * 0.32, 'center', '#ffffff');
       write(String(team), middle, stationTop + stationHeight * 0.68, 'center', '#ffffff', 30);
-      const { x, y, rotation } = poseIn(plan.phases, phase, slot, layout);
+      const { x, y, rotation } = poseIn(
+        plan.phases,
+        phase,
+        slot,
+        layout,
+        autos[slot] && autoEnds(autos[slot], slot, config.symmetry)
+      );
       drawRobot(ctx, end + x * width, top + y * height, rotation, allianceOf(slot), String(team));
     }
   });

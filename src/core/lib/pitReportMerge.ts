@@ -1,3 +1,4 @@
+import { mergeReportedAutos, readReportedAutos } from '../field-map/reportedAutos';
 import type { PitScoutingEntryBase } from '@/core/types/pit-scouting';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -20,6 +21,29 @@ function mergeGameData(older: unknown, newer: unknown): Record<string, unknown> 
   return merged;
 }
 
+/** Reported autos have their own dates, because Match Strategy changes them one at a time. */
+export function combineReportedAutos(
+  older: unknown,
+  newer: unknown
+): { reportedAutos?: ReturnType<typeof mergeReportedAutos> } {
+  const reportedAutos = mergeReportedAutos(readReportedAutos(older), readReportedAutos(newer));
+  return Object.keys(reportedAutos).length ? { reportedAutos } : {};
+}
+
+/**
+ * Whether anyone filled in the report. Match Strategy also makes one to keep a team's autos in, and
+ * that doesn't mean someone visited the pit.
+ */
+export function isPitVisit(report: PitScoutingEntryBase): boolean {
+  const { id, teamNumber, eventKey, scoutName, timestamp, gameData, ...answers } = report;
+  void [id, teamNumber, eventKey, scoutName, timestamp];
+  const { reportedAutos, ...gameAnswers } = isRecord(gameData) ? gameData : {};
+  if (reportedAutos === undefined) return true;
+  return [...Object.values(answers), ...Object.values(gameAnswers)].some(
+    answer => answer !== undefined && answer !== ''
+  );
+}
+
 /**
  * Combines two reports about the same team at the same event. The newer one wins, and the older
  * one fills in anything it is missing. `incoming` wins a tie. The result keeps the identity of
@@ -36,7 +60,10 @@ export function mergePitReports<T extends Omit<PitScoutingEntryBase, 'robotPhoto
     ...withoutMissing(newer),
     id: existing.id,
     eventKey: existing.eventKey,
-    gameData: mergeGameData(older.gameData, newer.gameData),
+    gameData: {
+      ...mergeGameData(older.gameData, newer.gameData),
+      ...combineReportedAutos(older.gameData, newer.gameData),
+    },
   } as T & Partial<PitScoutingEntryBase>;
 
   // A photo and its ids describe each other, so they always come from the same report.

@@ -5,10 +5,10 @@ const GAP = 8;
 const TOOL_COLUMN = 80;
 const TOOL_ROW = 54;
 const PHASE_ROW = 44;
-/** The phase tabs and the tools fit beside each other from this width. */
-const SHARED_ROW_WIDTH = 740;
+/** The phase tabs, playback and tools fit beside each other from this width. */
+const SHARED_ROW_WIDTH = 820;
 /** With the stats menu there too, they need more. */
-const SHARED_ROW_WITH_STATS_WIDTH = 800;
+const SHARED_ROW_WITH_STATS_WIDTH = 920;
 /** The comparison bar puts the alliances beside each other from this width, and stacks them below. */
 const WIDE_BAR_WIDTH = 1008;
 const BAR = { wide: 100, stacked: 230 };

@@ -1,4 +1,5 @@
-import { saveScoutingEntries } from '@/core/db/database';
+import { Toaster } from '@/core/components/ui/sonner';
+import { saveReportedAuto, saveScoutingEntries } from '@/core/db/database';
 import { SidebarProvider } from '@/core/components/ui/sidebar';
 import type { Alliance } from '@/core/lib/allianceTypes';
 import { forgetAttempts, statSourceDB } from '@/core/lib/statSourceData';
@@ -229,6 +230,63 @@ describe('stat sources', () => {
     fireEvent.keyDown(screen.getByRole('button', { name: /^Stats from/ }), { key: 'Enter' });
     const xp = await screen.findByRole('menuitemradio', { name: /^xP No data yet/ });
     expect(xp.getAttribute('aria-disabled')).toBe('true');
+  });
+});
+
+describe('autos', () => {
+  const waypoint = (type: string, x: number, y: number, extra = {}) => ({
+    id: type,
+    type,
+    position: { x, y },
+    timestamp: 1,
+    ...extra,
+  });
+  const autoPath = [
+    waypoint('start', 0.42, 0.1, { startPosition: 0 }),
+    waypoint('score', 0.256, 0.5),
+  ];
+  const openAutos = async (label: RegExp) => {
+    fireEvent.click(await slot(label));
+    fireEvent.click(await screen.findByRole('button', { name: /^Auto / }));
+  };
+
+  it('are picked by hand, and dropped when the slot gets another team', async () => {
+    await saveScoutingEntries([
+      scouted(1, 4, { gameData: { auto: { autoPath }, teleop: {}, endgame: {} } }),
+    ]);
+    savePlan({ teams: [1, 2, 3, 4, 5, 6] });
+    open();
+    expect((await slot(/^Play autos/)).hasAttribute('disabled')).toBe(true);
+    await openAutos(/^Red 1, team 1, /);
+    // Nothing is picked until someone does.
+    expect(savedPlan().autos).toEqual({});
+    fireEvent.click(await screen.findByRole('button', { name: /^Match 4/ }));
+    expect(savedPlan().autos[0]).toMatchObject({ team: 1, source: 'scouted' });
+    expect(await screen.findByLabelText('Auto picked')).toBeTruthy();
+    expect(screen.getByLabelText('Play autos').hasAttribute('disabled')).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to team' }));
+    fireEvent.change(await screen.findByLabelText('Team for Red 1'), { target: { value: '99' } });
+    fireEvent.click(screen.getByRole('button', { name: /^99/ }));
+    await waitFor(() => expect(savedPlan().autos).toEqual({}));
+    expect(screen.queryByLabelText('Auto picked')).toBeNull();
+  });
+
+  it('that a team reported can be deleted, and brought back', async () => {
+    const auto = { id: 'a', name: 'Center two', actions: autoPath as never, updatedAt: 1 };
+    await saveReportedAuto({ teamNumber: 4, eventKey: '2027test', scoutName: 'Casey' }, auto);
+    savePlan({
+      teams: [1, 2, 3, 4, 5, 6],
+      autos: { 3: { team: 4, source: 'reported', id: 'a' } },
+    });
+    render(<Toaster />);
+    open();
+    await screen.findByLabelText('Auto picked', {}, PATIENT);
+    await openAutos(/^Blue 1, team 4, /);
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Center two' }));
+    await waitFor(() => expect(screen.queryByLabelText('Auto picked')).toBeNull(), PATIENT);
+    fireEvent.click(await screen.findByText('Undo', { selector: '[data-button]' }, PATIENT));
+    expect(await screen.findByLabelText('Auto picked', {}, PATIENT)).toBeTruthy();
   });
 });
 

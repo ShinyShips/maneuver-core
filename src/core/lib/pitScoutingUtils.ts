@@ -1,5 +1,5 @@
 import type { PitScoutingEntryBase } from '@/core/types/pit-scouting';
-import { mergePitReports } from './pitReportMerge';
+import { isPitVisit, mergePitReports } from './pitReportMerge';
 import {
   savePitScoutingEntry as dbSavePitScoutingEntry,
   loadPitScoutingByTeamAndEvent,
@@ -86,6 +86,12 @@ export const loadPitScoutingEntry = async (teamNumber: number, eventKey: string)
     console.error('Error loading pit scouting entry:', error);
     return null;
   }
+};
+
+/** The team's report, if someone filled it in. One that only holds reported autos doesn't count. */
+export const loadPitVisit = async (teamNumber: number, eventKey: string): Promise<PitScoutingEntry | null> => {
+  const report = await loadPitScoutingEntry(teamNumber, eventKey);
+  return report && isPitVisit(report) ? report : null;
 };
 
 // Load pit scouting entries by team

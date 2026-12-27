@@ -235,6 +235,29 @@ describe('pit reports', () => {
     expect(onA).toMatchObject({ notes: 'from B', programmingLanguage: 'Java' });
   });
 
+  it('keep both devices’ autos, and the newest answers, when both add one offline', async () => {
+    const auto = (id: string, updatedAt: number) => ({ id, name: id, actions: [], updatedAt });
+    await a.save(report({ notes: 'first' }));
+    await a.sync();
+    await b.sync();
+
+    // Match Strategy adds an auto without making the report look newer.
+    await a.edit({ gameData: { reportedAutos: { a: auto('a', 9_000) } } });
+    await b.edit({
+      notes: 'newer',
+      timestamp: 2_000,
+      gameData: { reportedAutos: { b: auto('b', 2_000) } },
+    });
+    for (const device of [b, a, b]) await device.sync();
+
+    for (const device of [a, b]) {
+      expect(await device.report()).toMatchObject({
+        notes: 'newer',
+        gameData: { reportedAutos: { a: { name: 'a' }, b: { name: 'b' } } },
+      });
+    }
+  });
+
   it('saved before joining are shared', async () => {
     const c = new Device('C');
     await c.save(report({ notes: 'before joining' }));

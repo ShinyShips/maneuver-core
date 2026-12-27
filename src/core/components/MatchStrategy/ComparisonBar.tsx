@@ -10,8 +10,8 @@ import { slotName, type StrategyPhase } from '@/core/lib/matchPlan';
 import { addUp, formatPoints, type TeamNumbers } from '@/core/lib/strategyStats';
 import { cn } from '@/core/lib/utils';
 import type { StatPhase } from '@/core/types/match-strategy';
-import { ChevronDown } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { ChevronDown, Route } from 'lucide-react';
+import { useRef, useState, type ReactNode } from 'react';
 import { TeamPicker } from './TeamPicker';
 
 /** A team with this many matches scouted has a full bar. */
@@ -39,6 +39,11 @@ interface ComparisonBarProps {
   phase: StrategyPhase;
   availableTeams: number[];
   alliances: Alliance[];
+  /** By slot. The name of its auto, or null. */
+  autoNames: (string | null)[];
+  /** The field is turned around, so Red is on the left. */
+  isRotated: boolean;
+  renderAutos: (slot: number, view: { onBack: () => void; onClose: () => void }) => ReactNode;
   onTeamChange: (slot: number, team: number | null) => void;
   onAllianceChange: (side: Side, alliance: Alliance) => void;
 }
@@ -51,14 +56,33 @@ export function ComparisonBar({
   phase,
   availableTeams,
   alliances,
+  autoNames,
+  isRotated,
+  renderAutos,
   onTeamChange,
   onAllianceChange,
 }: ComparisonBarProps) {
-  const [openSlot, setOpenSlot] = useState<number | null>(null);
+  const [openSlot, setOpenSlotOnly] = useState<number | null>(null);
+  const [isShowingAutos, setIsShowingAutos] = useState(false);
+  const setOpenSlot = (slot: number | null) => {
+    setOpenSlotOnly(slot);
+    setIsShowingAutos(false);
+  };
+  const barRef = useRef<HTMLElement>(null);
   const buttons = useRef<(HTMLButtonElement | null)[]>([]);
   // The list stays open and moves along, so it hangs from whichever button is being filled.
-  const anchor = useRef<HTMLButtonElement | null>(null);
-  if (openSlot !== null) anchor.current = buttons.current[openSlot] ?? null;
+  const lastButton = useRef<HTMLButtonElement | null>(null);
+  if (openSlot !== null) lastButton.current = buttons.current[openSlot] ?? null;
+  const anchor = useRef({
+    getBoundingClientRect: () => lastButton.current?.getBoundingClientRect() ?? new DOMRect(),
+  });
+  // Autos open over the other alliance's half, so that they don't cover the paths to compare.
+  const autosAnchor = useRef({ getBoundingClientRect: () => new DOMRect() });
+  autosAnchor.current.getBoundingClientRect = () => {
+    const bar = barRef.current?.getBoundingClientRect() ?? new DOMRect();
+    const isOwnHalfLeft = (openSlot ?? 0) >= 3 !== isRotated;
+    return new DOMRect(isOwnHalfLeft ? bar.right : bar.left, bar.bottom, 0, 0);
+  };
 
   const pick = (slot: number, team: number | null) => {
     onTeamChange(slot, team);
@@ -166,6 +190,9 @@ export function ComparisonBar({
             )}
           </span>
         )}
+        {autoNames[slot] && (
+          <Route aria-label="Auto picked" className="absolute right-1.5 bottom-3 size-4" />
+        )}
         {team && matchCounts && (
           <span
             title={`${matches} ${matches === 1 ? 'match' : 'matches'} scouted`}
@@ -196,6 +223,7 @@ export function ComparisonBar({
 
   return (
     <section
+      ref={barRef}
       aria-label="Alliance comparison"
       className="flex shrink-0 flex-col gap-2 rounded-xl border bg-card p-2 lg:flex-row lg:items-center xl:gap-4 xl:px-4"
     >
@@ -249,22 +277,29 @@ export function ComparisonBar({
           if (!isOpen) setOpenSlot(null);
         }}
       >
-        <PopoverAnchor virtualRef={anchor as React.RefObject<HTMLButtonElement>} />
+        <PopoverAnchor virtualRef={isShowingAutos ? autosAnchor : anchor} />
         <PopoverContent
           aria-label="Choose a team"
           collisionPadding={8}
-          className="p-3"
+          className="flex max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-1rem)] flex-col p-3"
           onInteractOutside={event => {
             // The buttons open, move and close the list themselves.
             if ((event.target as Element).closest('[data-team-slot]')) event.preventDefault();
           }}
           onCloseAutoFocus={event => {
             event.preventDefault();
-            anchor.current?.focus();
+            lastButton.current?.focus();
           }}
         >
-          {openSlot !== null && (
+          {openSlot !== null &&
+            isShowingAutos &&
+            renderAutos(openSlot, {
+              onBack: () => setIsShowingAutos(false),
+              onClose: () => setOpenSlot(null),
+            })}
+          {openSlot !== null && !isShowingAutos && (
             <TeamPicker
+              auto={{ name: autoNames[openSlot] ?? null, onOpen: () => setIsShowingAutos(true) }}
               key={openSlot}
               slot={openSlot}
               teams={teams}

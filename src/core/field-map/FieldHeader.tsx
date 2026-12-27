@@ -39,7 +39,8 @@ interface FieldHeaderProps {
   onRotate: () => void;
   onOpenLog?: () => void;
   isFullscreen: boolean;
-  onFullscreenToggle: () => void;
+  /** Leave out when the map always fills the screen. */
+  onFullscreenToggle?: () => void;
   onBack?: () => void;
   onProceed?: () => void;
   proceedLabel: string;
@@ -75,7 +76,7 @@ export function FieldHeader(props: FieldHeaderProps) {
       icon: RotateCw,
       onSelect: props.onRotate,
     },
-    {
+    props.onFullscreenToggle && {
       label: isFullscreen ? 'Exit full screen' : 'Full screen',
       icon: isFullscreen ? Minimize2 : Maximize2,
       onSelect: props.onFullscreenToggle,

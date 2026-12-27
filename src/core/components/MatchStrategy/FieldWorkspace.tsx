@@ -15,6 +15,8 @@ interface FieldWorkspaceProps {
   phaseTabs?: ReactNode;
   /** Full screen only, and shown only where they fit without making the field smaller. */
   stats?: { menu: ReactNode; bar: ReactNode };
+  /** Beside the phase tabs. */
+  playback?: ReactNode;
   tools: (isRow: boolean) => ReactNode;
   field: ReactNode;
 }
@@ -25,6 +27,7 @@ export function FieldWorkspace({
   isUpright,
   phaseTabs,
   stats,
+  playback,
   tools,
   field,
 }: FieldWorkspaceProps) {
@@ -55,6 +58,7 @@ export function FieldWorkspace({
       >
         {phaseTabs}
         {hasStats && stats?.menu}
+        {playback}
       </div>
       <div style={{ gridArea: 'stats' }} className="min-w-0">
         {hasStats && stats && <div className="pb-2">{stats.bar}</div>}
