@@ -102,6 +102,21 @@ The shell expects yearly bindings to provide:
 - `validateMatch(...)`
 - default validation thresholds/config
 
+### Season files the shell imports directly
+
+These aren't bindings. The shell imports them from `src/game-template/`, so a yearly repo has to keep them and fill them in:
+
+| File | What it sets |
+| --- | --- |
+| `game-schema.ts` | Actions, toggles, points and pages. `scoringInput` picks buttons or the field map for auto and for teleop. |
+| `field-map-config.ts` | The field map: its buttons, zones and start positions. Match Strategy and Pit Scouting use it for autos, even if scouts record with buttons. See [FIELD_MAP.md](FIELD_MAP.md). |
+| `match-strategy-config.ts` | The numbers each stat source shows, and where robots start on Match Strategy. `sources` is required. See [MATCH_STRATEGY.md](MATCH_STRATEGY.md). |
+| `assets/field.png` | The picture of the field. |
+
+It also imports `transformation.ts`, `scoring.ts`, `pick-list-config.ts` and `gamification/`.
+
+`transformation.ts` has to save what the field map records as `gameData.auto.autoPath` and `gameData.teleop.teleopPath`. Match Strategy reads the scouted autos from there.
+
 ### `demoData` (optional)
 
 Makes the Home page's demo data look like the season's game. See [DEMO_DATA.md](DEMO_DATA.md).
@@ -143,7 +158,7 @@ Declared in the interface, but not used by the shell yet:
 | `TeleopScoringScreen` | declared in the interface, but current `TeleopScoringPage` imports starter scoring components directly |
 | `EndgameScreen` | declared optional, but current endgame flow uses shell-owned layout plus `StatusToggles` |
 
-So a yearly repo has to provide both the `GameProvider` bindings and the components that pages import from `src/game-template/components/`.
+So a yearly repo has to provide the `GameProvider` bindings, the components that pages import from `src/game-template/components/`, and the season files listed above.
 
 ## Framework shell responsibilities
 

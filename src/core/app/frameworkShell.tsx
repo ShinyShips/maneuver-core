@@ -35,7 +35,6 @@ import { InstallPrompt } from '@/core/components/pwa/InstallPrompt';
 import { PWAUpdatePrompt } from '@/core/components/pwa/PWAUpdatePrompt';
 import { StatusBarSpacer } from '@/core/components/StatusBarSpacer';
 import { SplashScreen } from '@/core/components/SplashScreen';
-import { FullscreenProvider } from '@/core/contexts/FullscreenContext';
 import { ScoutProvider } from '@/core/contexts/ScoutContext';
 import { GameProvider } from '@/core/contexts/GameContext';
 import { RemoteSyncRuntimeProvider } from '@/core/contexts/RemoteSyncRuntimeContext';
@@ -317,18 +316,16 @@ export function FrameworkShell<T extends ScoutingEntryBase>({
       ) : (
         <ThemeProvider defaultTheme="system" storageKey="vite-ui-theme">
           <ScoutProvider>
-            <FullscreenProvider>
-              <div className="min-h-screen bg-background">
-                <RouterProvider router={resolvedRouter} />
-                {resolvedRuntime.enablePwaPrompts ? (
-                  <>
-                    <InstallPrompt />
-                    <PWAUpdatePrompt />
-                  </>
-                ) : null}
-                <StatusBarSpacer />
-              </div>
-            </FullscreenProvider>
+            <div className="min-h-screen bg-background">
+              <RouterProvider router={resolvedRouter} />
+              {resolvedRuntime.enablePwaPrompts ? (
+                <>
+                  <InstallPrompt />
+                  <PWAUpdatePrompt />
+                </>
+              ) : null}
+              <StatusBarSpacer />
+            </div>
           </ScoutProvider>
         </ThemeProvider>
       )}

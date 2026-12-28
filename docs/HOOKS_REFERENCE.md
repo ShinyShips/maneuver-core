@@ -15,7 +15,6 @@ Quick reference for all custom React hooks in maneuver-core.
 | `useNavigationConfirm` | Navigation | [UTILITY_HOOKS.md](./UTILITY_HOOKS.md#usenavigationconfirm) |
 | `useOnlineStatus` | Network | [UTILITY_HOOKS.md](./UTILITY_HOOKS.md#useonlinestatus) |
 | `useKeyboardShortcut` | Keyboard | [UTILITY_HOOKS.md](./UTILITY_HOOKS.md#usekeyboardshortcut) |
-| `useFullscreen` | UI | [UTILITY_HOOKS.md](./UTILITY_HOOKS.md) |
 | **Data Transfer Hooks** |||
 | `useConflictResolution` | Conflict | [JSON_DATA_TRANSFER.md](./JSON_DATA_TRANSFER.md) |
 | **TBA/API Hooks** |||

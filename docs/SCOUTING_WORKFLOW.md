@@ -50,7 +50,7 @@ High-level flow:
 Scouts check this page before every match, and most of it is already filled in. With everything set, the next match starts with one tap.
 
 - The scout and role are set in the sidebar, and this page only shows them.
-- Both alliances are shown at once. The role's team is already picked, and a tap on another team picks its alliance too. `useGameStartTeam()` works this out while rendering. Don't move it into an effect: a delay there once saved the previous match's team.
+- Both alliances are shown at once. The role's team is already picked, and a tap on another team picks its alliance too. `useGameStartTeam()` works this out while rendering. Don't move it into an effect: with a delay, a quick tap on Start would save the previous match's team.
 - The bar at the bottom shows what will be saved. If something is missing, the Start button says what, and takes the scout there.
 - A phone held sideways gets two columns.
 
