@@ -27,6 +27,7 @@ import {
   getCacheMetadata,
   getTBACacheStats,
 } from '@/core/lib/tbaCache';
+import { isDemoEvent } from '@/core/lib/demoEvent';
 
 export interface UseTBAMatchDataReturn {
   // State
@@ -134,7 +135,9 @@ export function useTBAMatchData(): UseTBAMatchDataReturn {
       const cached = await getCachedTBAEventMatches(eventKey, true); // true = include expired
       
       // Check cache expiration status
-      const expiration = await getCacheExpiration(eventKey);
+      const savedCopy = await getCacheExpiration(eventKey);
+      // The demo event is only on this device, so its copy can't be replaced.
+      const expiration = isDemoEvent(eventKey) ? { ...savedCopy, isExpired: false } : savedCopy;
       setCacheExpired(expiration.isExpired);
       
       // If we have cached data and we're offline, use it regardless of expiration

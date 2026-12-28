@@ -29,6 +29,7 @@
 | [remote-sync/README.md](remote-sync/README.md)   | Firebase setup, onboarding, backup and restore, operations, and developer guides for Remote sync |
 | [DATA_TRANSFORMATION.md](DATA_TRANSFORMATION.md) | How raw scouting interactions become persisted counters                      |
 | [CLEAR_DATA.md](CLEAR_DATA.md)                   | Data-reset and cleanup flows                                                 |
+| [DEMO_DATA.md](DEMO_DATA.md)                     | The made-up event on the Home page, and making it look like your game        |
 | [DEV_UTILITIES.md](DEV_UTILITIES.md)             | Debug and seeding tools exposed by the shell                                 |
 
 ## Shared pages

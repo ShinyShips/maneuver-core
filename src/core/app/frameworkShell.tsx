@@ -39,6 +39,13 @@ import { FullscreenProvider } from '@/core/contexts/FullscreenContext';
 import { ScoutProvider } from '@/core/contexts/ScoutContext';
 import { GameProvider } from '@/core/contexts/GameContext';
 import { RemoteSyncRuntimeProvider } from '@/core/contexts/RemoteSyncRuntimeContext';
+import {
+  clearDemoData,
+  hasDemoData,
+  loadDemoData,
+  loadDemoSchedule,
+  type SeasonDemoData,
+} from '@/core/lib/demoData';
 import { labelOldSchedule } from '@/core/lib/matchScheduleStorage';
 import { ensureStrategySnapshotsCurrent } from '@/core/lib/strategySnapshotCache';
 import RemoteSyncPage from '@/core/pages/RemoteSyncPage';
@@ -63,6 +70,8 @@ export interface FrameworkGameBindings<TEntry extends ScoutingEntryBase = Scouti
   analysis: StrategyAnalysis<TEntry>;
   transformation: DataTransformation;
   ui: UIComponents<TEntry>;
+  /** Makes the Home page's demo data look like this season's game. It works without it. */
+  demoData?: SeasonDemoData;
 }
 
 export interface FrameworkShellRuntimeOptions {
@@ -113,7 +122,24 @@ function buildFrameworkRoutes<T extends ScoutingEntryBase>({
         </GameProvider>
       }
     >
-      <Route index element={<HomePage logo={homePageLogo} />} />
+      <Route
+        index
+        element={
+          <HomePage
+            logo={homePageLogo}
+            onLoadDemoData={() =>
+              loadDemoData({
+                ...gameBindings.demoData,
+                totalPoints: entry =>
+                  gameBindings.scoring.calculateTotalPoints(entry as unknown as T),
+              })
+            }
+            onLoadDemoSchedule={loadDemoSchedule}
+            onClearData={clearDemoData}
+            checkExistingData={hasDemoData}
+          />
+        }
+      />
       <Route path="/game-start" element={<GameStartPage />} />
       <Route path="/auto-start" element={<AutoStartPage />} />
       <Route path="/auto-scoring" element={<AutoScoringPage />} />

@@ -1,4 +1,5 @@
 import { syncQueueStore } from '@/core/db/database';
+import { isDemoRecord, isDemoScout } from '../lib/demoEvent';
 import type { SyncQueueStore } from '@/core/db/syncQueueStore';
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
 import {
@@ -332,7 +333,7 @@ export async function enqueueScoutingEntryUpsert(
   rescout?: RescoutEvidence
 ): Promise<void> {
   const connection = loadRemoteSyncConnection();
-  if (!connection) return;
+  if (!connection || isDemoRecord(entry)) return;
   const { datasetId, deviceId } = connection;
   markRemoteSyncDocumentUnsynced(datasetId, entry.id);
   let intent: ReturnType<typeof createScoutingEntryIntent>;
@@ -378,7 +379,7 @@ export async function enqueuePitReportUpsert(
   { isEdit, rescout }: { isEdit: boolean; rescout?: RescoutEvidence }
 ): Promise<void> {
   const connection = loadRemoteSyncConnection();
-  if (!connection) return;
+  if (!connection || isDemoRecord(report)) return;
   const document = createValidPitReport(report);
   if (!document) return;
   const { datasetId, deviceId } = connection;
@@ -442,7 +443,7 @@ export async function discardQueuedPitReport(documentId: string): Promise<void> 
 
 export async function enqueueScoutProfileUpsert(scoutName: string): Promise<void> {
   const connection = loadRemoteSyncConnection();
-  if (!connection || !scoutName.trim()) return;
+  if (!connection || !scoutName.trim() || isDemoScout(scoutName)) return;
   const identity = createCanonicalDocumentIdentity({ documentType: 'scout-profile', scoutName });
   markRemoteSyncDocumentUnsynced(connection.datasetId, `scout-profile:${identity.documentId}`);
   await canonicalDocumentQueue.enqueue({

@@ -102,6 +102,10 @@ The shell expects yearly bindings to provide:
 - `validateMatch(...)`
 - default validation thresholds/config
 
+### `demoData` (optional)
+
+Makes the Home page's demo data look like the season's game. See [DEMO_DATA.md](DEMO_DATA.md).
+
 ### `StrategyAnalysis<T>`
 
 This interface powers shell-owned analysis pages with yearly-owned calculations.

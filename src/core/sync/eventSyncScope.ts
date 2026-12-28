@@ -1,4 +1,5 @@
 import { archiveScoutingEntryReplica, db } from '@/core/db/database';
+import { isDemoRecord } from '../lib/demoEvent';
 import type { PitScoutingEntryBase } from '@/core/types/pit-scouting';
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
 import { isPitPhotoShared } from './pitPhotoStatus';
@@ -119,13 +120,16 @@ export async function planEventSyncScopeChange(
 
   const previousScope = connection.eventSyncScope;
   const nextScope = createEventSyncScope(eventKeys);
-  const localEntries = (await db.scoutingData.toArray()) as ScoutingEntryBase<
-    Record<string, unknown>
-  >[];
+  // Demo data never syncs, so this setting neither sends it nor removes it.
+  const localEntries = (
+    (await db.scoutingData.toArray()) as ScoutingEntryBase<Record<string, unknown>>[]
+  ).filter(entry => !isDemoRecord(entry));
   const prunableEntries = localEntries.filter(
     entry => !eventSyncScopeIncludes(nextScope, entry.eventKey)
   );
-  const localPitReports = (await getPitReportSyncPort()?.loadAll()) ?? [];
+  const localPitReports = ((await getPitReportSyncPort()?.loadAll()) ?? []).filter(
+    report => !isDemoRecord(report)
+  );
   const prunablePitReports = localPitReports.flatMap(report => {
     // A report without a usable team or event never syncs, so the setting doesn't apply to it.
     const documentId = createValidPitReport(report)?.documentId;

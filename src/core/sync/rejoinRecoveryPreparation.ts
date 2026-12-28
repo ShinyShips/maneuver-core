@@ -1,4 +1,5 @@
 import { archiveScoutingEntryReplica, db } from '@/core/db/database';
+import { isDemoRecord, isDemoScout } from '../lib/demoEvent';
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
 import { createCanonicalDocumentKey, normalizeScoutProfileName } from './canonicalDocumentIdentity';
 import { createScoutRemoteSyncClientForConnection } from './remoteSyncClientFactory';
@@ -163,12 +164,14 @@ async function preserveAndIsolatePostRejoinRecoveryData(connection: RemoteSyncCo
     Record<string, unknown>
   >[];
   for (const entry of localEntries) {
+    if (isDemoRecord(entry)) continue;
     if (Math.max(entry.timestamp, entry.lastCorrectedAt ?? 0) < context.detectedAt) continue;
     const document = createScoutingEntrySyncDocumentCandidate(entry);
     documents.set(createCanonicalDocumentKey(document.documentType, document.documentId), document);
   }
 
   for (const report of (await getPitReportSyncPort()?.loadAll()) ?? []) {
+    if (isDemoRecord(report)) continue;
     if (report.timestamp < context.detectedAt) continue;
     const document = createValidPitReport(report);
     if (!document) continue;
@@ -179,6 +182,7 @@ async function preserveAndIsolatePostRejoinRecoveryData(connection: RemoteSyncCo
     context.queuedScoutNames.map(normalizeScoutProfileName)
   );
   for (const payload of await getScoutProfileSyncPort().loadAllProfiles()) {
+    if (isDemoScout(payload.scout.name)) continue;
     const wasQueued = queuedScoutNames.has(
       normalizeScoutProfileName(payload.scout.name)
     );
