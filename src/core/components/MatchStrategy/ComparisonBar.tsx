@@ -43,6 +43,11 @@ interface ComparisonBarProps {
   autoNames: (string | null)[];
   /** The field is turned around, so Red is on the left. */
   isRotated: boolean;
+  /** Collapsed. The field's player stations still open the list of teams. */
+  isHidden?: boolean;
+  /** The slot whose team is being chosen. */
+  openSlot: number | null;
+  onOpenSlotChange: (slot: number | null) => void;
   renderAutos: (slot: number, view: { onBack: () => void; onClose: () => void }) => ReactNode;
   onTeamChange: (slot: number, team: number | null) => void;
   onAllianceChange: (side: Side, alliance: Alliance) => void;
@@ -58,31 +63,38 @@ export function ComparisonBar({
   alliances,
   autoNames,
   isRotated,
+  isHidden = false,
+  openSlot,
+  onOpenSlotChange,
   renderAutos,
   onTeamChange,
   onAllianceChange,
 }: ComparisonBarProps) {
-  const [openSlot, setOpenSlotOnly] = useState<number | null>(null);
   const [isShowingAutos, setIsShowingAutos] = useState(false);
   const setOpenSlot = (slot: number | null) => {
-    setOpenSlotOnly(slot);
+    onOpenSlotChange(slot);
     setIsShowingAutos(false);
   };
   const barRef = useRef<HTMLElement>(null);
-  const buttons = useRef<(HTMLButtonElement | null)[]>([]);
-  // The list stays open and moves along, so it hangs from whichever button is being filled.
-  const lastButton = useRef<HTMLButtonElement | null>(null);
-  if (openSlot !== null) lastButton.current = buttons.current[openSlot] ?? null;
+  // The list stays open and moves along, so it hangs from whichever slot is being filled.
+  const lastSlot = useRef(0);
+  if (openSlot !== null) lastSlot.current = openSlot;
+  /** In the bar, or at the end of the field without it. */
+  const slotButton = () =>
+    document.querySelector<HTMLElement>(`[data-team-slot="${lastSlot.current}"]`);
   const anchor = useRef({
-    getBoundingClientRect: () => lastButton.current?.getBoundingClientRect() ?? new DOMRect(),
+    getBoundingClientRect: () => slotButton()?.getBoundingClientRect() ?? new DOMRect(),
   });
   // Autos open over the other alliance's half, so that they don't cover the paths to compare.
+  const isOwnHalfLeft = lastSlot.current >= 3 !== isRotated;
   const autosAnchor = useRef({ getBoundingClientRect: () => new DOMRect() });
   autosAnchor.current.getBoundingClientRect = () => {
-    const bar = barRef.current?.getBoundingClientRect() ?? new DOMRect();
-    const isOwnHalfLeft = (openSlot ?? 0) >= 3 !== isRotated;
-    return new DOMRect(isOwnHalfLeft ? bar.right : bar.left, bar.bottom, 0, 0);
+    const area = barRef.current ?? document.querySelector('[data-testid=strategy-field]');
+    const { left, right, top, bottom } = area?.getBoundingClientRect() ?? new DOMRect();
+    return new DOMRect(isOwnHalfLeft ? right : left, isHidden ? top : bottom, 0, 0);
   };
+  // Beside the field, a list can use the full height of the screen.
+  const side = !isHidden ? 'bottom' : isOwnHalfLeft !== isShowingAutos ? 'right' : 'left';
 
   const pick = (slot: number, team: number | null) => {
     onTeamChange(slot, team);
@@ -98,6 +110,7 @@ export function ComparisonBar({
       statPhase
     );
 
+  const current = TABLE.find(row => row.current === phase)!;
   const total = (side: Side) => {
     const { name, slots, text } = SIDES[side];
     const { points, count } = pointsOf(side, 'overall');
@@ -106,7 +119,7 @@ export function ComparisonBar({
       <div
         className={cn(
           'flex w-20 shrink-0 xl:w-24 flex-col justify-center',
-          side === 'red' && 'lg:order-last lg:items-end'
+          side === 'red' && 'lg:order-last lg:items-end short:sm:order-last short:sm:items-end'
         )}
       >
         {alliances.length > 0 ? (
@@ -139,7 +152,11 @@ export function ComparisonBar({
         <span data-testid={`${side}-total`} className="text-2xl leading-7 font-bold tabular-nums">
           {formatPoints(points)}
         </span>
-        <span className="text-xs text-muted-foreground">
+        {/* Phones have no room for the table of phases. */}
+        <span className="hidden text-xs text-muted-foreground max-sm:block short:block">
+          {current.label} {formatPoints(pointsOf(side, current.phase).points)}
+        </span>
+        <span className="text-xs text-muted-foreground max-sm:hidden short:hidden">
           {count < slots.length && slots.some(slot => teams[slot])
             ? `${count} of ${slots.length} teams`
             : 'Total points'}
@@ -155,9 +172,6 @@ export function ComparisonBar({
     return (
       <button
         key={slot}
-        ref={element => {
-          buttons.current[slot] = element;
-        }}
         type="button"
         data-team-slot={slot}
         aria-haspopup="dialog"
@@ -168,13 +182,15 @@ export function ComparisonBar({
             : `Pick ${slotName(slot)}`
         }
         onClick={() => setOpenSlot(openSlot === slot ? null : slot)}
-        className="relative flex h-14 min-w-0 flex-1 flex-col justify-center rounded-lg border bg-background px-1.5 pb-1 sm:px-2 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring aria-expanded:ring-2 aria-expanded:ring-foreground"
+        className="relative flex h-14 min-w-0 flex-1 flex-col justify-center rounded-lg border bg-background px-1.5 pb-1 sm:px-2 short:h-12 short:pb-2 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring aria-expanded:ring-2 aria-expanded:ring-foreground"
       >
-        <span className="flex min-w-0 items-center gap-1 text-sm sm:gap-1.5 sm:text-base">
+        <span className="flex min-w-0 items-center gap-1 text-sm sm:gap-1.5 sm:text-base short:text-sm">
           <span
             className={cn(
               'grid size-5 shrink-0 place-items-center rounded text-xs font-bold text-white',
-              slot < 3 ? 'bg-red-600' : 'bg-blue-600'
+              slot < 3 ? 'bg-red-600' : 'bg-blue-600',
+              // On the smallest screens the whole team number matters more.
+              team && 'max-[340px]:hidden short:max-[800px]:hidden'
             )}
           >
             {(slot % 3) + 1}
@@ -184,7 +200,7 @@ export function ComparisonBar({
         {team && (
           <span className="text-sm leading-4 font-semibold tabular-nums">
             {points === undefined ? (
-              <span className="font-normal text-muted-foreground">No stats</span>
+              <span className="font-normal whitespace-nowrap text-muted-foreground">No stats</span>
             ) : (
               formatPoints(points)
             )}
@@ -222,54 +238,58 @@ export function ComparisonBar({
   );
 
   return (
-    <section
-      ref={barRef}
-      aria-label="Alliance comparison"
-      className="flex shrink-0 flex-col gap-2 rounded-xl border bg-card p-2 lg:flex-row lg:items-center xl:gap-4 xl:px-4"
-    >
-      {alliance('blue')}
-      <div className="flex shrink-0 justify-center">
-        <table className="text-sm leading-5 tabular-nums">
-          <tbody>
-            {TABLE.map(({ phase: statPhase, label, current }) => {
-              const blue = pointsOf('blue', statPhase).points;
-              const red = pointsOf('red', statPhase).points;
-              return (
-                <tr key={statPhase}>
-                  <td
-                    className={cn(
-                      'min-w-12 pr-2 text-right',
-                      SIDES.blue.text,
-                      (blue ?? 0) > (red ?? 0) && 'font-bold'
-                    )}
-                  >
-                    {formatPoints(blue)}
-                  </td>
-                  <th
-                    scope="row"
-                    className={cn(
-                      'rounded px-3 font-normal text-muted-foreground',
-                      current === phase && 'bg-muted text-foreground'
-                    )}
-                  >
-                    {label}
-                  </th>
-                  <td
-                    className={cn(
-                      'min-w-12 pl-2',
-                      SIDES.red.text,
-                      (red ?? 0) > (blue ?? 0) && 'font-bold'
-                    )}
-                  >
-                    {formatPoints(red)}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      {alliance('red')}
+    <>
+      {!isHidden && (
+        <section
+          ref={barRef}
+          aria-label="Alliance comparison"
+          className="flex shrink-0 flex-col gap-2 rounded-xl border bg-card p-2 lg:flex-row lg:items-center short:p-1.5 short:sm:flex-row short:sm:items-center xl:gap-4 xl:px-4"
+        >
+          {alliance('blue')}
+          <div className="flex shrink-0 justify-center max-sm:hidden short:hidden">
+            <table className="text-sm leading-5 tabular-nums">
+              <tbody>
+                {TABLE.map(({ phase: statPhase, label, current }) => {
+                  const blue = pointsOf('blue', statPhase).points;
+                  const red = pointsOf('red', statPhase).points;
+                  return (
+                    <tr key={statPhase}>
+                      <td
+                        className={cn(
+                          'min-w-12 pr-2 text-right',
+                          SIDES.blue.text,
+                          (blue ?? 0) > (red ?? 0) && 'font-bold'
+                        )}
+                      >
+                        {formatPoints(blue)}
+                      </td>
+                      <th
+                        scope="row"
+                        className={cn(
+                          'rounded px-3 font-normal text-muted-foreground',
+                          current === phase && 'bg-muted text-foreground'
+                        )}
+                      >
+                        {label}
+                      </th>
+                      <td
+                        className={cn(
+                          'min-w-12 pl-2',
+                          SIDES.red.text,
+                          (red ?? 0) > (blue ?? 0) && 'font-bold'
+                        )}
+                      >
+                        {formatPoints(red)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {alliance('red')}
+        </section>
+      )}
 
       <Popover
         open={openSlot !== null}
@@ -280,6 +300,7 @@ export function ComparisonBar({
         <PopoverAnchor virtualRef={isShowingAutos ? autosAnchor : anchor} />
         <PopoverContent
           aria-label="Choose a team"
+          side={side}
           collisionPadding={8}
           className="flex max-h-(--radix-popover-content-available-height) w-80 max-w-[calc(100vw-1rem)] flex-col p-3"
           onInteractOutside={event => {
@@ -288,7 +309,7 @@ export function ComparisonBar({
           }}
           onCloseAutoFocus={event => {
             event.preventDefault();
-            lastButton.current?.focus();
+            slotButton()?.focus();
           }}
         >
           {openSlot !== null &&
@@ -309,6 +330,6 @@ export function ComparisonBar({
           )}
         </PopoverContent>
       </Popover>
-    </section>
+    </>
   );
 }

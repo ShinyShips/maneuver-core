@@ -12,6 +12,17 @@ it('puts the tools where the field can be largest', () => {
   expect(arrangeField({ ...field, width: 788, height: 600 }).tools).toBe('above');
 });
 
+it('puts tools on both sides of the field when one column is too short for them', () => {
+  // A phone held sideways. In full screen, one row with the phase tabs leaves a larger field.
+  expect(arrangeField({ ...field, width: 812, height: 200 }).tools).toBe('bothSides');
+  expect(arrangeField({ ...fullscreen, width: 828, height: 374 }).tools).toBe('sharedRow');
+  // A laptop window that isn't very tall.
+  expect(arrangeField({ ...field, width: 1334, height: 330 }).tools).toBe('bothSides');
+  expect(arrangeField({ ...field, width: 1334, height: 450 }).tools).toBe('beside');
+  // An upright phone has room for the whole column.
+  expect(arrangeField({ ...field, isUpright: true, width: 374, height: 400 }).tools).toBe('beside');
+});
+
 it('stacks the tabs and tools when they do not fit in one row', () => {
   expect(arrangeField({ ...fullscreen, width: 600, height: 900 }).tools).toBe('above');
 });

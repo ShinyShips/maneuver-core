@@ -119,6 +119,31 @@ describe('getting teams in', () => {
     ).toBe(true);
   });
 
+  it('uses the player stations on a phone held sideways, where the comparison bar is collapsed', async () => {
+    savePlan({ teams: [1, 2, 3, null, null, null] });
+    const matchMedia = window.matchMedia;
+    vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
+      ...matchMedia(query),
+      matches: query === '(max-height: 500px) and (min-width: 640px)',
+    }));
+    open();
+    expect(await slot(/^Red 1, team 1$/)).toBeTruthy();
+    expect(screen.queryByLabelText('Alliance comparison')).toBeNull();
+    fireEvent.click(await slot(/^Pick Blue 1$/));
+    fireEvent.click(await screen.findByRole('button', { name: '14' }));
+    // On to the next empty slot, as in the bar.
+    expect(await screen.findByLabelText('Team for Blue 2')).toBeTruthy();
+    expect(savedPlan().teams).toEqual([1, 2, 3, 14, null, null]);
+
+    const toggle = screen.getByLabelText('Comparison bar');
+    fireEvent.click(toggle);
+    expect(screen.getByLabelText('Alliance comparison')).toBeTruthy();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(localStorage.getItem('matchStrategyBarOpen')).toBe('true');
+    fireEvent.click(toggle);
+    expect(screen.queryByLabelText('Alliance comparison')).toBeNull();
+  });
+
   it('fills an alliance from the confirmed alliances', async () => {
     const alliance: Alliance = {
       id: 1,

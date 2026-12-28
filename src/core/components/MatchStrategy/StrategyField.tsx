@@ -55,6 +55,10 @@ interface StrategyFieldProps {
   playback: AutoPlayback;
   onDraw: (drawing: string) => void;
   onMoveRobot: (slot: number, pose: RobotPose) => void;
+  /** The slot whose team is being chosen. */
+  openSlot?: number | null;
+  /** Makes the player stations buttons that choose a team. Without it, they only show who is there. */
+  onStationTap?: (slot: number) => void;
 }
 
 /** The field with one phase's drawing and robots, as large as the space allows. */
@@ -73,6 +77,8 @@ export function StrategyField({
   playback,
   onDraw,
   onMoveRobot,
+  openSlot,
+  onStationTap,
 }: StrategyFieldProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLDivElement>(null);
@@ -238,6 +244,8 @@ export function StrategyField({
                 team={plan.teams[slot] ?? null}
                 spot={toScreen(stationSpot(slot, layout), view)}
                 isUpright={isUpright}
+                isOpen={openSlot === slot}
+                onTap={onStationTap && (() => onStationTap(slot))}
               />
             ))}
           {size.width > 0 &&
@@ -354,37 +362,56 @@ interface StationProps {
   /** On the edge of the field, as it is shown. */
   spot: Point;
   isUpright: boolean;
+  isOpen: boolean;
+  onTap?: () => void;
 }
 
 /** Who stands where, outside the field. It stays put when the robots move. */
-function Station({ slot, team, spot, isUpright }: StationProps) {
+function Station({ slot, team, spot, isUpright, isOpen, onTap }: StationProps) {
   const isFirstEnd = (isUpright ? spot.y : spot.x) < 0.5;
   const depth = isUpright ? STATION_DEPTH.upright : STATION_DEPTH.flat;
   const along = `${((isUpright ? spot.x : spot.y) - STATION_LENGTH / 2) * 100}%`;
   const across = isFirstEnd ? -depth : '100%';
   const length = `${STATION_LENGTH * 100}%`;
+  const Block = onTap ? 'button' : 'div';
   return (
     <div
-      role="img"
-      aria-label={`${slotName(slot)} station: ${team ? `team ${team}` : 'no team'}`}
-      className="absolute p-0.5"
+      role={onTap ? undefined : 'img'}
+      aria-label={
+        onTap ? undefined : `${slotName(slot)} station: ${team ? `team ${team}` : 'no team'}`
+      }
+      className="@container absolute p-0.5"
       style={
         isUpright
           ? { left: along, top: across, width: length, height: depth }
           : { top: along, left: across, width: depth, height: length }
       }
     >
-      <div
+      <Block
+        {...(onTap && {
+          type: 'button',
+          onClick: onTap,
+          'data-team-slot': slot,
+          'aria-haspopup': 'dialog',
+          'aria-expanded': isOpen,
+          'aria-label': team ? `${slotName(slot)}, team ${team}` : `Pick ${slotName(slot)}`,
+        })}
         className={cn(
-          'flex h-full items-center justify-center rounded-md text-xs leading-none font-bold text-white',
+          'flex h-full w-full items-center justify-center rounded-md text-xs leading-none font-bold text-white',
           isUpright ? 'gap-1' : 'flex-col gap-1',
           allianceOf(slot) === 'red' ? 'bg-red-600' : 'bg-blue-600',
-          !team && 'opacity-50'
+          !team && !onTap && 'opacity-50',
+          onTap &&
+            'outline-none focus-visible:ring-2 focus-visible:ring-ring aria-expanded:ring-2 aria-expanded:ring-foreground'
         )}
       >
-        <span className="font-normal">{(slot % 3) + 1}</span>
-        {team && <span>{team}</span>}
-      </div>
+        {/* On a small phone there is only room for the team. */}
+        <span className={cn('font-normal', isUpright && team && '@max-[3.25rem]:hidden')}>
+          {(slot % 3) + 1}
+        </span>
+        {team && <span className={cn(isUpright && '@max-[2.5rem]:text-[10px]')}>{team}</span>}
+        {!team && onTap && <span>Pick</span>}
+      </Block>
     </div>
   );
 }

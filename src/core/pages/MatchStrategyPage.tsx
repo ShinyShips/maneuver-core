@@ -5,13 +5,14 @@ import { PlaybackControls } from '@/core/components/MatchStrategy/PlaybackContro
 import { ShortcutList } from '@/core/components/MatchStrategy/ShortcutList';
 import { StatSourceSwitch } from '@/core/components/MatchStrategy/StatSourceSwitch';
 import { StrategyField } from '@/core/components/MatchStrategy/StrategyField';
-import { StrategyTools } from '@/core/components/MatchStrategy/StrategyTools';
+import { StrategyTools, type ToolLayout } from '@/core/components/MatchStrategy/StrategyTools';
 import { TeamsView } from '@/core/components/MatchStrategy/TeamsView';
 import { ReportedAutoRecorder } from '@/core/components/ReportedAutoRecorder';
 import { Tabs, TabsList, TabsTrigger } from '@/core/components/animate-ui/radix/tabs';
 import { Button } from '@/core/components/ui/button';
 import { GenericSelector } from '@/core/components/ui/generic-selector';
 import { Input } from '@/core/components/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/core/components/ui/popover';
 import { saveReportedAuto } from '@/core/db/database';
 import { deletedAuto, type ReportedAuto } from '@/core/field-map/reportedAutos';
 import { useFieldOrientation } from '@/core/hooks/useFieldOrientation';
@@ -37,13 +38,14 @@ import { STAT_SOURCES, type StatSource } from '@/core/types/match-strategy';
 import fieldImage from '@/game-template/assets/field.png';
 import { fieldMapConfig } from '@/game-template/field-map-config';
 import { matchStrategyConfig } from '@/game-template/match-strategy-config';
-import { Download, Loader2 } from 'lucide-react';
+import { ChartNoAxesColumn, ChevronDown, ChevronUp, Download, Loader2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'sonner';
 
 const layout = { ...DEFAULT_LAYOUT, ...matchStrategyConfig.fieldLayout };
 type View = 'field' | 'teams';
+const BAR_OPEN_KEY = 'matchStrategyBarOpen';
 
 /** Compare the alliances, and work out a plan on the field before a match. */
 const MatchStrategyPage = () => {
@@ -68,6 +70,17 @@ const MatchStrategyPage = () => {
   const { isRotated, toggleRotated } = useFieldOrientation();
   const isUpright = useMediaQuery('(orientation: portrait) and (max-width: 699px)');
   const isNarrow = useMediaQuery('(max-width: 639px)');
+  /** A phone held sideways. */
+  const isShort = useMediaQuery('(max-height: 500px) and (min-width: 640px)');
+  const isCompact = isNarrow || isShort;
+  // There, the comparison bar takes a quarter of the field's height, so it starts out collapsed.
+  const [isBarOpen, setIsBarOpen] = useState(() => localStorage.getItem(BAR_OPEN_KEY) === 'true');
+  const isCollapsible = isShort && !isFullscreen;
+  const toggleBar = () => {
+    localStorage.setItem(BAR_OPEN_KEY, String(!isBarOpen));
+    setIsBarOpen(!isBarOpen);
+  };
+  const [openSlot, setOpenSlot] = useState<number | null>(null);
   const isFieldShown = isFullscreen || view === 'field';
 
   const planTeams = plan.teams.filter(team => team !== null);
@@ -154,7 +167,7 @@ const MatchStrategyPage = () => {
         onPick={next => {
           pickAuto(slot, next);
           // The list would cover the field on a phone.
-          if (isNarrow) onClose();
+          if (isCompact) onClose();
         }}
         onAdd={strategy.selectedEvent ? () => record() : undefined}
         onEdit={record}
@@ -250,8 +263,8 @@ const MatchStrategyPage = () => {
           <TabsTrigger key={id} value={id} className="px-2 sm:px-3">
             {id === 'autonomous' ? (
               <>
-                <span className="sm:hidden">Auto</span>
-                <span className="hidden sm:inline">{PHASE_LABELS[id]}</span>
+                <span className="sm:hidden short:inline">Auto</span>
+                <span className="hidden sm:inline short:hidden">{PHASE_LABELS[id]}</span>
               </>
             ) : (
               PHASE_LABELS[id]
@@ -262,9 +275,9 @@ const MatchStrategyPage = () => {
     </Tabs>
   );
 
-  const tools = (isRow: boolean) => (
+  const tools = (layout: ToolLayout) => (
     <StrategyTools
-      isRow={isRow}
+      layout={layout}
       isErasing={isErasing}
       onErasingChange={setIsErasing}
       penWidth={penWidth}
@@ -275,7 +288,8 @@ const MatchStrategyPage = () => {
       onUndo={() => strategy.undo(phase)}
       canClear={plan.phases[phase].drawing !== null}
       onClear={clearDrawing}
-      onSave={() => void saveImage(phase)}
+      // A phone held sideways has it in the menu under the title.
+      onSave={isShort && !isFullscreen ? undefined : () => void saveImage(phase)}
       onRotate={toggleRotated}
       isFullscreen={isFullscreen}
       onFullscreenToggle={() => setIsFullscreen(!isFullscreen)}
@@ -298,6 +312,10 @@ const MatchStrategyPage = () => {
       playback={playback}
       onDraw={drawing => strategy.setDrawing(phase, drawing)}
       onMoveRobot={(slot, pose) => strategy.moveRobot(phase, slot, pose)}
+      openSlot={openSlot}
+      onStationTap={
+        isCollapsible ? slot => setOpenSlot(openSlot === slot ? null : slot) : undefined
+      }
     />
   );
 
@@ -320,6 +338,9 @@ const MatchStrategyPage = () => {
       alliances={strategy.alliances}
       autoNames={pickedAutos.map(auto => auto?.name ?? null)}
       isRotated={isRotated}
+      isHidden={isCollapsible && !isBarOpen}
+      openSlot={openSlot}
+      onOpenSlotChange={setOpenSlot}
       renderAutos={renderAutos}
       onTeamChange={strategy.changeTeam}
       onAllianceChange={strategy.applyAlliance}
@@ -378,69 +399,128 @@ const MatchStrategyPage = () => {
     );
   }
 
-  return (
-    <div className="flex h-[calc(100dvh-var(--header-height)-var(--bottom-nav-height,0px))] w-full flex-col gap-2 px-4 py-2 max-sm:h-auto max-sm:px-2 max-sm:pb-[calc(var(--bottom-nav-height,0px)+0.5rem)] short:h-auto short:pb-[calc(var(--bottom-nav-height,0px)+0.5rem)] 2xl:h-[calc(100dvh-var(--header-height)-1rem)]">
-      {/* Set rows instead of wrapping, so that nothing ends up alone on a line. */}
-      <div className="grid shrink-0 grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 lg:flex">
-        <h1 className="text-xl! font-bold whitespace-nowrap sm:text-2xl!">Match Strategy</h1>
-        <div className="flex justify-end gap-2 lg:order-last lg:ml-auto">
-          <Button variant="outline" onClick={clearAll} className="h-10 max-sm:px-3">
-            Clear All
-          </Button>
-          <Button onClick={() => void saveImage()} disabled={isSaving} className="h-10 max-sm:px-3">
-            <Download className="max-sm:hidden" /> Save All
-          </Button>
+  const setup = (
+    <>
+      {strategy.availableEvents.length > 0 && (
+        <div className={isCompact ? 'contents' : 'flex min-w-0 items-center gap-2'}>
+          <span className="text-sm">Event</span>
+          <GenericSelector
+            label="Select Event"
+            value={strategy.selectedEvent}
+            availableOptions={strategy.availableEvents}
+            onValueChange={strategy.setSelectedEvent}
+            placeholder="Select event"
+            className={cn('h-10!', isCompact ? 'w-full' : 'w-32')}
+          />
         </div>
-        {/* What is being compared: the event, the match and where the numbers come from. */}
-        <div className="col-span-2 flex min-w-0 items-center gap-x-4 gap-y-1 max-sm:flex-wrap max-sm:gap-x-2">
-          {strategy.availableEvents.length > 0 && (
-            <div className="flex min-w-0 items-center gap-2 max-sm:flex-1">
-              <span className="text-sm max-sm:sr-only">Event</span>
-              <GenericSelector
-                label="Select Event"
-                value={strategy.selectedEvent}
-                availableOptions={strategy.availableEvents}
-                onValueChange={strategy.setSelectedEvent}
-                placeholder="Select event"
-                className="h-10! w-32 max-sm:w-full"
-              />
-            </div>
-          )}
-          <div className="flex items-center gap-2">
-            <label htmlFor="match-number" className="text-sm whitespace-nowrap max-sm:sr-only">
-              Match #
-            </label>
-            <Input
-              id="match-number"
-              inputMode="numeric"
-              autoComplete="off"
-              placeholder={isNarrow ? 'Match #' : 'Optional'}
-              value={plan.matchNumber}
-              onChange={event => strategy.changeMatchNumber(event.target.value)}
-              className="h-10 w-22"
-            />
-          </div>
-          {statsMenu && (
-            <div className="flex items-center gap-2">
-              <span className="text-sm max-sm:sr-only">Stats</span>
-              {statsMenu}
-            </div>
-          )}
-          <span
-            role="status"
-            className="text-sm whitespace-nowrap text-muted-foreground empty:hidden max-sm:basis-full"
-          >
-            {strategy.lookup === 'searching' && (
-              <Loader2 aria-label="Looking up the match" className="size-4 animate-spin" />
-            )}
-            {strategy.lookup === 'missing' && 'No such match'}
-          </span>
-        </div>
+      )}
+      <div className={isCompact ? 'contents' : 'flex items-center gap-2'}>
+        <label htmlFor="match-number" className="text-sm whitespace-nowrap">
+          Match #
+        </label>
+        <Input
+          id="match-number"
+          inputMode="numeric"
+          autoComplete="off"
+          placeholder="Optional"
+          value={plan.matchNumber}
+          onChange={event => strategy.changeMatchNumber(event.target.value)}
+          className={cn('h-10', !isCompact && 'w-22')}
+        />
       </div>
+      {statsMenu && (
+        <div className={isCompact ? 'contents' : 'flex items-center gap-2'}>
+          <span className="text-sm">Stats</span>
+          {statsMenu}
+        </div>
+      )}
+      <span
+        role="status"
+        className={cn(
+          'text-sm whitespace-nowrap text-muted-foreground empty:hidden',
+          isCompact && 'col-start-2'
+        )}
+      >
+        {strategy.lookup === 'searching' && (
+          <Loader2 aria-label="Looking up the match" className="size-4 animate-spin" />
+        )}
+        {strategy.lookup === 'missing' && 'No such match'}
+      </span>
+    </>
+  );
+  const planButtons = (
+    <>
+      <Button variant="outline" onClick={clearAll} className="h-10 max-sm:px-3">
+        Clear All
+      </Button>
+      <Button onClick={() => void saveImage()} disabled={isSaving} className="h-10 max-sm:px-3">
+        <Download className="max-sm:hidden" /> Save All
+      </Button>
+    </>
+  );
+  // A phone needs its height for the field, so what is set once per match folds away.
+  const compactTitle = (
+    <Popover>
+      <h1 className="min-w-0 text-lg! leading-5 font-bold min-[360px]:text-xl! min-[360px]:leading-6">
+        <PopoverTrigger className="flex min-h-11 max-w-full flex-col justify-center rounded text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <span className="whitespace-nowrap">Match Strategy</span>
+          <span className="flex max-w-full items-center gap-1 text-sm leading-5 font-normal text-muted-foreground">
+            <span className="truncate">
+              {[strategy.selectedEvent, plan.matchNumber ? `Match ${plan.matchNumber}` : 'Match #']
+                .filter(Boolean)
+                .join(' · ')}
+            </span>
+            <ChevronDown aria-hidden className="size-4 shrink-0" />
+          </span>
+        </PopoverTrigger>
+      </h1>
+      <PopoverContent
+        align="start"
+        collisionPadding={8}
+        aria-label="Event, match and stats"
+        className="grid max-h-(--radix-popover-content-available-height) w-72 grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2 overflow-y-auto p-3"
+      >
+        {setup}
+        {isShort && (
+          <div className="col-span-2 grid grid-cols-2 gap-2">
+            {planButtons}
+            <Button
+              variant="outline"
+              className="col-span-2 h-10"
+              disabled={isSaving}
+              onClick={() => void saveImage(phase)}
+            >
+              Save {PHASE_LABELS[phase]} only
+            </Button>
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+
+  return (
+    <div className="flex h-[calc(100dvh-var(--header-height)-var(--bottom-nav-height,0px))] w-full flex-col gap-2 px-4 py-2 max-sm:h-auto max-sm:min-h-[calc(100dvh-var(--header-height))] max-sm:px-2 max-sm:pb-[calc(var(--bottom-nav-height,0px)+0.5rem)] short:h-auto short:min-h-[calc(100dvh-var(--header-height))] short:gap-1.5 short:py-1 short:pb-[calc(var(--bottom-nav-height,0px)+0.25rem)] 2xl:h-[calc(100dvh-var(--header-height)-1rem)]">
+      {/* Set rows instead of wrapping, so that nothing ends up alone on a line. */}
+      {isCompact && !isShort && (
+        <div className="flex shrink-0 items-center justify-between gap-2">
+          {compactTitle}
+          <div className="flex shrink-0 gap-2">{planButtons}</div>
+        </div>
+      )}
+      {!isCompact && (
+        <div className="grid shrink-0 grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 lg:flex">
+          <h1 className="text-2xl! font-bold whitespace-nowrap">Match Strategy</h1>
+          <div className="flex justify-end gap-2 lg:order-last lg:ml-auto">{planButtons}</div>
+          {/* What is being compared: the event, the match and where the numbers come from. */}
+          <div className="col-span-2 flex min-w-0 items-center gap-x-4 gap-y-1">{setup}</div>
+        </div>
+      )}
 
       <div className="flex shrink-0 items-center gap-1 max-sm:flex-wrap sm:gap-2">
+        {isShort && compactTitle}
         {phaseTabs}
-        {phase === 'autonomous' && view === 'field' && (
+        {/* The hint has no room on a phone held upright. Tapping a team offers its autos too. */}
+        {phase === 'autonomous' && view === 'field' && (longestAuto > 0 || !isNarrow) && (
           <div className="flex min-w-0 flex-1 max-sm:order-last max-sm:basis-full">
             <PlaybackControls playback={playback} length={longestAuto} />
           </div>
@@ -451,14 +531,26 @@ const MatchStrategyPage = () => {
           className="ml-auto lg:order-last"
         >
           <TabsList aria-label="View" className="h-11">
-            <TabsTrigger value="field" className="px-3 sm:px-4">
+            <TabsTrigger value="field" className="px-3 max-[360px]:px-2 sm:px-4 short:px-3">
               Field
             </TabsTrigger>
-            <TabsTrigger value="teams" className="px-3 sm:px-4">
+            <TabsTrigger value="teams" className="px-3 max-[360px]:px-2 sm:px-4 short:px-3">
               Teams
             </TabsTrigger>
           </TabsList>
         </Tabs>
+        {isCollapsible && (
+          <Button
+            variant="outline"
+            aria-label="Comparison bar"
+            aria-expanded={isBarOpen}
+            onClick={toggleBar}
+            className="h-11 gap-1 px-2.5"
+          >
+            <ChartNoAxesColumn />
+            {isBarOpen ? <ChevronUp /> : <ChevronDown />}
+          </Button>
+        )}
         <ShortcutList />
       </div>
 
@@ -467,17 +559,20 @@ const MatchStrategyPage = () => {
       <div
         className={cn(
           'relative flex min-h-0 flex-1',
-          // Small screens scroll to a field that is worth drawing on.
-          view === 'field' && 'max-sm:h-[70dvh] max-sm:flex-none short:h-[80dvh] short:flex-none'
+          // The smallest phones scroll a little to a field that is worth drawing on.
+          view === 'field' && 'max-sm:min-h-104 short:min-h-49'
         )}
       >
         {view === 'field' ? (
-          <FieldWorkspace
-            aspectRatio={aspectRatio}
-            isUpright={isUpright}
-            tools={tools}
-            field={field}
-          />
+          // Out of the flow, so that the field takes its size from the room and not the reverse.
+          <div className="absolute inset-0 flex">
+            <FieldWorkspace
+              aspectRatio={aspectRatio}
+              isUpright={isUpright}
+              tools={tools}
+              field={field}
+            />
+          </div>
         ) : (
           <TeamsView
             config={matchStrategyConfig}

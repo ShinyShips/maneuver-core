@@ -14,9 +14,11 @@ The Match Strategy page helps a team **compare the alliances** and **explain a p
 | Play and its slider | `PlaybackControls.tsx` |
 | Six team cards | `TeamsView.tsx` |
 
-`src/core/pages/MatchStrategyPage.tsx` puts them together. **Field** and **Teams** swap in the same spot, so nothing scrolls on a tablet or laptop. Phones scroll.
+`src/core/pages/MatchStrategyPage.tsx` puts them together. **Field** and **Teams** swap in the same spot, so nothing scrolls on a tablet or laptop.
 
-`arrangeField()` in `src/core/lib/fieldLayout.ts` puts the tools beside or above the field, whichever leaves the larger field. In full screen they can share a row with the phase tabs, and the comparison bar shows only when the field stays as large with it.
+On a phone, the event, match number and stat source fold away under the title, and the comparison bar shows only the current phase instead of all three. Held sideways, the bar starts out collapsed to leave the height for the field. A button in the top row opens it, and the device remembers that. The player stations at the ends of the field open the list of teams there too. The Field view then fits on most phones. The smallest ones scroll a little, because the field never gets too small to draw on.
+
+`arrangeField()` in `src/core/lib/fieldLayout.ts` puts the tools beside or above the field, whichever leaves the larger field. Where one column is too short for them, such as on a phone held sideways, the drawing tools go on the left of the field and the rest on the right. In full screen they can share a row with the phase tabs, and the comparison bar shows only when the field stays as large with it.
 
 The page fills the space between the header and the bottom navigation. `BottomNavigation` sets `--bottom-nav-height` on the document while it is showing, and any page that fills the screen can subtract it.
 

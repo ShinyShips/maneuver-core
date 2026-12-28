@@ -36,7 +36,9 @@ export function PlaybackControls({ playback, length }: PlaybackControlsProps) {
           className="h-10 w-full max-w-72 min-w-0 cursor-pointer accent-primary"
         />
       ) : (
-        <span className="truncate text-sm text-muted-foreground">Tap a team to pick its auto</span>
+        <span className="truncate text-sm text-muted-foreground short:max-[800px]:hidden">
+          Tap a team to pick its auto
+        </span>
       )}
     </div>
   );

@@ -3,6 +3,10 @@ export const STATION_DEPTH = { flat: 44, upright: 28 };
 
 const GAP = 8;
 const TOOL_COLUMN = 80;
+/** All nine tools under each other. With less height, they go on both sides of the field. */
+const TOOL_COLUMN_HEIGHT = 402;
+/** Icons without words. */
+const HALF_TOOL_COLUMN = 52;
 const TOOL_ROW = 54;
 const PHASE_ROW = 44;
 /** The phase tabs, playback and tools fit beside each other from this width. */
@@ -24,7 +28,7 @@ export interface FieldSpace {
 }
 
 export interface FieldArrangement {
-  tools: 'beside' | 'above' | 'sharedRow';
+  tools: 'beside' | 'bothSides' | 'above' | 'sharedRow';
   /** Full screen has room for the comparison bar without making the field smaller. */
   hasStats: boolean;
 }
@@ -45,13 +49,20 @@ export function arrangeField({
 
   const isShared = hasPhaseTabs && width >= SHARED_ROW_WIDTH;
   const tabs = hasPhaseTabs ? PHASE_ROW + GAP : 0;
+  // An upright field leaves room for a whole column. The size is zero until it has been measured.
+  const isSplit = (roomHeight: number) =>
+    !isUpright && roomHeight > 0 && roomHeight - tabs < TOOL_COLUMN_HEIGHT;
   const lengths = (roomHeight: number) => ({
-    beside: lengthIn(width - TOOL_COLUMN - GAP, roomHeight - tabs),
+    beside: lengthIn(
+      width - (isSplit(roomHeight) ? 2 * (HALF_TOOL_COLUMN + GAP) : TOOL_COLUMN + GAP),
+      roomHeight - tabs
+    ),
     above: lengthIn(width, roomHeight - TOOL_ROW - GAP - (isShared ? 0 : tabs)),
   });
   const { beside, above } = lengths(height);
   const isBeside = beside >= above;
-  const tools = isBeside ? 'beside' : isShared ? 'sharedRow' : 'above';
+  const besideIn = (roomHeight: number) => (isSplit(roomHeight) ? 'bothSides' : 'beside');
+  const tools = isBeside ? besideIn(height) : isShared ? 'sharedRow' : 'above';
 
   if (!hasPhaseTabs) return { tools, hasStats: false };
 
@@ -63,5 +74,5 @@ export function arrangeField({
   }
   const withStats = lengths(roomWithStats);
   const hasStats = isBeside ? withStats.beside >= beside : withStats.above >= above;
-  return { tools, hasStats };
+  return { tools: isBeside && hasStats ? besideIn(roomWithStats) : tools, hasStats };
 }

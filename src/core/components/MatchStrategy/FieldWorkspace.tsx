@@ -1,9 +1,14 @@
 import { useElementSize } from '@/core/field-map/useFieldSize';
 import { arrangeField } from '@/core/lib/fieldLayout';
 import { useRef, type ReactNode } from 'react';
+import type { ToolLayout } from './StrategyTools';
 
 const GRIDS = {
   beside: { areas: '"tabs tabs" "stats stats" "tools field"', columns: 'auto minmax(0, 1fr)' },
+  bothSides: {
+    areas: '"tabs tabs tabs" "stats stats stats" "tools field more"',
+    columns: 'auto minmax(0, 1fr) auto',
+  },
   above: { areas: '"tabs" "tools" "stats" "field"', columns: 'minmax(0, 1fr)' },
   sharedRow: { areas: '"tabs tools" "stats stats" "field field"', columns: 'auto minmax(0, 1fr)' },
 };
@@ -17,11 +22,11 @@ interface FieldWorkspaceProps {
   stats?: { menu: ReactNode; bar: ReactNode };
   /** Beside the phase tabs. */
   playback?: ReactNode;
-  tools: (isRow: boolean) => ReactNode;
+  tools: (layout: ToolLayout) => ReactNode;
   field: ReactNode;
 }
 
-/** Puts the tools beside or above the field, whichever leaves the larger field. */
+/** Puts the tools beside, around or above the field, whichever leaves the larger field. */
 export function FieldWorkspace({
   aspectRatio,
   isUpright,
@@ -40,6 +45,7 @@ export function FieldWorkspace({
     hasPhaseTabs: phaseTabs !== undefined,
   });
   const { areas, columns } = GRIDS[place];
+  const isBeside = place === 'beside' || place === 'bothSides';
   const rows = areas.split('" "').map(row => (row.includes('field') ? 'minmax(0, 1fr)' : 'auto'));
 
   return (
@@ -65,13 +71,18 @@ export function FieldWorkspace({
       </div>
       <div
         style={{ gridArea: 'tools' }}
-        className={place === 'beside' ? 'flex min-h-0 items-center' : 'min-w-0 pb-2'}
+        className={isBeside ? 'flex min-h-0 items-center' : 'min-w-0 pb-2'}
       >
-        {tools(place !== 'beside')}
+        {tools(place === 'bothSides' ? 'left' : isBeside ? 'column' : 'row')}
       </div>
       <div style={{ gridArea: 'field' }} className="flex min-h-0 min-w-0">
         {field}
       </div>
+      {place === 'bothSides' && (
+        <div style={{ gridArea: 'more' }} className="flex min-h-0 items-center">
+          {tools('right')}
+        </div>
+      )}
     </div>
   );
 }
