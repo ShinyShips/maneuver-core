@@ -16,6 +16,7 @@ import {
 } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { matchStrategyConfig } from '@/game-template/match-strategy-config';
 import MatchStrategyPage from './MatchStrategyPage';
 
 vi.setConfig({ testTimeout: 20_000 });
@@ -269,6 +270,28 @@ describe('stat sources', () => {
     answer({});
     open();
     expect(await slot(/^Red 1, team 1, 33.0 points/)).toBeTruthy();
+  });
+
+  it.each([
+    ['epa', '33.0'],
+    ['opr', '61.5'],
+  ] as const)('uses %s when it is the only source a season shows', async (only, points) => {
+    answer({
+      ...match13,
+      'statbotics /team_events?event=2027test': [
+        { team: 1, epa: { breakdown: { total_points: 33, auto_points: 3 } } },
+      ],
+    });
+    const { sources } = matchStrategyConfig;
+    matchStrategyConfig.sources = { [only]: sources[only] };
+    try {
+      savePlan({ teams: [1, null, null, null, null, null] });
+      open();
+      expect(await slot(new RegExp(`^Red 1, team 1, ${points} points`))).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /^Stats from/ })).toBeNull();
+    } finally {
+      matchStrategyConfig.sources = sources;
+    }
   });
 
   it('uses our own scouting when nothing else is there', async () => {

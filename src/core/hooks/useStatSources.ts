@@ -11,6 +11,8 @@ import { useEffect, useMemo, useState } from 'react';
 
 const CHOICE_KEY = 'matchStrategyStatSource';
 const REFRESH_MS = 5 * 60_000;
+/** Which source to start with. A season may show only some of them. */
+const DEFAULT_ORDER: readonly StatSource[] = ['xp', 'scouted', 'epa', 'opr'];
 
 interface LoadedList {
   key: string;
@@ -111,8 +113,10 @@ export function useStatSources(eventKey: string, teams: number[]) {
     return !!rows && (teams.length ? teams.some(team => rows[team]) : Object.keys(rows).length > 0);
   };
   // Someone's own choice comes back by itself once its numbers do.
+  // Until a source has numbers, the first one stands in for it.
+  const shown = DEFAULT_ORDER.filter(isShown);
   const source: StatSource =
-    choice && isAvailable(choice) ? choice : isAvailable('xp') ? 'xp' : 'scouted';
+    choice && isAvailable(choice) ? choice : (shown.find(isAvailable) ?? shown[0] ?? 'scouted');
 
   return {
     source,

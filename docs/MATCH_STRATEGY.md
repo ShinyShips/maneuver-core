@@ -71,7 +71,7 @@ One source at a time supplies the numbers for all six teams.
 | **EPA** | Statbotics | Yes | Nothing |
 | **Scouted** | Our own data | Yes | Nothing |
 
-The page starts with xP when it is available, and otherwise with Scouted. It remembers the last choice. Sources without data can't be chosen, and the page works without any outside source.
+The page starts with xP when it is available, and otherwise with Scouted. If a season shows neither, it starts with EPA, then OPR. It remembers the last choice. Sources without data can't be chosen, and the page works without any outside source.
 
 - `useStatSources()` chooses the source, and `src/core/lib/statSourceData.ts` fetches the numbers and saves them on the device in `StatSourceDB` for offline use.
 - match13's list for an event only has teams that have played there. Teams that are missing use its list for the whole season.
