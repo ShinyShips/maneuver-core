@@ -1,38 +1,35 @@
 import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Card, CardContent, CardHeader, CardTitle } from "@/core/components/ui/card";
-import { Button } from "@/core/components/ui/button";
-import { Input } from "@/core/components/ui/input";
-import { Label } from "@/core/components/ui/label";
-import { Badge } from "@/core/components/ui/badge";
-import { Alert } from "@/core/components/ui/alert";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/core/components/ui/select";
 import { toast } from "sonner";
-import GameStartSelectTeam from "@/core/components/GameStartComponents/GameStartSelectTeam";
+import { AlertTriangle, PanelLeft } from "lucide-react";
+import { ALLIANCE_STYLES } from "@/core/components/GameStartComponents/allianceStyles";
 import { EventNameSelector } from "@/core/components/GameStartComponents/EventNameSelector";
+import GameStartSelectTeam from "@/core/components/GameStartComponents/GameStartSelectTeam";
+import { MatchNumberPicker } from "@/core/components/GameStartComponents/MatchNumberPicker";
+import {
+  PredictionPicker,
+  type PredictedWinner,
+} from "@/core/components/GameStartComponents/PredictionPicker";
+import { RescoutCard } from "@/core/components/GameStartComponents/RescoutCard";
 import {
   CORE_SCOUT_OPTION_KEYS,
   ScoutOptionsSheet,
 } from "@/core/components/GameStartComponents/ScoutOptionsSheet";
+import { Button } from "@/core/components/ui/button";
+import { useSidebar } from "@/core/components/ui/sidebar";
+import { useGame } from "@/core/contexts/GameContext";
+import { useScout } from "@/core/contexts/ScoutContext";
+import { useGameStartTeam } from "@/core/hooks/useGameStartTeam";
+import { useWorkflowNavigation } from "@/core/hooks/useWorkflowNavigation";
+import { buildMatchKey, isMatchNumber, isMatchType, matchLabel, type MatchType } from "@/core/lib/matchKeys";
+import { loadSchedule } from "@/core/lib/matchScheduleStorage";
 import {
   createMatchPrediction,
   getPredictionForMatch,
   withdrawMatchPrediction,
 } from "@/core/lib/scoutGamificationUtils";
-import { buildMatchKey, isMatchNumber, isMatchType, matchLabel, type MatchType } from "@/core/lib/matchKeys";
-import { loadSchedule } from "@/core/lib/matchScheduleStorage";
 import type { RescoutState } from "@/core/lib/scoutingFlow";
-import { AlertTriangle, RefreshCw } from "lucide-react";
-import { useWorkflowNavigation } from "@/core/hooks/useWorkflowNavigation";
-import { clearScoutingLocalStorage } from "@/core/lib/utils";
-import { useScout } from "@/core/contexts/ScoutContext";
-import { useGame } from "@/core/contexts/GameContext";
+import { clearScoutingLocalStorage, cn, convertTeamRole } from "@/core/lib/utils";
 import type { ScoutOptionsState } from "@/types";
 
 const SCOUT_OPTIONS_STORAGE_KEY = "scoutOptions";
@@ -44,6 +41,9 @@ const DEFAULT_SCOUT_OPTIONS: ScoutOptionsState = {
 
 const MATCH_NUMBER_KEY = "currentMatchNumber";
 const MATCH_TYPE_KEY = "currentMatchType";
+
+/** Takes the scout to what is still missing, such as the team number. */
+const focusOn = (id: string) => document.getElementById(id)?.focus();
 
 /** Starts over for each visit, such as the next team of an alliance that is scouted again. */
 const GameStartPage = () => {
@@ -58,46 +58,28 @@ const GameStartForm = () => {
   const { ui } = useGame();
   const { getNextRoute, isConfigValid } = useWorkflowNavigation();
   const { currentScout } = useScout();
+  const { isMobile, setOpen: setSidebarOpen, setOpenMobile } = useSidebar();
+  const [isEventListOpen, setIsEventListOpen] = useState(false);
 
   const rescout: RescoutState | undefined = states?.rescout?.isRescout ? states.rescout : undefined;
   const isRescoutMode = rescout !== undefined;
-  const rescoutTeam = rescout?.teams[rescout.currentTeamIndex] ?? "";
 
-  const parsePlayerStation = () => {
-    const playerStation = localStorage.getItem("playerStation");
-    if (!playerStation) return { alliance: "", teamPosition: 0 };
+  const role = localStorage.getItem("playerStation") ?? "";
 
-    if (playerStation === "lead") {
-      return { alliance: "", teamPosition: 0 };
-    }
-
-    const parts = playerStation.split("-");
-    if (parts.length === 2 && parts[1]) {
-      const alliance = parts[0];
-      const position = parseInt(parts[1]);
-      return { alliance, teamPosition: position };
-    }
-
-    return { alliance: "", teamPosition: 0 };
-  };
-
-  const stationInfo = parsePlayerStation();
-
-  const [alliance, setAlliance] = useState<string>(
-    rescout?.alliance || states?.inputs?.alliance || stationInfo.alliance || ""
-  );
-  const [matchNumber, setMatchNumber] = useState<string>(() =>
-    String(
-      rescout?.matchNumber || states?.inputs?.matchNumber || localStorage.getItem(MATCH_NUMBER_KEY) || "1"
-    )
-  );
   const [matchType, setMatchType] = useState<MatchType>(() => {
     const saved = rescout?.matchType || states?.inputs?.matchType || localStorage.getItem(MATCH_TYPE_KEY);
     return isMatchType(saved) ? saved : "qm";
   });
-  const [selectTeam, setSelectTeam] = useState<string>(
-    rescoutTeam || states?.inputs?.selectTeam || ""
-  );
+  // One number for each type, so that a look at Semi doesn't lose the scout's place in Qual.
+  const [matchNumbers, setMatchNumbers] = useState<Record<MatchType, string>>(() => ({
+    qm: "1",
+    sf: "1",
+    f: "1",
+    [matchType]: String(
+      rescout?.matchNumber || states?.inputs?.matchNumber || localStorage.getItem(MATCH_NUMBER_KEY) || "1"
+    ),
+  }));
+  const matchNumber = matchNumbers[matchType];
   const [eventKey, setEventKeyOnly] = useState<string>(
     rescout?.eventKey || states?.inputs?.eventKey || localStorage.getItem("eventKey") || ""
   );
@@ -113,7 +95,18 @@ const GameStartForm = () => {
   const isValidMatch = isMatchNumber(matchNumber);
   const matchKey = isValidMatch ? buildMatchKey(matchType, matchNumber) : "";
   const canPredict = isValidMatch && !isRescoutMode && !isPractice;
-  const [predictedWinner, setPredictedWinner] = useState<"red" | "blue" | "none">("none");
+  const selection = useGameStartTeam({
+    eventKey,
+    matchType,
+    matchNumber,
+    isPractice,
+    role,
+    scoutName: currentScout ?? "",
+    initial: { alliance: states?.inputs?.alliance, team: states?.inputs?.selectTeam },
+  });
+  const alliance = rescout?.alliance ?? selection.alliance;
+  const selectTeam = rescout?.teams[rescout.currentTeamIndex] ?? selection.team;
+  const [predictedWinner, setPredictedWinner] = useState<PredictedWinner>("none");
   const [scoutOptions, setScoutOptions] = useState<ScoutOptionsState>(() => {
     const stored = localStorage.getItem(SCOUT_OPTIONS_STORAGE_KEY);
     if (!stored) return DEFAULT_SCOUT_OPTIONS;
@@ -139,7 +132,7 @@ const GameStartForm = () => {
   // Show what this scout predicted for this very match
   useEffect(() => {
     let isCurrent = true;
-    const show = (winner: "red" | "blue" | "none") => {
+    const show = (winner: PredictedWinner) => {
       if (isCurrent) setPredictedWinner(winner);
     };
     if (currentScout && eventKey && matchKey) {
@@ -162,7 +155,7 @@ const GameStartForm = () => {
   }, [scoutOptions]);
 
   // Function to handle prediction changes and save them immediately
-  const handlePredictionChange = async (newPrediction: "red" | "blue" | "none") => {
+  const handlePredictionChange = async (newPrediction: PredictedWinner) => {
     setPredictedWinner(newPrediction);
     if (!currentScout || !eventKey || !canPredict) return;
 
@@ -186,46 +179,41 @@ const GameStartForm = () => {
     }));
   };
 
-  const validateInputs = () => {
-    // Check workflow config is valid
-    if (!isConfigValid) {
-      toast.error("Workflow configuration error: At least one scouting page must be enabled");
-      return false;
+  const openScoutSelector = () => {
+    if (isMobile) {
+      setOpenMobile(true);
+      return;
     }
-
-    const inputs = {
-      matchNumber,
-      alliance,
-      selectTeam,
-      scoutName: currentScout,
-      eventKey,
-    };
-    const hasNull = Object.values(inputs).some((val) => !val || val === "");
-
-    if (!currentScout) {
-      toast.error("Please select a scout from the sidebar first");
-      return false;
-    }
-
-    if (!eventKey) {
-      toast.error("Please set an event name/code first");
-      return false;
-    }
-
-    if (hasNull) {
-      toast.error("Fill In All Fields To Proceed");
-      return false;
-    }
-
-    if (!isValidMatch) {
-      toast.error("Enter a match number of 1 or more");
-      return false;
-    }
-    return true;
+    setSidebarOpen(true);
+    requestAnimationFrame(() => document.getElementById("scout-selector")?.click());
   };
 
+  /** The first thing still missing, and how to fill it in. */
+  const findMissing = () => {
+    if (!currentScout) return { label: "Select scout", fix: openScoutSelector };
+    if (!eventKey) return { label: "Select event", fix: () => setIsEventListOpen(true) };
+    if (!isValidMatch) return { label: "Enter a match number", fix: () => focusOn("match-number") };
+    if (!alliance && selection.isTyping) {
+      return { label: "Choose an alliance", fix: () => focusOn("alliance-blue") };
+    }
+    if (!alliance || !selectTeam) {
+      return selection.isTyping
+        ? { label: "Enter a team", fix: () => focusOn("team-number") }
+        : { label: "Pick a team", fix: () => focusOn("team-blue-1") };
+    }
+    return null;
+  };
+  const missing = findMissing();
+
   const handleStartScouting = async () => {
-    if (!validateInputs()) return;
+    if (missing) {
+      missing.fix();
+      return;
+    }
+    if (!isConfigValid) {
+      toast.error("Workflow configuration error: At least one scouting page must be enabled");
+      return;
+    }
 
     // Save prediction if one was made before the scout or event was chosen
     if (predictedWinner !== "none" && currentScout && eventKey && canPredict) {
@@ -241,7 +229,7 @@ const GameStartForm = () => {
     if (!isRescoutMode && !isPractice) {
       localStorage.setItem("matchNumber", matchNumber);
       localStorage.setItem("selectTeam", selectTeam);
-      localStorage.setItem("alliance", alliance);
+      localStorage.setItem("alliance", alliance ?? "");
     }
     localStorage.setItem(SCOUT_OPTIONS_STORAGE_KEY, JSON.stringify(scoutOptions));
 
@@ -270,271 +258,157 @@ const GameStartForm = () => {
     navigate(isRescoutMode ? "/match-validation" : "/");
   };
 
+  const warning = () => {
+    if (isPractice) return "Practice with made-up teams. Nothing is saved.";
+    const scoutedBy = selection.alreadyScouted?.scoutName;
+    if (isRescoutMode || !selection.alreadyScouted) return "";
+    return scoutedBy === currentScout || !scoutedBy
+      ? "Already scouted. Submitting again replaces it."
+      : `Already scouted by ${scoutedBy}. Submitting again replaces it.`;
+  };
+  const warningText = warning();
+  const isRoleSet = /^(red|blue)-\d$/.test(role);
+  const summary = [
+    isPractice && "Practice",
+    matchLabel(matchType, matchNumber || "–"),
+    alliance && selectTeam &&
+      `${ALLIANCE_STYLES[alliance].name} ${(!isRescoutMode && selection.position) || ""}`.trim(),
+  ].filter(Boolean).join(" · ");
+  const scoutAndRole = (
+    <span className="min-w-0 truncate">
+      <strong>{currentScout || "Select scout"}</strong>
+      {currentScout && (
+        <>
+          {" · "}
+          <span className={cn(isRoleSet && ["font-semibold", ALLIANCE_STYLES[role.startsWith("red") ? "red" : "blue"].text])}>
+            {role ? convertTeamRole(role) : "No role"}
+          </span>
+        </>
+      )}
+    </span>
+  );
 
   return (
-    <div className="min-h-screen pt-4 2xl:pt-12 w-full flex flex-col items-center px-4 pb-24 2xl:pb-6">
-      <div className="w-full max-w-2xl">
-        <h1 className="text-2xl font-bold pb-4">Game Start</h1>
-      </div>
-      <div className="flex flex-col items-center gap-6 max-w-2xl w-full flex-1 pb-8 md:pb-4">
+    <div className="flex h-[calc(100dvh-var(--header-height)-var(--bottom-nav-height,0px))] w-full flex-col 2xl:h-[calc(100dvh-var(--header-height)-1rem)]">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2.5 sm:py-4 short:py-1.5">
+        <div
+          className={cn(
+            "mx-auto grid w-full max-w-2xl grid-cols-[minmax(0,1fr)] gap-3.5 short:gap-2 short:sm:max-w-none",
+            // A sideways phone has no height to spare: settings on the left, teams on the right.
+            !isRescoutMode && "short:sm:grid-cols-2 short:sm:grid-rows-[auto_auto_auto_1fr] short:sm:gap-x-4"
+          )}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-2xl! font-bold">Game Start</h1>
+            <ScoutOptionsSheet
+              options={scoutOptions}
+              onOptionChange={handleScoutOptionChange}
+              customContent={ui.ScoutOptionsContent}
+            />
+          </div>
 
-        {!currentScout && (
-          <Card className="w-full border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/20">
-            <CardContent>
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="h-5 w-5 text-orange-500" />
-                <span className="text-sm text-amber-700">
-                  Please select a scout from the sidebar before starting
-                </span>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Re-scout mode banner */}
-        {rescout && (
-          <Alert className="flex border-amber-500 bg-amber-50 dark:bg-amber-950/20 py-3">
-            <div className="flex items-center gap-3 w-full">
-              <RefreshCw className="h-4 w-4 text-amber-600 shrink-0" />
-              <div className="text-sm text-amber-800 dark:text-amber-200">
-                <span className="font-semibold">Re-scouting:</span>{" "}
-                {rescout.eventKey} {matchLabel(rescout.matchType, rescout.matchNumber)} for Team{" "}
-                <strong>{rescoutTeam}</strong>
-                {rescout.teams.length > 1 && (
-                  <span className="ml-2 opacity-75">
-                    ({rescout.currentTeamIndex + 1}/{rescout.teams.length})
-                  </span>
+          {rescout ? (
+            <RescoutCard rescout={rescout} />
+          ) : (
+            <>
+              <section aria-label="Scout, role and event" className="grid grid-cols-2 gap-2">
+                {isMobile || !currentScout ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={openScoutSelector}
+                    aria-label={
+                      currentScout
+                        ? `Scouting as ${currentScout}, ${role ? convertTeamRole(role) : "no role"}. Change it in the sidebar`
+                        : "Select scout in the sidebar"
+                    }
+                    className={cn(
+                      "h-11 min-w-0 justify-start px-3 font-normal",
+                      !currentScout &&
+                        "border-amber-500 text-amber-700 dark:border-amber-500 dark:text-amber-400"
+                    )}
+                  >
+                    {!currentScout && <AlertTriangle />}
+                    {scoutAndRole}
+                    <PanelLeft className="ml-auto opacity-60" />
+                  </Button>
+                ) : (
+                  // The sidebar is right there.
+                  <p className="flex h-11 min-w-0 items-center text-sm">{scoutAndRole}</p>
                 )}
-              </div>
-            </div>
-          </Alert>
-        )}
-
-        {/* Main Form Card */}
-        <Card className="w-full">
-          <CardHeader>
-            <div className="flex items-start justify-between gap-3">
-              <div className="space-y-1">
-                <CardTitle className="text-xl">Match Information</CardTitle>
-                {currentScout && (
-                  <p className="text-sm text-muted-foreground">
-                    Scouting as:{" "}
-                    <span className="font-medium">{currentScout}</span>
-                  </p>
-                )}
-              </div>
-
-              <ScoutOptionsSheet
-                options={scoutOptions}
-                onOptionChange={handleScoutOptionChange}
-                customContent={ui.ScoutOptionsContent}
-              />
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-6">
-
-            <div className="space-y-2">
-              <Label>Event Name/Code</Label>
-              <div className={isRescoutMode ? "opacity-50 pointer-events-none" : ""}>
                 <EventNameSelector
                   currentEventKey={eventKey}
                   onEventKeyChange={setEventKey}
+                  isRequired
+                  className="h-11 min-w-0"
+                  open={isEventListOpen}
+                  onOpenChange={setIsEventListOpen}
                 />
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Event name will be included in all scouting data for this session
-              </p>
-            </div>
+              </section>
 
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="match-number">Match Number</Label>
-                <span className="text-xs text-muted-foreground">
-                  Auto-increments after each match
-                </span>
-              </div>
-              <div className="flex gap-2">
-                <Select
-                  value={matchType}
-                  onValueChange={(value) => setMatchType(value as MatchType)}
-                  disabled={isRescoutMode}
-                >
-                  <SelectTrigger className="w-24 h-12">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="qm">Qual</SelectItem>
-                    <SelectItem value="sf">Semi</SelectItem>
-                    <SelectItem value="f">Final</SelectItem>
-                  </SelectContent>
-                </Select>
-                <Input
-                  id="match-number"
-                  type="number"
-                  inputMode="numeric"
-                  placeholder={matchType === "qm" ? "e.g., 24" : matchType === "sf" ? "e.g., 1" : "e.g., 1"}
-                  value={matchNumber}
-                  onChange={(e) => setMatchNumber(e.target.value)}
-                  className={`text-lg flex-1 h-12 ${isRescoutMode ? 'bg-muted cursor-not-allowed' : ''}`}
-                  disabled={isRescoutMode}
-                />
-              </div>
-              {matchType === "sf" && (
-                <p className="text-xs text-muted-foreground">
-                  Enter semifinal # (1-13) → Creates sf#m1
-                </p>
-              )}
-              {matchType === "f" && (
-                <p className="text-xs text-muted-foreground">
-                  Enter match # (1-3) → Creates f1m#
-                </p>
-              )}
-            </div>
+              <MatchNumberPicker
+                matchType={matchType}
+                onMatchTypeChange={setMatchType}
+                matchNumber={matchNumber}
+                onMatchNumberChange={number =>
+                  setMatchNumbers(previous => ({ ...previous, [matchType]: number }))
+                }
+                hasSchedule={selection.lastMatch > 0}
+              />
 
-            {/* Alliance Selection with Buttons */}
-            <div className="space-y-2">
-              <Label>Alliance</Label>
-              <div className="grid grid-cols-2 gap-3">
-                <Button
-                  variant={alliance === "red" ? "default" : "outline"}
-                  onClick={() => setAlliance("red")}
-                  disabled={isRescoutMode}
-                  className={`h-12 text-lg font-semibold ${alliance === "red"
-                    ? "bg-red-500 hover:bg-red-600 text-white"
-                    : "hover:bg-red-50 hover:text-red-600 hover:border-red-300"
-                    } ${isRescoutMode ? 'cursor-not-allowed' : ''}`}
-                >
-                  <Badge
-                    variant={alliance === "red" ? "secondary" : "destructive"}
-                    className={`w-3 h-3 p-0 mr-2 ${alliance === "red" ? "bg-white" : "bg-red-500"}`}
-                  />
-                  Red Alliance
-                </Button>
-                <Button
-                  variant={alliance === "blue" ? "default" : "outline"}
-                  onClick={() => setAlliance("blue")}
-                  disabled={isRescoutMode}
-                  className={`h-12 text-lg font-semibold ${alliance === "blue"
-                    ? "bg-blue-500 hover:bg-blue-600 text-white"
-                    : "hover:bg-blue-50 hover:text-blue-600 hover:border-blue-300"
-                    } ${isRescoutMode ? 'cursor-not-allowed' : ''}`}
-                >
-                  <Badge
-                    variant={alliance === "blue" ? "secondary" : "default"}
-                    className={`w-3 h-3 p-0 mr-2 ${alliance === "blue" ? "bg-white" : "bg-blue-500"}`}
-                  />
-                  Blue Alliance
-                </Button>
-              </div>
-            </div>
+              <GameStartSelectTeam
+                selection={selection}
+                eventKey={eventKey}
+                matchType={matchType}
+                matchNumber={matchNumber}
+                isPractice={isPractice}
+                onPracticeChange={setWantsPractice}
+                className="short:sm:col-start-2 short:sm:row-span-4 short:sm:row-start-1"
+              />
 
-            {/* Alliance Prediction Selection */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label>Alliance Prediction (Optional)</Label>
-                <span className="text-xs text-muted-foreground">
-                  {isRescoutMode ? "Locked during re-scout" : "Earn points for correct predictions"}
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                <Button
-                  variant={predictedWinner === "red" ? "default" : "outline"}
-                  onClick={() => handlePredictionChange("red")}
-                  disabled={!canPredict}
-                  className={`h-10 text-sm font-medium ${predictedWinner === "red"
-                    ? "bg-red-500 hover:bg-red-600 text-white"
-                    : "hover:bg-red-50 hover:text-red-600 hover:border-red-300"
-                    }`}
-                >
-                  Red Wins
-                </Button>
-                <Button
-                  variant={predictedWinner === "blue" ? "default" : "outline"}
-                  onClick={() => handlePredictionChange("blue")}
-                  disabled={!canPredict}
-                  className={`h-10 text-sm font-medium ${predictedWinner === "blue"
-                    ? "bg-blue-500 hover:bg-blue-600 text-white"
-                    : "hover:bg-blue-50 hover:text-blue-600 hover:border-blue-300"
-                    }`}
-                >
-                  Blue Wins
-                </Button>
-                <Button
-                  variant={predictedWinner === "none" ? "default" : "outline"}
-                  onClick={() => handlePredictionChange("none")}
-                  disabled={!canPredict}
-                  className="h-10 text-sm font-medium"
-                >
-                  No Prediction
-                </Button>
-              </div>
-              {predictedWinner !== "none" && (
-                <p className="text-xs text-muted-foreground">
-                  Predicting <span className="font-medium capitalize">{predictedWinner} Alliance</span> will win this match
-                </p>
-              )}
-            </div>
-
-            {/* Team Selection */}
-            <div className="space-y-2">
-              <Label>Team Selection</Label>
-              {isRescoutMode ? (
-                <p className="rounded-lg border p-3 text-xl font-semibold">{rescoutTeam}</p>
-              ) : (
-                <GameStartSelectTeam
-                  value={selectTeam}
-                  onChange={setSelectTeam}
-                  eventKey={eventKey}
-                  matchType={matchType}
-                  matchNumber={matchNumber}
-                  alliance={alliance}
-                  scoutName={currentScout ?? ""}
-                  position={stationInfo.teamPosition}
-                  isPractice={isPractice}
-                  onPracticeChange={setWantsPractice}
-                />
-              )}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Action Buttons */}
-        <div className="flex gap-4 w-full">
-          <Button
-            variant="outline"
-            onClick={handleGoBack}
-            className="flex-1 h-12 text-lg"
-          >
-            Back
-          </Button>
-          <Button
-            onClick={handleStartScouting}
-            className="flex-2 h-12 text-lg font-semibold"
-            disabled={!isValidMatch || !alliance || !selectTeam || !currentScout || !eventKey}
-          >
-            Start Scouting
-          </Button>
+              <PredictionPicker
+                value={predictedWinner}
+                onChange={handlePredictionChange}
+                disabled={!canPredict}
+              />
+            </>
+          )}
         </div>
-
-        {/* Status Indicator */}
-        {isValidMatch && alliance && selectTeam && currentScout && eventKey && (
-          <Card className="w-full border-green-200 bg-green-50 dark:border-green-800 dark:bg-green-950/20">
-            <CardContent>
-              <div className="flex items-center gap-2">
-                <Badge className="bg-green-600">Ready</Badge>
-                <span className="text-sm text-green-700 dark:text-green-300">
-                  {eventKey} • {matchLabel(matchType, matchNumber)} •{" "}
-                  {alliance.charAt(0).toUpperCase() + alliance.slice(1)} Alliance
-                  • Team {selectTeam} • {currentScout}
-                </span>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Bottom spacing for mobile */}
-        <div className="h-8 md:h-6" />
       </div>
+
+      <footer className="shrink-0 border-t bg-card px-4 py-2">
+        <div className="mx-auto flex max-w-2xl flex-col gap-x-4 gap-y-2 sm:flex-row sm:items-center short:sm:max-w-none">
+          <div className="min-w-0 flex-1">
+            <p role="status" className="flex items-center gap-2 text-sm text-amber-700 empty:hidden dark:text-amber-400">
+              {warningText && <AlertTriangle aria-hidden className="size-4 shrink-0" />}
+              {warningText}
+            </p>
+            <p aria-live="polite" className="flex items-baseline gap-2.5 whitespace-nowrap">
+              <strong
+                className={cn(
+                  "text-xl leading-6 tabular-nums",
+                  alliance && selectTeam ? ALLIANCE_STYLES[alliance].text : "text-muted-foreground"
+                )}
+              >
+                {selectTeam || "–"}
+              </strong>
+              <span className="text-sm text-muted-foreground">{summary}</span>
+            </p>
+          </div>
+          <div className="grid grid-cols-[1fr_2fr] gap-4 sm:w-90">
+            <Button variant="outline" onClick={handleGoBack} className="h-12 text-lg">
+              Back
+            </Button>
+            <Button
+              variant={missing ? "secondary" : "default"}
+              onClick={handleStartScouting}
+              className="h-12 text-lg font-semibold"
+            >
+              {missing?.label ?? "Start Scouting"}
+            </Button>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 };

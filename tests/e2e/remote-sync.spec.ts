@@ -109,7 +109,7 @@ test('the mobile header leaves the start of each page visible after scrolling', 
   await page.setViewportSize({ width: 390, height: 560 });
   const inset = page.locator('main[data-slot="sidebar-inset"]');
   const header = inset.locator(':scope > header');
-  for (const path of ['/remote-sync/device', '/game-start']) {
+  for (const path of ['/remote-sync/device', '/match-validation']) {
     await page.goto(path);
     const first = page.getByRole('heading', { level: 1 }).first();
     await expect(first).toBeVisible();

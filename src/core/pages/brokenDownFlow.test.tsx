@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
+import { SidebarProvider } from '@/core/components/ui/sidebar';
 import { db } from '@/core/db/database';
 import { workflowConfig } from '@/game-template/game-schema';
 import AutoScoringPage from './AutoScoringPage';
@@ -34,7 +35,11 @@ function openPage(pathname: string, state: object = { inputs }) {
   return render(
     <MemoryRouter initialEntries={[{ pathname, state }]}>
       <Routes>
-        <Route path="/game-start" element={<GameStartPage />} />
+        <Route path="/game-start" element={
+            <SidebarProvider>
+              <GameStartPage />
+            </SidebarProvider>
+          } />
         <Route path="/auto-start" element={<p>Start position page</p>} />
         <Route path="/auto-scoring" element={<AutoScoringPage />} />
         <Route path="/teleop-scoring" element={<TeleopScoringPage />} />

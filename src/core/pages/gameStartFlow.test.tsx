@@ -32,6 +32,10 @@ const pages = { ...workflowConfig.pages };
 const number = () => screen.getByLabelText<HTMLInputElement>('Match Number');
 const team = (name: string) => screen.findByRole('button', { name }, PATIENT);
 const ready = (text: RegExp) => screen.findByText(text, {}, PATIENT);
+/** The team and match in the bottom bar, which is what gets saved. */
+const chosen = () => screen.getByRole('contentinfo').querySelector('[aria-live]')!.textContent;
+const choose = (text: string) => waitFor(() => expect(chosen()).toBe(text), PATIENT);
+const isMissing = (what: string) => screen.getByRole('button', { name: what });
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 const saved = async () =>
   (await db.scoutingData.toArray()).map(({ matchKey, teamNumber }) => `${matchKey} ${teamNumber}`);
@@ -58,9 +62,7 @@ function open(state?: object) {
 
 /** Starts the match and submits it from the last page. */
 async function scout() {
-  const start = screen.getByRole('button', { name: 'Start Scouting' });
-  await waitFor(() => expect(start).toBeEnabled(), PATIENT);
-  fireEvent.click(start);
+  fireEvent.click(await screen.findByRole('button', { name: 'Start Scouting' }, PATIENT));
   fireEvent.click(await screen.findByRole('button', { name: /Submit/ }, PATIENT));
 }
 
@@ -87,19 +89,61 @@ afterEach(() => void Object.assign(workflowConfig.pages, pages));
 describe('teams', () => {
   it('belong to the match on screen the moment it changes', async () => {
     open();
-    await ready(/Qual 1 .* Team 12 /);
+    await choose('12Qual 1 · Red 2');
     fireEvent.change(number(), { target: { value: '3' } });
     // No waiting: pressing Start right away must not save match 3 with match 1's team.
-    expect(screen.getByText(/Qual 3 .* Team 32 /)).toBeTruthy();
+    expect(chosen()).toBe('32Qual 3 · Red 2');
+    click('Previous match');
+    expect(chosen()).toBe('–Qual 2');
+    click('Previous match');
+    expect(chosen()).toBe('12Qual 1 · Red 2');
+  });
+
+  it('of both alliances are offered, and one tap picks the alliance too', async () => {
+    open();
+    await choose('12Qual 1 · Red 2');
+    expect(screen.getByText('Picked by your role')).toBeTruthy();
+    click('Blue 3, team 16');
+    expect(chosen()).toBe('16Qual 1 · Blue 3');
+    expect(screen.getByText('Not your assigned team')).toBeTruthy();
+    await scout();
+    await waitFor(async () => expect(await saved()).toEqual(['qm1 16']), PATIENT);
+    expect((await db.scoutingData.toArray())[0]).toMatchObject({ allianceColor: 'blue' });
+  });
+
+  it('that are not in the line-up can be typed, until the match changes', async () => {
+    open();
+    await choose('12Qual 1 · Red 2');
+    click('Different team?');
+    expect(isMissing('Enter a team')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Team number'), { target: { value: '9x9' } });
+    click('Blue');
+    expect(chosen()).toBe('99Qual 1 · Blue');
+    click('Back to the line-up');
+    expect(chosen()).toBe('12Qual 1 · Red 2');
+    click('Different team?');
+    fireEvent.change(number(), { target: { value: '3' } });
+    expect(chosen()).toBe('32Qual 3 · Red 2');
+  });
+
+  it('have to be picked by a lead, who has no place of their own', async () => {
+    localStorage.setItem('playerStation', 'lead');
+    open();
+    click('Pick a team');
+    const first = screen.getByRole('button', { name: 'Blue 1, team 14' });
+    expect(document.activeElement).toBe(first);
+    fireEvent.click(first);
+    expect(chosen()).toBe('14Qual 1 · Blue 1');
   });
 
   it('are typed for a match that is not in the schedule', async () => {
     open();
-    await ready(/Team 12 /);
+    await choose('12Qual 1 · Red 2');
     fireEvent.change(number(), { target: { value: '99' } });
-    expect(screen.getByText(/Qual 99 isn't in the schedule/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Start Scouting' })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('Team'), { target: { value: '254' } });
+    expect(screen.getByText(/Qual 99 isn't in the schedule \(1 to 3\)/)).toBeTruthy();
+    click('Enter a team');
+    expect(document.activeElement).toBe(screen.getByLabelText('Team number'));
+    fireEvent.change(screen.getByLabelText('Team number'), { target: { value: '254' } });
     await scout();
     await waitFor(async () => expect(await saved()).toEqual(['qm99 254']), PATIENT);
   });
@@ -107,26 +151,26 @@ describe('teams', () => {
   it('of the last event are not offered at the next one', async () => {
     localStorage.setItem('eventKey', '2027txho');
     open();
-    expect(await ready(/schedule for 2027txho isn't on this device yet/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /^12/ })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Start Scouting' })).toBeDisabled();
+    expect(await ready(/The 2027txho schedule isn't on this device yet/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /team 12/ })).toBeNull();
+    expect(isMissing('Enter a team')).toBeTruthy();
   });
 
   it('that are made up are never saved, and do not move the match number', async () => {
     localStorage.setItem('eventKey', '2027txho');
     localStorage.setItem('currentMatchNumber', '5');
     open();
-    fireEvent.click(await team('Practice with made-up teams'));
-    await team('0002 Your position');
+    fireEvent.click(await team('Practice match'));
+    await team('Red 2, team 0002, You');
     expect(screen.getByRole('button', { name: 'Red Wins' })).toBeDisabled();
     await scout();
     await waitFor(() => expect(page()).toBe('/game-start'), PATIENT);
-    expect(await team('0002 Your position')).toBeTruthy();
+    expect(await team('Red 2, team 0002, You')).toBeTruthy();
     expect(await saved()).toEqual([]);
     expect(localStorage.getItem('currentMatchNumber')).toBe('5');
-    click('Stop');
-    expect(screen.queryByRole('button', { name: /^0002/ })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Start Scouting' })).toBeDisabled();
+    click('Stop practicing');
+    expect(screen.queryByRole('button', { name: /team 0002/ })).toBeNull();
+    expect(isMissing('Enter a team')).toBeTruthy();
   });
 });
 
@@ -136,12 +180,22 @@ describe('match type', () => {
     localStorage.setItem('currentMatchNumber', '3');
     open();
     // Not the teams of Qual 3.
-    expect(await ready(/only has qualification matches/)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Team'), { target: { value: '254' } });
+    expect(await ready(/Playoff line-ups aren't in the schedule/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Team number'), { target: { value: '254' } });
     await scout();
     await waitFor(async () => expect(await saved()).toEqual(['sf3m1 254']), PATIENT);
     await waitFor(() => expect(number().value).toBe('4'), PATIENT);
     expect(localStorage.getItem('currentMatchType')).toBe('sf');
+  });
+
+  it('can be looked at without losing the match number', async () => {
+    localStorage.setItem('currentMatchNumber', '3');
+    open();
+    await choose('32Qual 3 · Red 2');
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Semi' }));
+    expect(chosen()).toBe('–Semi 1');
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Qual' }));
+    expect(chosen()).toBe('32Qual 3 · Red 2');
   });
 });
 
@@ -159,9 +213,10 @@ describe('scouting an old match again', () => {
   it('goes through the alliance and leaves the scout where they were', async () => {
     localStorage.setItem('currentMatchNumber', '40');
     open({ rescout });
-    await ready(/Semi 3 .* Team 71 /);
+    await choose('71Semi 3 · Blue');
+    expect(screen.getByText(/2027early · Blue alliance · team 1 of 2/)).toBeTruthy();
     await scout();
-    await ready(/Semi 3 .* Team 72 /);
+    await choose('72Semi 3 · Blue');
     await scout();
     await waitFor(() => expect(page()).toBe('/match-validation'), PATIENT);
     expect((await saved()).sort()).toEqual(['sf3m1 71', 'sf3m1 72']);
@@ -215,7 +270,7 @@ describe('predictions', () => {
 
   it('are taken back with No Prediction, and do not return from another device', async () => {
     open();
-    await ready(/Team 12 /);
+    await choose('12Qual 1 · Red 2');
     click('Red Wins');
     await waitFor(
       async () => expect(await getPredictionForMatch('Casey', EVENT, 1)).toBeTruthy(),
@@ -276,6 +331,8 @@ it('says which teams were already scouted in this match only', async () => {
   await saveScoutingEntries([entry('qm3', 31), entry('sf3m1', 33)]);
   localStorage.setItem('currentMatchNumber', '3');
   open();
-  expect(await team('31 Scouted')).toBeTruthy();
-  expect(screen.getByRole('button', { name: '33' })).toBeTruthy();
+  fireEvent.click(await team('Red 1, team 31, Scouted'));
+  expect(screen.getByText('Already scouted by Sam. Submitting again replaces it.')).toBeTruthy();
+  click('Red 3, team 33');
+  expect(screen.queryByText(/Already scouted/)).toBeNull();
 });

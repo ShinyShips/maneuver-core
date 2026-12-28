@@ -21,6 +21,7 @@ import {
 } from '@/core/sync/remoteSyncConnection';
 import { enqueueScoutProfileUpsert } from '@/core/sync/canonicalDocumentQueue';
 import { syncScoutingEntries } from '@/core/sync/remoteSyncEngine';
+import { SidebarProvider } from '@/core/components/ui/sidebar';
 import GameStartPage from '@/core/pages/GameStartPage';
 
 vi.mock('@/core/contexts/ScoutContext', () => ({ useScout: () => ({ currentScout: 'Casey' }) }));
@@ -80,10 +81,12 @@ it('saves Red Wins from the match input as a syncable, scoreable prediction', as
   localStorage.setItem('eventKey', eventKey);
   render(
     <MemoryRouter>
-      <GameStartPage />
+      <SidebarProvider>
+        <GameStartPage />
+      </SidebarProvider>
     </MemoryRouter>
   );
-  const input = screen.getByRole('spinbutton', { name: /match/i });
+  const input = screen.getByLabelText('Match Number');
   const red = screen.getByRole('button', { name: 'Red Wins' });
   fireEvent.change(input, { target: { value: '' } });
   expect(red).toBeDisabled();

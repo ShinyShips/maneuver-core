@@ -83,7 +83,7 @@ describe('the saved schedule', () => {
 
 describe('the teams of a match', () => {
   const find = (matchType: 'qm' | 'sf', matchNumber: string, eventKey = '2027txda') =>
-    scheduledTeams({ eventKey, matchType, matchNumber, alliance: 'red' });
+    scheduledTeams({ eventKey, matchType, matchNumber }, 'red');
 
   it('are found by the match number, and never come from another match', () => {
     // Match 2 was removed from the schedule, so the place in the list is not the number.

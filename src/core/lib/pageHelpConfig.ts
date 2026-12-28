@@ -11,7 +11,7 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
     content: [
       "This is the home page of Maneuver, your comprehensive FRC scouting solution.",
       "To get started, you can load demo data to explore the app's features, or use the sidebar menu to navigate to different sections.",
-      "Demo data includes 51 sample matches and 14 teams to help you understand how the scouting system works.",
+      "Demo data includes 75 sample matches and 30 teams to help you understand how the scouting system works. Remote Sync never sends it.",
       "Use the sidebar menu to access scouting forms, data management, and strategy tools.",
       "Each page has detailed help available via tooltips or dialogs.",
       "Click the ❓ icon on each page for quick tips or in-depth tutorials.",
@@ -20,19 +20,14 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
     ]
   },
   "/game-start": {
-    title: "Game Start Setup",
+    title: "Game Start",
     useDialog: true,
     content: [
-      "![Game Start Demo](./assets/tutorials/game-start-demo.gif)",
-      "This page is where you begin each scouting session by setting up match details.",
-      "1. Make sure your scout name is selected in the sidebar first",
-      "2. Add or select an event name",
-      "3. Choose Qual, Semi or Final, and enter the match number. It goes up by one after each match.",
-      "4. Choose your alliance color (Red/Blue) based on your position",
-      "5. Select the team you'll be watching. If the match isn't in the schedule, type the team number.",
-      "6. Predict the winner if you like. No Prediction takes it back.",
-      "7. Double-check all information before proceeding to Auto phase",
-      "Pro tip: Selecting your role will auto select alliance color and team slot to make selection faster."
+      "1. Set your scout and role in the sidebar, and the event here. They stay set on this device.",
+      "2. Check the match number. It goes up by one after each match you submit.",
+      "3. Your role picks your team. Tap another team to scout that one instead.",
+      "4. If the match isn't in the schedule, choose the alliance and type the team number.",
+      "5. Predict the winning alliance to earn points, or leave it on No Prediction."
     ]
   },
   "/auto-start": {
@@ -111,7 +106,7 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
     title: "Match Strategy",
     content: [
       "Compare the alliances and explain your plan before a match.",
-      "1. Enter a match number to fill in the teams, or tap a slot to pick one. You can type any team number.",
+      "1. Enter a match number to fill in the teams, or tap a slot to pick one. You can type any team number. On a phone, the event, match number and stats menu are under the title.",
       "2. Compare the alliances' points at the top. Open Teams for every team's stats, and use the menu in the middle to choose where the numbers come from.",
       "3. Draw on the field. Each phase keeps its own drawing and robot positions.",
       "4. Drag a robot to move it. Tap it, then drag its white handle, to turn it. The thick side is the front.",

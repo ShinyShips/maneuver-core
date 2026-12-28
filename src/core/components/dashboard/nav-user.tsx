@@ -74,6 +74,7 @@ export function NavUser() {
           <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
               <SidebarMenuButton
+                id="scout-selector"
                 size="lg"
                 className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
               >

@@ -47,12 +47,19 @@ High-level flow:
 
 ## Game Start
 
+Scouts check this page before every match, and most of it is already filled in. With everything set, the next match starts with one tap.
+
+- The scout and role are set in the sidebar, and this page only shows them.
+- Both alliances are shown at once. The role's team is already picked, and a tap on another team picks its alliance too. `useGameStartTeam()` works this out while rendering. Don't move it into an effect: a delay there once saved the previous match's team.
+- The bar at the bottom shows what will be saved. If something is missing, the Start button says what, and takes the scout there.
+- A phone held sideways gets two columns.
+
 **Teams** come from the schedule of the selected event, found by match number. If this very match isn't in it, the scout types the team. The page never shows teams from another match or another event.
 
 - The schedule is saved with its event in `src/core/lib/matchScheduleStorage.ts`, and only that file reads or writes it. If the event doesn't match, `loadSchedule()` returns nothing. Loading or receiving a schedule replaces the old one and selects its event.
 - Playoff matches have no schedule, so their teams are always typed.
 - A team that was scouted but isn't scheduled takes a scheduled team's place, marked "In for 2056". Another scout's swap never takes this device's own place.
-- **Practice with made-up teams** is offered only while there is no schedule. Practice matches are never saved, so they can't reach stats or other devices, and they don't move the match number.
+- **Practice match** uses made-up teams, and is offered only while there is no schedule. Practice matches are never saved, so they can't reach stats or other devices, and they don't move the match number.
 
 **Match type** stays as it was for the next match. Semi 3 is saved as `sf3m1` and Final 2 as `f1m2` (`src/core/lib/matchKeys.ts`).
 
