@@ -4,11 +4,14 @@ import {
   STAKE_VALUES,
   updateScoutWithPredictionResult,
 } from '@/db';
+import { matchLabel, parseMatchKey } from '@/core/lib/matchKeys';
 import type { TBAMatchData } from '@/core/lib/tbaMatchData';
 import type { TBAMatch } from '@/core/lib/tba';
 
 export interface PredictionRewardResult {
-  matchNumber: number;
+  matchKey: string;
+  /** Such as "Qual 24". */
+  label: string;
   winner: 'red' | 'blue' | 'tie';
   predictionsCount: number;
   correctPredictions: number;
@@ -33,6 +36,11 @@ type MatchLike = Pick<TBAMatchData, 'key' | 'event_key' | 'match_number' | 'winn
     red?: { score?: number };
     blue?: { score?: number };
   };
+};
+
+const describeMatch = (match: MatchLike): string => {
+  const parsed = parseMatchKey(match.key);
+  return parsed ? matchLabel(parsed.matchType, parsed.matchNumber) : match.key;
 };
 
 const getMatchWinner = (match: MatchLike): 'red' | 'blue' | 'tie' => {
@@ -69,13 +77,14 @@ export async function processPredictionRewardsForMatches(
   } = options;
 
   const normalizedMatches: MatchLike[] = [];
-  const seenMatchNumbers = new Set<number>();
+  const seenMatches = new Set<string>();
 
   for (const match of matches) {
     if (!match || typeof match.match_number !== 'number') continue;
-    if (seenMatchNumbers.has(match.match_number)) continue;
+    // Qual 3 and Semi 3 have the same number, so only the key tells matches apart.
+    if (seenMatches.has(match.key)) continue;
 
-    seenMatchNumbers.add(match.match_number);
+    seenMatches.add(match.key);
     normalizedMatches.push(match as MatchLike);
   }
 
@@ -90,7 +99,7 @@ export async function processPredictionRewardsForMatches(
     if (onlyFinalResults && !hasFinalResult(match)) continue;
 
     const winner = getMatchWinner(match);
-    const predictions = await getAllPredictionsForMatch(effectiveEventKey, match.match_number);
+    const predictions = await getAllPredictionsForMatch(effectiveEventKey, match.key);
     const unverifiedPredictions = predictions.filter((prediction) => !prediction.verified);
 
     let matchCorrectPredictions = 0;
@@ -108,7 +117,7 @@ export async function processPredictionRewardsForMatches(
         isCorrect,
         STAKE_VALUES.CORRECT_PREDICTION,
         effectiveEventKey,
-        match.match_number
+        match.key
       );
 
       matchStakesAwarded += stakesAwarded;
@@ -117,7 +126,8 @@ export async function processPredictionRewardsForMatches(
 
     if (includeZeroResultMatches || unverifiedPredictions.length > 0) {
       results.push({
-        matchNumber: match.match_number,
+        matchKey: match.key,
+        label: describeMatch(match),
         winner,
         predictionsCount: unverifiedPredictions.length,
         correctPredictions: matchCorrectPredictions,

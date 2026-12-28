@@ -76,6 +76,9 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/core/components/ui/card";
 import { Button } from "@/core/components/ui/button";
 import { AlertTriangle } from "lucide-react";
+import { PathRecorder } from "@/core/field-map";
+import { fieldMapConfig } from "@/game-template/field-map-config";
+import { scoringInput } from "@/game-template/game-schema";
 
 interface ScoringSectionsProps {
   phase: 'auto' | 'teleop';
@@ -92,6 +95,13 @@ interface ScoringSectionsProps {
   teamNumber?: string | number;
   onBack?: () => void;
   onProceed?: () => void;
+  alliance?: 'red' | 'blue';
+  scoutOptions?: Record<string, unknown>;
+  // Set when this page is where a no-show gets recorded
+  onNoShow?: () => Promise<unknown>;
+  // The page has its own Broken Down button. Full-screen implementations need to show one too.
+  isBrokenDown?: boolean;
+  onBrokenDownToggle?: () => void;
 }
 
 /**
@@ -105,7 +115,21 @@ interface ScoringSectionsProps {
  * 
  * Replace this entire component with your game-specific implementation.
  */
-export function ScoringSections({
+export function ScoringSections(props: ScoringSectionsProps) {
+  const { phase, matchNumber, matchType, teamNumber, alliance = 'blue', ...rest } = props;
+  if (scoringInput[phase] === 'buttons') return <ScoringButtons {...props} />;
+  return (
+    <PathRecorder
+      {...rest}
+      config={fieldMapConfig}
+      phase={phase}
+      alliance={alliance}
+      match={{ matchNumber, matchType, teamNumber }}
+    />
+  );
+}
+
+function ScoringButtons({
   phase,
   onAddAction,
   actions = [],
@@ -118,6 +142,7 @@ export function ScoringSections({
   onUndo: _onUndo,
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   canUndo: _canUndo,
+  isBrokenDown = false,
 }: ScoringSectionsProps) {
   // Example: Count how many times each action has been performed
   // Teams can use this to display running totals or provide visual feedback
@@ -127,7 +152,8 @@ export function ScoringSections({
   const action4Count = actions.filter(a => a.actionType === 'action4').length;
 
   return (
-    <div className="space-y-4">
+    // A robot that can't drive isn't scoring, so this prevents stray presses.
+    <fieldset disabled={isBrokenDown} className="space-y-4">
       {/* Placeholder Notice */}
       <Card className="border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/20">
         <CardContent className="pt-6">
@@ -249,7 +275,7 @@ export function ScoringSections({
           </CardContent>
         </Card>
       )}
-    </div>
+    </fieldset>
   );
 }
 

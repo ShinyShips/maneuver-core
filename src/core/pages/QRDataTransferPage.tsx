@@ -17,6 +17,8 @@ import { UniversalFountainGenerator } from "@/core/components/data-transfer/Univ
 import { UniversalFountainScanner, type ReceivableData } from "@/core/components/data-transfer/UniversalFountainScanner";
 import { DataFilteringControls } from "@/core/components/data-transfer/DataFilteringControls";
 import { exportScoutingData } from "@/core/db/database";
+import { adoptSchedule, loadSchedule } from "@/core/lib/matchScheduleStorage";
+import { createMatchSchedulePayload } from "@/core/lib/matchScheduleTransfer";
 import { importPitScoutingData, loadPitScoutingData, type PitScoutingEntry } from "@/core/lib/pitScoutingUtils";
 import { importScoutProfiles, type TransferredScoutProfiles } from "@/core/lib/importScoutProfiles";
 import { gamificationDB } from "@/game-template/gamification/database";
@@ -349,16 +351,24 @@ const QRDataTransferPage = () => {
         },
         'match': {
             loadData: async () => {
-                const matchDataStr = localStorage.getItem('matchData');
-                const matches = matchDataStr ? JSON.parse(matchDataStr) : [];
-                return matches.length > 0 ? { matches } : null;
+                const eventKey = localStorage.getItem('eventKey') || '';
+                return createMatchSchedulePayload(loadSchedule(eventKey), eventKey);
             },
             saveData: async (data: unknown) => {
-                const matchData = data as { matches?: unknown[] };
-                if (matchData.matches && Array.isArray(matchData.matches)) {
-                    localStorage.setItem('matchData', JSON.stringify(matchData.matches));
-                    toast.success(`Successfully imported ${matchData.matches.length} matches`);
+                const { matches, eventKey: sentEvent } = data as { matches?: unknown[]; eventKey?: unknown };
+                // Earlier versions didn't send the event, so it's taken to be the one selected here.
+                const eventKey = (typeof sentEvent === 'string' && sentEvent.trim())
+                    || (localStorage.getItem('eventKey') ?? '').trim();
+                if (!Array.isArray(matches)) return;
+                if (!eventKey) {
+                    // Not saved, so it must not say Received.
+                    toast.error('Select an event first, then scan the schedule again.');
+                    throw new Error('The schedule does not say which event it is for.');
                 }
+                const { schedule, changedEvent } = adoptSchedule(matches, eventKey);
+                toast.success(
+                    `Imported ${schedule.length} matches for ${eventKey}${changedEvent ? '. Your event was changed to match.' : ''}`
+                );
             },
             validateData: (data: unknown): boolean => {
                 const matchData = data as { matches?: unknown[] };
@@ -370,7 +380,7 @@ const QRDataTransferPage = () => {
             },
             title: 'Match Schedule',
             description: 'Transfer match schedule data between devices',
-            noDataMessage: 'No match data found. Load a schedule first!',
+            noDataMessage: 'No schedule is loaded for the selected event.',
             completionMessage: 'Match schedule imported successfully!',
             packetType: 'match_fountain_packet'
         },

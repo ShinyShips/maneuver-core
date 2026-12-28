@@ -8,6 +8,7 @@
  */
 
 import type { DataTransformation } from "@/types/game-interfaces";
+import { positionedActions } from "@/core/field-map/savedPath";
 import { toggles, getActionKeys, getActionPoints, type ActionKey } from "./game-schema";
 
 /**
@@ -60,15 +61,23 @@ export const gameDataTransformation: DataTransformation = {
       },
     };
 
+    // Keep where each action happened when scouts use the field map
+    const autoPath = positionedActions(matchData.autoActions);
+    const teleopPath = positionedActions(matchData.teleopActions);
+    if (autoPath.length) result.auto.autoPath = autoPath;
+    if (teleopPath.length) result.teleop.teleopPath = teleopPath;
+    result.auto.startPosition ??= autoPath.find(({ type }) => type === 'start')?.startPosition ?? null;
+
     // Count actions from action arrays
-    // Action types are derived from schema keys
+    // Action types are derived from schema keys. One action can stand for several pieces.
+    // CUSTOMIZE: Actions worth 0 points in a phase aren't counted. Remove that check to count them.
     const actionKeys = getActionKeys();
 
     matchData.autoActions?.forEach((action: any) => {
       const actionType = action.actionType as ActionKey;
       if (actionKeys.includes(actionType) && getActionPoints(actionType, 'auto') > 0) {
         const countKey = `${actionType}Count`;
-        result.auto[countKey] = (result.auto[countKey] || 0) + 1;
+        result.auto[countKey] = (result.auto[countKey] || 0) + (action.amount ?? 1);
       }
     });
 
@@ -76,7 +85,7 @@ export const gameDataTransformation: DataTransformation = {
       const actionType = action.actionType as ActionKey;
       if (actionKeys.includes(actionType) && getActionPoints(actionType, 'teleop') > 0) {
         const countKey = `${actionType}Count`;
-        result.teleop[countKey] = (result.teleop[countKey] || 0) + 1;
+        result.teleop[countKey] = (result.teleop[countKey] || 0) + (action.amount ?? 1);
       }
     });
 
@@ -105,13 +114,13 @@ export default gameDataTransformation;
 /**
  * Game-specific gameData fields to exclude from CSV export.
  * Override in game-year implementations to exclude visualization/replay data.
- * Default: no fields excluded.
+ * Default: the paths from the field map, which mean nothing in a spreadsheet.
  */
-export const csvExcludedFields: string[] = [];
+export const csvExcludedFields: string[] = ['auto.autoPath', 'teleop.teleopPath'];
 
 /**
  * Game-specific pit scouting gameData fields to exclude from CSV export.
  * Override in game-year implementations to exclude visualization/replay data.
- * Default: no fields excluded.
+ * Default: the paths of autos that teams reported.
  */
-export const pitCsvExcludedFields: string[] = [];
+export const pitCsvExcludedFields: string[] = ['reportedAutos'];

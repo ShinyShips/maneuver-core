@@ -1,7 +1,7 @@
 import { archiveScoutingEntryReplica, db } from '@/core/db/database';
+import { isDemoRecord } from '../lib/demoEvent';
 import type { PitScoutingEntryBase } from '@/core/types/pit-scouting';
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
-import { createValidPitReport } from './canonicalDocumentQueue';
 import { isPitPhotoShared } from './pitPhotoStatus';
 import { getPitReportSyncPort } from './pitReportSyncPort';
 import {
@@ -13,11 +13,13 @@ import { resetSyncCursor } from './remoteSyncCursor';
 import {
   forgetRemoteSyncDocuments,
   isRemoteSyncDocumentKnownSynced,
+  markRemoteSyncDocumentUnsynced,
 } from './remoteSyncDocumentStatus';
 import {
   canonicalDocumentQueue,
-  enqueuePitReportUpsert,
-  enqueueScoutingEntryUpsert,
+  createScoutingEntryIntent,
+  createValidPitReport,
+  type CanonicalDocumentQueueIntent,
   type MatchScoutingQueueItem,
   type PitReportQueueItem,
 } from './canonicalDocumentQueue';
@@ -118,13 +120,16 @@ export async function planEventSyncScopeChange(
 
   const previousScope = connection.eventSyncScope;
   const nextScope = createEventSyncScope(eventKeys);
-  const localEntries = (await db.scoutingData.toArray()) as ScoutingEntryBase<
-    Record<string, unknown>
-  >[];
+  // Demo data never syncs, so this setting neither sends it nor removes it.
+  const localEntries = (
+    (await db.scoutingData.toArray()) as ScoutingEntryBase<Record<string, unknown>>[]
+  ).filter(entry => !isDemoRecord(entry));
   const prunableEntries = localEntries.filter(
     entry => !eventSyncScopeIncludes(nextScope, entry.eventKey)
   );
-  const localPitReports = (await getPitReportSyncPort()?.loadAll()) ?? [];
+  const localPitReports = ((await getPitReportSyncPort()?.loadAll()) ?? []).filter(
+    report => !isDemoRecord(report)
+  );
   const prunablePitReports = localPitReports.flatMap(report => {
     // A report without a usable team or event never syncs, so the setting doesn't apply to it.
     const documentId = createValidPitReport(report)?.documentId;
@@ -132,12 +137,15 @@ export async function planEventSyncScopeChange(
       ? [{ documentId, report }]
       : [];
   });
-  const queuedItems = canonicalDocumentQueue
-    .list({ datasetId: connection.datasetId, deviceId: connection.deviceId })
-    .filter(item => item.documentType !== 'scout-profile') as (
-    | MatchScoutingQueueItem
-    | PitReportQueueItem
-  )[];
+  const queuedItems = (
+    await canonicalDocumentQueue.list({
+      datasetId: connection.datasetId,
+      deviceId: connection.deviceId,
+    })
+  ).filter(
+    (item): item is MatchScoutingQueueItem | PitReportQueueItem =>
+      item.documentType !== 'scout-profile'
+  );
   const discardedQueueItems = queuedItems.filter(item => {
     const scopeKey = item.document.scopeKey ?? item.document.payload.eventKey;
     return !scopeKey || !eventSyncScopeIncludes(nextScope, scopeKey);
@@ -196,7 +204,14 @@ export async function applyEventSyncScopeChangePlan(
     );
   }
   if (plan.discardedQueueItems.length) {
-    canonicalDocumentQueue.acknowledgeUnchanged(plan.discardedQueueItems);
+    await canonicalDocumentQueue.acknowledgeUnchanged(plan.discardedQueueItems);
+  }
+  // Queue before saving the connection, so closing the app cannot separate the two. Wait to
+  // announce it, because a sync that starts now would still use the old events.
+  const newlyIncluded = collectNewlyIncludedWork(plan, connection);
+  await canonicalDocumentQueue.enqueueAll(newlyIncluded, { announce: false });
+  for (const { documentId } of newlyIncluded) {
+    markRemoteSyncDocumentUnsynced(connection.datasetId, documentId);
   }
   forgetRemoteSyncDocuments(
     connection.datasetId,
@@ -217,32 +232,44 @@ export async function applyEventSyncScopeChangePlan(
     eventSyncScope: plan.nextScope,
   });
 
-  if (plan.scopeWasWidened) {
-    for (const entry of plan.localEntries) {
-      if (
-        !eventSyncScopeIncludes(plan.previousScope, entry.eventKey) &&
-        eventSyncScopeIncludes(plan.nextScope, entry.eventKey)
-      ) {
-        enqueueScoutingEntryUpsert(entry);
-      }
-    }
-    for (const report of plan.localPitReports) {
-      if (
-        report.eventKey &&
-        !eventSyncScopeIncludes(plan.previousScope, report.eventKey) &&
-        eventSyncScopeIncludes(plan.nextScope, report.eventKey)
-      ) {
-        enqueuePitReportUpsert(report, { isEdit: false });
-      }
-    }
-  }
-
   return {
     status: 'applied',
     ...createEventSyncScopeChangeResultBase(plan),
     prunedRecordCount: plan.prunableEntries.length + plan.prunablePitReports.length,
     discardedQueueCount: plan.discardedQueueItems.length,
   };
+}
+
+/** Records for events that weren't synced before this change. */
+function collectNewlyIncludedWork(
+  plan: EventSyncScopeChangePlan,
+  connection: RemoteSyncConnection
+): CanonicalDocumentQueueIntent[] {
+  if (!plan.scopeWasWidened) return [];
+  const isNew = (eventKey: string) =>
+    !eventSyncScopeIncludes(plan.previousScope, eventKey) &&
+    eventSyncScopeIncludes(plan.nextScope, eventKey);
+  const { datasetId, deviceId } = connection;
+  return [
+    ...plan.localEntries
+      .filter(entry => isNew(entry.eventKey))
+      .map(entry => createScoutingEntryIntent(connection, entry)),
+    ...plan.localPitReports.flatMap(report => {
+      const document = report.eventKey && isNew(report.eventKey) && createValidPitReport(report);
+      return document
+        ? [
+            {
+              datasetId,
+              deviceId,
+              documentId: document.documentId,
+              documentType: 'pit-scouting-entry' as const,
+              operation: 'upsert' as const,
+              document,
+            },
+          ]
+        : [];
+    }),
+  ];
 }
 
 export function getScopedOnlineExportDefault(

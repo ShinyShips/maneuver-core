@@ -70,6 +70,9 @@ interface MatchStatsDialogProps {
  * Detailed stats dialog for a single match.
  * Customize the tabs and content for each game year.
  */
+/** Breakdowns are saved next to the action counts, but aren't something the robot scored. */
+const isActionCount = (key: string) => key.endsWith('Count') && key !== 'brokenDownCount';
+
 export function MatchStatsDialog({
     matchData,
     onMatchDataChanged,
@@ -108,7 +111,7 @@ export function MatchStatsDialog({
     const sumCounts = (phaseData: GameDataPhase | undefined): number => {
         if (!phaseData) return 0;
         return Object.entries(phaseData)
-            .filter(([key]) => key.endsWith('Count'))
+            .filter(([key]) => isActionCount(key))
             .reduce((sum, [, value]) => sum + num(value), 0);
     };
 
@@ -208,7 +211,7 @@ export function MatchStatsDialog({
                                         <div className="space-y-2">
                                             {/* Dynamically render action counts from gameData.auto */}
                                             {matchData.gameData?.auto && Object.entries(matchData.gameData.auto as Record<string, unknown>)
-                                                .filter(([key]) => key.endsWith('Count'))
+                                                .filter(([key]) => isActionCount(key))
                                                 .map(([key, value]) => (
                                                     <div key={key} className="flex justify-between">
                                                         <span>{key.replace('Count', '').replace(/([A-Z])/g, ' $1').trim()}:</span>
@@ -227,7 +230,7 @@ export function MatchStatsDialog({
                                         <div className="space-y-2">
                                             {/* Dynamically render action counts from gameData.teleop */}
                                             {matchData.gameData?.teleop && Object.entries(matchData.gameData.teleop as Record<string, unknown>)
-                                                .filter(([key]) => key.endsWith('Count'))
+                                                .filter(([key]) => isActionCount(key))
                                                 .map(([key, value]) => (
                                                     <div key={key} className="flex justify-between">
                                                         <span>{key.replace('Count', '').replace(/([A-Z])/g, ' $1').trim()}:</span>

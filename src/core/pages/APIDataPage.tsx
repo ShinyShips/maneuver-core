@@ -27,7 +27,8 @@ import { processPredictionRewardsForMatches } from '@/core/lib/predictionRewards
 import { toast } from 'sonner';
 
 interface ProcessingResult {
-  matchNumber: number;
+  matchKey: string;
+  label: string;
   winner: string;
   predictionsCount: number;
   correctPredictions: number;

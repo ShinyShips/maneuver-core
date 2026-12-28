@@ -187,8 +187,8 @@ export function markRemoteSyncDocumentsSynced(datasetId: string, documentIds: st
 
 export function markRemoteSyncDocumentUnsynced(datasetId: string, documentId: string): void {
   const syncedDocumentIds = loadSyncedDocumentIds(datasetId);
-  syncedDocumentIds.delete(documentId);
-  saveSyncedDocumentIds(datasetId, syncedDocumentIds);
+  // Runs while a match is being saved, so don't write to a full localStorage without a reason.
+  if (syncedDocumentIds.delete(documentId)) saveSyncedDocumentIds(datasetId, syncedDocumentIds);
 }
 
 export function forgetRemoteSyncDocuments(datasetId: string, documentIds: string[]): void {

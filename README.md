@@ -150,7 +150,10 @@ If you need API-backed validation or event data, copy `.env.example` to `.env` a
 ```env
 VITE_TBA_API_KEY=your_tba_api_key_here
 VITE_NEXUS_API_KEY=your_nexus_api_key_here
+MATCH13_API_KEY=your_match13_api_key_here
 ```
+
+`MATCH13_API_KEY` is optional and adds xP and OPR to the Match Strategy page. Set it on your Netlify site too. Never put `VITE_` in front of it, because that would publish the key in the browser's code.
 
 ## Testing model
 

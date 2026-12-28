@@ -2,7 +2,19 @@ import { cn } from "@/core/lib/utils";
 import { Button } from "@/core/components/ui/button";
 import { Card, CardContent } from "@/core/components/ui/card";
 import { DataAttribution } from "@/core/components/DataAttribution";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/core/components/ui/alert-dialog";
 import { useState, useEffect } from "react";
+import { Check } from "lucide-react";
+import { toast } from "sonner";
 import { analytics } from '@/core/lib/analytics';
 import { haptics } from '@/core/lib/haptics';
 
@@ -15,24 +27,48 @@ interface HomePageProps {
   appName?: string;
   version?: string;
   onLoadDemoData?: () => Promise<void>;
+  onLoadDemoSchedule?: () => Promise<void>;
   onClearData?: () => Promise<void>;
   checkExistingData?: () => Promise<boolean>;
   demoDataDescription?: string;
-  demoDataStats?: string;
 }
 
+type DemoAction = 'data' | 'schedule' | 'clear';
+
+const CONFIRMATIONS: Record<DemoAction, { title: string; description: string; button: string }> = {
+  data: {
+    title: "Load demo data?",
+    description:
+      "This adds a made-up event with 30 teams and 75 scouted matches. It replaces the match schedule on this device and selects the demo event. Your own scouting stays, and Remote Sync never sends the demo data.",
+    button: "Load Demo Data",
+  },
+  schedule: {
+    title: "Load the demo schedule?",
+    description:
+      "This adds the matches of a made-up event, so that you can practice scouting them. It replaces the match schedule on this device and selects the demo event. Matches you scout there are saved like any others, and Remote Sync sends them.",
+    button: "Load Demo Schedule",
+  },
+  clear: {
+    title: "Clear demo data?",
+    description:
+      "This removes the demo event from this device with everything in it, including matches you scouted there yourself. Everything else stays.",
+    button: "Clear Demo Data",
+  },
+};
 
 const HomePage = ({
   logo,
   appName = "Maneuver",
   version = "1.0.0",
   onLoadDemoData,
+  onLoadDemoSchedule,
   onClearData,
   checkExistingData,
   demoDataDescription = "Load sample scouting data to explore the app's features",
-  demoDataStats = "Demo data loaded successfully!"
 }: HomePageProps = {}) => {
-  const [isLoading, setIsLoading] = useState(false);
+  const [running, setRunning] = useState<DemoAction | null>(null);
+  const [isAsking, setIsAsking] = useState(false);
+  const [action, setAction] = useState<DemoAction>("data");
   const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
@@ -62,62 +98,54 @@ const HomePage = ({
     };
   }, [checkExistingData]);
 
-  const loadDemoData = async () => {
-    if (!onLoadDemoData) return;
+  const ask = (next: DemoAction) => {
+    setAction(next);
+    setIsAsking(true);
+  };
+
+  const run = async () => {
+    const work = { data: onLoadDemoData, schedule: onLoadDemoSchedule, clear: onClearData }[action];
+    if (!work) return;
 
     haptics.medium();
-    setIsLoading(true);
-
+    setRunning(action);
     try {
-      await onLoadDemoData();
-      setIsLoaded(true);
+      await work();
+      setIsLoaded(action !== "clear");
       haptics.success();
-      analytics.trackEvent('demo_data_loaded');
+      analytics.trackEvent(
+        { data: "demo_data_loaded", schedule: "demo_schedule_loaded", clear: "demo_data_cleared" }[action]
+      );
     } catch (error) {
       haptics.error();
-      console.error("HomePage - Error loading demo data:", error);
-      if (error instanceof Error) {
-        console.error("Error details:", error.message, error.stack);
-      }
+      console.error("HomePage - Demo data failed:", error);
+      toast.error(`The demo data couldn't be ${action === "clear" ? "cleared" : "loaded"}`);
     } finally {
-      setIsLoading(false);
+      setRunning(null);
     }
   };
 
-  const clearData = async () => {
-    if (!onClearData) return;
-
-    haptics.medium();
-
-    try {
-      await onClearData();
-      setIsLoaded(false);
-      analytics.trackEvent('demo_data_cleared');
-    } catch (error) {
-      console.error("Error clearing data:", error);
-      setIsLoaded(false);
-      analytics.trackEvent('demo_data_cleared');
-    }
-  };
+  const confirmation = CONFIRMATIONS[action];
 
   return (
-    <main className="relative h-[calc(100vh-var(--header-height))] w-full 2xl:h-screen">
+    <main className="relative w-full pb-(--bottom-nav-height)">
       <div
         className={cn(
-          "flex flex-col h-full w-full justify-center items-center gap-6 2xl:pb-6",
+          "flex w-full flex-col items-center justify-center gap-6 px-4 py-6 short:flex-row",
+          "min-h-[calc(100dvh-var(--header-height)-var(--bottom-nav-height,0px))] 2xl:min-h-[calc(100dvh-var(--header-height)-1rem)]",
           "bg-size-[40px_40px]",
           "bg-[linear-gradient(to_right,#e4e4e7_1px,transparent_1px),linear-gradient(to_bottom,#e4e4e7_1px,transparent_1px)]",
           "dark:bg-[linear-gradient(to_right,#262626_1px,transparent_1px),linear-gradient(to_bottom,#262626_1px,transparent_1px)]"
         )}
       >
-        <div className="flex flex-col w-auto justify-center items-center gap-6 scale-75 md:scale-75 lg:scale-100">
+        <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-6 sm:flex-none short:flex-1">
           {logo ? (
             <img
               src={logo}
               width="600"
               height="240"
               alt={`${appName} Logo`}
-              className="dark:invert"
+              className="max-h-[30dvh] w-auto max-w-[75vw] object-contain dark:invert short:max-w-full"
             />
           ) : (
             <div className="text-4xl font-bold">{appName}</div>
@@ -131,9 +159,9 @@ const HomePage = ({
         </div>
 
         {/* Demo Data Section - Only show if handlers provided */}
-        {(onLoadDemoData || onClearData) && (
-          <Card className="w-full max-w-md mx-4 mt-8 scale-75 md:scale-100">
-            <CardContent className="p-6">
+        {(onLoadDemoData || onLoadDemoSchedule || onClearData) && (
+          <Card className="relative z-10 w-full max-w-md short:flex-1">
+            <CardContent className="px-6">
               <div className="text-center space-y-4">
                 <h2 className="text-lg font-semibold">Demo Data</h2>
                 <p className="text-sm text-muted-foreground">
@@ -141,39 +169,40 @@ const HomePage = ({
                 </p>
 
                 {!isLoaded ? (
-                  <Button
-                    onClick={loadDemoData}
-                    disabled={isLoading || !onLoadDemoData}
-                    className="w-full"
-                  >
-                    {isLoading ? "Loading..." : "Load Demo Data"}
-                  </Button>
+                  <div className="space-y-2">
+                    {onLoadDemoData && (
+                      <Button onClick={() => ask("data")} disabled={!!running} className="h-11 w-full">
+                        {running === "data" ? "Loading..." : "Load Demo Data"}
+                      </Button>
+                    )}
+                    {onLoadDemoSchedule && (
+                      <Button
+                        onClick={() => ask("schedule")}
+                        disabled={!!running}
+                        variant="outline"
+                        className="h-11 w-full"
+                      >
+                        {running === "schedule" ? "Loading..." : "Load Demo Schedule Only"}
+                      </Button>
+                    )}
+                  </div>
                 ) : (
                   <div className="space-y-2">
-                    <div className="flex items-center justify-center gap-2 text-sm text-green-600">
-                      <svg
-                        className="w-4 h-4"
-                        fill="none"
-                        stroke="currentColor"
-                        viewBox="0 0 24 24"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M5 13l4 4L19 7"
-                        />
-                      </svg>
-                      {demoDataStats}
-                    </div>
+                    <p
+                      role="status"
+                      className="flex items-center justify-center gap-2 text-sm text-green-700 dark:text-green-500"
+                    >
+                      <Check aria-hidden className="size-4" />
+                      The demo event is on this device
+                    </p>
                     {onClearData && (
                       <Button
-                        onClick={clearData}
+                        onClick={() => ask("clear")}
+                        disabled={!!running}
                         variant="outline"
-                        size="sm"
-                        className="w-full"
+                        className="h-11 w-full"
                       >
-                        Clear Data
+                        {running === "clear" ? "Clearing..." : "Clear Demo Data"}
                       </Button>
                     )}
                   </div>
@@ -183,6 +212,20 @@ const HomePage = ({
           </Card>
         )}
       </div>
+      <AlertDialog open={isAsking} onOpenChange={setIsAsking}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{confirmation.title}</AlertDialogTitle>
+            <AlertDialogDescription>{confirmation.description}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="h-11">Cancel</AlertDialogCancel>
+            <AlertDialogAction className="h-11" onClick={() => void run()}>
+              {confirmation.button}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-white mask-[radial-gradient(ellipse_at_center,transparent_70%,black)] dark:bg-black"></div>
     </main>
   );

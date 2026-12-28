@@ -7,6 +7,9 @@ import { toast } from "sonner";
 import { ArrowRight } from "lucide-react";
 import { ScoringSections, StatusToggles } from "@/game-template/components";
 import { useWorkflowNavigation } from "@/core/hooks/useWorkflowNavigation";
+import { BrokenDownButton } from "@/core/components/scoring/BrokenDownButton";
+import { useBrokenDown } from "@/core/hooks/useBrokenDown";
+import { afterSubmit } from "@/core/lib/scoutingFlow";
 import { submitMatchData } from "@/core/lib/submitMatch";
 import { useGame } from "@/core/contexts/GameContext";
 import { workflowConfig } from "@/game-template/game-schema";
@@ -37,6 +40,7 @@ const TeleopScoringPage = () => {
   const [scoringActions, setScoringActions] = useState(getSavedState());
   const [robotStatus, setRobotStatus] = useState(getSavedStatus());
   const [undoHistory, setUndoHistory] = useState(getSavedHistory());
+  const brokenDown = useBrokenDown('teleop');
 
   // Save state to localStorage whenever actions change
   useEffect(() => {
@@ -67,6 +71,11 @@ const TeleopScoringPage = () => {
     setRobotStatus((prev: any) => ({ ...prev, ...updates }));
   };
 
+  const toggleBrokenDown = () => {
+    const before = brokenDown.toggle();
+    setUndoHistory((history: any) => [...history, { type: 'brokenDown', data: before }]);
+  };
+
   const undoLastAction = () => {
     if (undoHistory.length === 0) {
       toast.error("No changes to undo");
@@ -81,10 +90,17 @@ const TeleopScoringPage = () => {
     } else if (lastChange.type === 'status') {
       // Restore previous status
       setRobotStatus(lastChange.data);
+    } else if (lastChange.type === 'brokenDown') {
+      brokenDown.undo(lastChange.data);
     }
 
     // Remove from undo history
     setUndoHistory((prev: any) => prev.slice(0, -1));
+  };
+
+  const leaveMatch = () => {
+    const next = afterSubmit(states);
+    navigate(next.to, { state: next.state });
   };
 
   const handleBack = () => {
@@ -100,12 +116,14 @@ const TeleopScoringPage = () => {
   };
 
   const handleProceed = async () => {
+    brokenDown.endMatch();
     if (isSubmitPage) {
       // This is the last page - submit match data
       const success = await submitMatchData({
         inputs: states?.inputs,
         transformation,
-        onSuccess: () => navigate('/game-start'),
+        isRescout: !!states?.rescout,
+        onSuccess: leaveMatch,
       });
       if (!success) return;
     } else {
@@ -145,6 +163,10 @@ const TeleopScoringPage = () => {
             teamNumber={states?.inputs?.selectTeam}
             onBack={handleBack}
             onProceed={handleProceed}
+            alliance={states?.inputs?.alliance}
+            scoutOptions={states?.inputs?.scoutOptions}
+            isBrokenDown={brokenDown.isDown}
+            onBrokenDownToggle={toggleBrokenDown}
           />
 
           {/* Action Buttons - Mobile Only */}
@@ -210,7 +232,9 @@ const TeleopScoringPage = () => {
                           {change.data.level && ` (${change.data.level})`}
                         </>
                       ) : (
-                        <span className="text-blue-600 dark:text-blue-400">Status Change</span>
+                        <span className="text-blue-600 dark:text-blue-400">
+                          {change.type === 'brokenDown' ? 'Broken Down' : 'Status Change'}
+                        </span>
                       )}
                     </span>
                     <Badge variant="outline" className="text-xs">
@@ -242,6 +266,8 @@ const TeleopScoringPage = () => {
               </CardContent>
             </Card>
           )}
+
+          <BrokenDownButton isDown={brokenDown.isDown} onToggle={toggleBrokenDown} />
 
           {/* Undo Button */}
           <Button

@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto';
 import path from 'node:path';
 import { runContract } from './run-contract.mjs';
 

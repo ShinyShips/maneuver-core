@@ -1,7 +1,21 @@
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
+import {
+  createInMemorySyncQueueState,
+  createInMemorySyncQueueStore,
+  type InMemorySyncQueueState,
+} from '@/core/sync/testing/inMemorySyncQueueStore';
 
 const clientStores = new Map<string, Map<string, ScoutingEntryBase<Record<string, unknown>>>>();
 let activeClientId = 'default';
+
+const queueStates = new Map<string, InMemorySyncQueueState>();
+
+/** Each client has its own queue, like its own `localStorage`. */
+export const syncQueueStore = createInMemorySyncQueueStore(() => {
+  const state = queueStates.get(activeClientId) ?? createInMemorySyncQueueState();
+  queueStates.set(activeClientId, state);
+  return state;
+});
 
 function activeStore() {
   let store = clientStores.get(activeClientId);
@@ -21,6 +35,7 @@ export function __useRemoteSyncContractDbClient(clientId: string): void {
 
 export function __resetRemoteSyncContractDb(): void {
   clientStores.clear();
+  queueStates.clear();
   activeClientId = 'default';
 }
 
@@ -73,13 +88,13 @@ async function applyScoutingEntryChanges(
       activeStore().set(documentId, change.entry);
       if (queueRemoteSync) {
         const { enqueueScoutingEntryUpsert } = await import('@/core/sync/canonicalDocumentQueue');
-        enqueueScoutingEntryUpsert(change.entry);
+        await enqueueScoutingEntryUpsert(change.entry);
       }
     } else {
       activeStore().delete(documentId);
       if (queueRemoteSync && existing) {
         const { discardQueuedScoutingEntry } = await import('@/core/sync/canonicalDocumentQueue');
-        discardQueuedScoutingEntry(existing.id);
+        await discardQueuedScoutingEntry(existing.id);
       }
     }
   }
@@ -115,11 +130,11 @@ export async function maintainScoutingEntryReplica(
 
 export async function archiveScoutingEntryReplica(
   documentIds: readonly string[],
-  archive: (entries: ScoutingEntryBase<Record<string, unknown>>[]) => void
+  archive: (entries: ScoutingEntryBase<Record<string, unknown>>[]) => void | Promise<void>
 ): Promise<void> {
   const store = activeStore();
   const selected = documentIds.flatMap(id => (store.has(id) ? [store.get(id)!] : []));
-  archive(structuredClone(selected));
+  await archive(structuredClone(selected));
   documentIds.forEach(id => store.delete(id));
 }
 

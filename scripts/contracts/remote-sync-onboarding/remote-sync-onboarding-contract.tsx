@@ -275,9 +275,13 @@ const join = (eventKeys: string[] | undefined = ['2026miket'], client = admissio
     { rawArtifact: artifact, deviceDefaults: { deviceDisplayName: 'Tablet', eventKeys } },
     client
   );
-const queued = () =>
-  canonicalDocumentQueue
-    .list({ datasetId: 'dataset-3314', deviceId: loadRemoteSyncConnection()?.deviceId })
+const queued = async () =>
+  (
+    await canonicalDocumentQueue.list({
+      datasetId: 'dataset-3314',
+      deviceId: loadRemoteSyncConnection()?.deviceId,
+    })
+  )
     .map(item => item.documentId)
     .sort();
 
@@ -295,7 +299,7 @@ await rememberAppliedDocument(otherSpace, {
   payload: match('other-edited'),
 });
 const otherPending = match('other-pending');
-canonicalDocumentQueue.enqueue({
+await canonicalDocumentQueue.enqueue({
   datasetId: 'other-space',
   deviceId: 'other-device',
   documentId: otherPending.id,
@@ -317,18 +321,18 @@ __setRemoteSyncOnboardingEntries([
   ...(localEntries as ReturnType<typeof match>[]),
 ]);
 await assert.rejects(() => join(undefined, rejectingAdmission), /revoked/);
-assert.deepEqual(queued(), [], 'a rejected join queues nothing');
+assert.deepEqual(await queued(), [], 'a rejected join queues nothing');
 assert.equal((await join()).status, 'joined');
 assert.deepEqual(
-  queued(),
+  await queued(),
   ['ann lee', 'before-join'],
   'joining queues valid local work and leaves records from another space alone'
 );
-assert.equal(canonicalDocumentQueue.list({ datasetId: 'other-space' }).length, 1);
+assert.equal((await canonicalDocumentQueue.list({ datasetId: 'other-space' })).length, 1);
 
 // Rejoining the same space sends only work that changed while disconnected.
 const joined = loadRemoteSyncConnection()!;
-canonicalDocumentQueue.discardDevice(joined.datasetId, joined.deviceId);
+await canonicalDocumentQueue.discardDevice(joined.datasetId, joined.deviceId);
 for (const id of ['before-join', 'edited-offline']) {
   markRemoteSyncDocumentsSynced(joined.datasetId, [id]);
   await rememberAppliedDocument(joined, {
@@ -353,7 +357,7 @@ __setRemoteSyncOnboardingEntries([
 ]);
 await join();
 assert.notEqual(loadRemoteSyncConnection()!.deviceId, joined.deviceId);
-assert.deepEqual(queued(), ['edited-offline', 'new-offline']);
+assert.deepEqual(await queued(), ['edited-offline', 'new-offline']);
 
 // Work held for a reviewer after a revocation must not upload as ordinary work.
 storage.clear();
@@ -377,6 +381,6 @@ storage.setItem(
 );
 __setRemoteSyncOnboardingEntries([match('held'), match('free')]);
 await join();
-assert.ok(!queued().includes('held'));
-assert.ok(queued().includes('free'));
+assert.ok(!(await queued()).includes('held'));
+assert.ok((await queued()).includes('free'));
 releaseProfiles();

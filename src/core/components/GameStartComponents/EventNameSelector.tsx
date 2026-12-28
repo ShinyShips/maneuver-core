@@ -16,7 +16,7 @@ import {
 } from "@/core/components/ui/dialog"
 import { Button } from "@/core/components/ui/button"
 import { Input } from "@/core/components/ui/input"
-import { Check, ChevronsUpDown, Plus, Trash2, Calendar } from "lucide-react"
+import { Check, ChevronsUpDown, Plus, Trash2, Calendar, AlertTriangle } from "lucide-react"
 import { cn } from "@/core/lib/utils"
 import { toast } from "sonner"
 
@@ -58,17 +58,30 @@ interface EventNameSelectorProps {
   currentEventKey: string
   onEventKeyChange: (eventKey: string) => void
   showCustomEvents?: boolean // Optional prop to hide custom event functionality
+  /** Stands out while no event is selected. */
+  isRequired?: boolean
+  className?: string
+  /** For a page that opens the list from somewhere else too. */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }
 
 export function EventNameSelector({
   currentEventKey,
   onEventKeyChange,
-  showCustomEvents = true // Default to true for backward compatibility
+  showCustomEvents = true, // Default to true for backward compatibility
+  isRequired = false,
+  className,
+  open: controlledOpen,
+  onOpenChange
 }: EventNameSelectorProps) {
   // In development mode, always show custom events for testing
   const isDev = import.meta.env.DEV;
   const allowCustomEvents = showCustomEvents || isDev;
-  const [open, setOpen] = useState(false)
+  const [ownOpen, setOwnOpen] = useState(false)
+  const open = controlledOpen ?? ownOpen
+  const setOpen = onOpenChange ?? setOwnOpen
+  const isMissing = isRequired && !currentEventKey
   const [customEvents, setCustomEvents] = useState<string[]>([])
   const [newEventName, setNewEventName] = useState("")
   const [showAddForm, setShowAddForm] = useState(false)
@@ -141,13 +154,17 @@ export function EventNameSelector({
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <button
-          className="flex h-9 w-full items-center justify-between gap-2 rounded-md border bg-background px-3 py-2 text-sm shadow-xs hover:bg-accent hover:text-accent-foreground dark:bg-input/30 dark:border-input dark:hover:bg-input/50"
+          className={cn(
+            "flex h-9 w-full items-center justify-between gap-2 rounded-md border bg-background px-3 py-2 text-sm shadow-xs hover:bg-accent hover:text-accent-foreground dark:bg-input/30 dark:border-input dark:hover:bg-input/50",
+            isMissing && "border-amber-500 text-amber-700 dark:border-amber-500 dark:text-amber-400",
+            className
+          )}
           role="combobox"
           aria-expanded={open}
         >
-          <div className="flex items-center gap-2">
-            <Calendar className="h-4 w-4" />
-            {currentEventKey || "Select event..."}
+          <div className="flex min-w-0 items-center gap-2">
+            {isMissing ? <AlertTriangle className="h-4 w-4 shrink-0" /> : <Calendar className="h-4 w-4 shrink-0" />}
+            <span className="truncate">{currentEventKey || "Select event..."}</span>
           </div>
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </button>

@@ -116,7 +116,7 @@ async function uploadPhoto(
     updated = { ...current, robotPhotoId: photoId };
     return updated;
   });
-  if (updated) enqueuePitReportUpsert(updated, { isEdit: true });
+  if (updated) await enqueuePitReportUpsert(updated, { isEdit: true });
 }
 
 async function createPhotoId(data: string): Promise<string> {

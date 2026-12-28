@@ -618,8 +618,8 @@ async function runContract(): Promise<void> {
   );
   assert.deepEqual(
     {
-      queueState: canonicalDocumentQueue.getHealth().state,
-      pendingWrites: canonicalDocumentQueue.getHealth().pendingWrites,
+      queueState: (await canonicalDocumentQueue.getHealth()).state,
+      pendingWrites: (await canonicalDocumentQueue.getHealth()).pendingWrites,
     },
     {
       queueState: 'error',
@@ -631,8 +631,8 @@ async function runContract(): Promise<void> {
   assert.equal(replaySync.pushedCount, 1, 'the next sync replays the retained queue item');
   assert.deepEqual(
     {
-      queueState: canonicalDocumentQueue.getHealth().state,
-      pendingWrites: canonicalDocumentQueue.getHealth().pendingWrites,
+      queueState: (await canonicalDocumentQueue.getHealth()).state,
+      pendingWrites: (await canonicalDocumentQueue.getHealth()).pendingWrites,
     },
     { queueState: 'idle', pendingWrites: 0 },
     'successful queue replay restores idle client-visible Queue health'
@@ -649,7 +649,7 @@ async function runContract(): Promise<void> {
   activateClient('offline-only');
   await saveScoutingEntry(scoutingEntry());
   assert.equal(
-    canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' }).length,
+    (await canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' })).length,
     0,
     'offline local writes do not create a remote queue'
   );
@@ -710,7 +710,7 @@ async function runContract(): Promise<void> {
   await attachClient('client-a', artifact, adapter);
   const clientAQueueConnection = loadRemoteSyncConnection();
   assert.ok(clientAQueueConnection);
-  const foreignMatchQueueItem = canonicalDocumentQueue.enqueue({
+  const foreignMatchQueueItem = await canonicalDocumentQueue.enqueue({
     datasetId: clientAQueueConnection.datasetId,
     deviceId: 'foreign-device',
     documentId: '2026miket::qm99::3314::red',
@@ -728,7 +728,7 @@ async function runContract(): Promise<void> {
       }),
     },
   });
-  const foreignProfileQueueItem = canonicalDocumentQueue.enqueue({
+  const foreignProfileQueueItem = await canonicalDocumentQueue.enqueue({
     datasetId: clientAQueueConnection.datasetId,
     deviceId: 'foreign-device',
     documentId: 'foreign scout',
@@ -738,37 +738,37 @@ async function runContract(): Promise<void> {
   });
   await saveScoutingEntry(scoutingEntry());
   assert.equal(
-    canonicalDocumentQueue.list({
+    (await canonicalDocumentQueue.list({
       datasetId: clientAQueueConnection.datasetId,
       deviceId: clientAQueueConnection.deviceId,
       documentType: 'match-scouting-entry',
-    }).length,
+    })).length,
     1,
     'local scouting entry is queued'
   );
-  assert.equal(canonicalDocumentQueue.getHealth().state, 'offline', 'pending queue is actionable');
+  assert.equal((await canonicalDocumentQueue.getHealth()).state, 'offline', 'pending queue is actionable');
 
   const firstSync = await syncScoutingEntries(adapter);
   assert.equal(firstSync.pushedCount, 1, 'queued entry is pushed');
   assert.equal(firstSync.cursor, 1, 'push advances the sync cursor');
   assert.equal(
-    canonicalDocumentQueue.list({
+    (await canonicalDocumentQueue.list({
       datasetId: clientAQueueConnection.datasetId,
       deviceId: clientAQueueConnection.deviceId,
       documentType: 'match-scouting-entry',
-    }).length,
+    })).length,
     0,
     'successful push drains the queue'
   );
   assert.deepEqual(
-    canonicalDocumentQueue
-      .list({ datasetId: clientAQueueConnection.datasetId, deviceId: 'foreign-device' })
+    (await canonicalDocumentQueue
+      .list({ datasetId: clientAQueueConnection.datasetId, deviceId: 'foreign-device' }))
       .map(item => item.id)
       .sort(),
     [foreignMatchQueueItem.id, foreignProfileQueueItem.id].sort(),
     "syncing one device does not push or acknowledge another device's queued documents"
   );
-  canonicalDocumentQueue.acknowledge([foreignMatchQueueItem.id, foreignProfileQueueItem.id]);
+  await canonicalDocumentQueue.acknowledge([foreignMatchQueueItem.id, foreignProfileQueueItem.id]);
   const joinedDeviceId = loadRemoteSyncConnection()?.deviceId;
   assert.ok(joinedDeviceId, 'sync preserves the joined device identity');
 
@@ -964,7 +964,7 @@ async function runContract(): Promise<void> {
     'second client applied the canonical scouting entry'
   );
   assert.equal(
-    canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' }).length,
+    (await canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' })).length,
     0,
     'remote pulls do not requeue entries'
   );
@@ -977,7 +977,7 @@ async function runContract(): Promise<void> {
     })
   );
   assert.equal(
-    canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' }).length,
+    (await canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' })).length,
     1,
     'stale local write still enters the queue'
   );
@@ -1013,13 +1013,13 @@ async function runContract(): Promise<void> {
     })
   );
   assert.equal(
-    canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' }).length,
+    (await canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' })).length,
     2,
     'selected Event sync scope queues each selected event'
   );
   const scopedQueueConnection = loadRemoteSyncConnection();
   assert.ok(scopedQueueConnection);
-  const foreignScopedQueueItem = canonicalDocumentQueue.enqueue({
+  const foreignScopedQueueItem = await canonicalDocumentQueue.enqueue({
     datasetId: scopedQueueConnection.datasetId,
     deviceId: 'foreign-scope-device',
     documentId: '2026oncmp::qm98::3314::red',
@@ -1097,15 +1097,15 @@ async function runContract(): Promise<void> {
     'Scope pruning removes only the out-of-scope local record'
   );
   assert.deepEqual(
-    canonicalDocumentQueue
-      .list({ datasetId: scopedQueueConnection.datasetId, deviceId: 'foreign-scope-device' })
+    (await canonicalDocumentQueue
+      .list({ datasetId: scopedQueueConnection.datasetId, deviceId: 'foreign-scope-device' }))
       .map(item => item.id),
     [foreignScopedQueueItem.id],
     "one device's Event sync scope does not discard another device's queued writes"
   );
-  canonicalDocumentQueue.acknowledge([foreignScopedQueueItem.id]);
+  await canonicalDocumentQueue.acknowledge([foreignScopedQueueItem.id]);
   assert.equal(
-    canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' }).length,
+    (await canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' })).length,
     1,
     'in-scope queued writes survive Scope pruning'
   );
@@ -1123,7 +1123,7 @@ async function runContract(): Promise<void> {
   await syncScoutingEntries(adapter);
   await deleteScoutingEntry('2026oncmp::qm8::3314::red');
   assert.equal(
-    canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' }).length,
+    (await canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' })).length,
     0,
     'an ordinary local deletion cannot queue a destructive shared tombstone'
   );
@@ -1218,7 +1218,7 @@ async function runContract(): Promise<void> {
   await attachClient('profile-sync-client-a', artifact, adapter, ['2026miket']);
   await requireActiveScoutProfilePort().saveLocalProfile(existingScoutProfile);
   assert.equal(
-    canonicalDocumentQueue.getHealth().pendingWrites,
+    (await canonicalDocumentQueue.getHealth()).pendingWrites,
     1,
     'a local Scout profile change enters the durable Remote sync queue'
   );
@@ -1232,7 +1232,7 @@ async function runContract(): Promise<void> {
     'Scout profiles pull onto another joined device regardless of Event sync scope'
   );
   assert.equal(
-    canonicalDocumentQueue.getHealth().pendingWrites,
+    (await canonicalDocumentQueue.getHealth()).pendingWrites,
     0,
     'applying a remote Scout profile through the port does not requeue it as a local change'
   );
@@ -1254,7 +1254,7 @@ async function runContract(): Promise<void> {
   await requireActiveScoutProfilePort().saveLocalProfile(deliverableProfile);
   const profileQueueConnection = loadRemoteSyncConnection();
   assert.ok(profileQueueConnection);
-  canonicalDocumentQueue.enqueue({
+  await canonicalDocumentQueue.enqueue({
     datasetId: profileQueueConnection.datasetId,
     deviceId: profileQueueConnection.deviceId,
     documentId: 'missing-local-profile',
@@ -1264,7 +1264,7 @@ async function runContract(): Promise<void> {
   });
   await syncScoutingEntries(adapter);
   assert.equal(
-    canonicalDocumentQueue.list({ documentType: 'scout-profile' }).length,
+    (await canonicalDocumentQueue.list({ documentType: 'scout-profile' })).length,
     0,
     'a missing local Scout profile is acknowledged while deliverable profiles still sync'
   );
@@ -1294,7 +1294,7 @@ async function runContract(): Promise<void> {
     })
   );
   assert.deepEqual(profileBatches, [MATCH_UPLOAD_BATCH_SIZE, MATCH_UPLOAD_BATCH_SIZE, 1]);
-  assert.equal(canonicalDocumentQueue.list({ documentType: 'scout-profile' }).length, 0);
+  assert.equal((await canonicalDocumentQueue.list({ documentType: 'scout-profile' })).length, 0);
 
   await requireActiveScoutProfilePort().saveLocalProfile(incomingScoutProfile);
   await syncScoutingEntries(adapter);
@@ -1407,7 +1407,7 @@ async function runContract(): Promise<void> {
   );
   const localExportConnection = loadRemoteSyncConnection();
   assert.ok(localExportConnection);
-  const foreignExportQueueItem = canonicalDocumentQueue.enqueue({
+  const foreignExportQueueItem = await canonicalDocumentQueue.enqueue({
     datasetId: localExportConnection.datasetId,
     deviceId: 'foreign-export-device',
     documentId: '2026miket::qm97::3314::red',
@@ -1447,7 +1447,7 @@ async function runContract(): Promise<void> {
     true,
     'local export reads the current device replica without service access'
   );
-  canonicalDocumentQueue.acknowledge([foreignExportQueueItem.id]);
+  await canonicalDocumentQueue.acknowledge([foreignExportQueueItem.id]);
 
   await attachClient('offline-import-client', artifact, adapter, ['2026miket']);
   await handleScoutingDataUpload(JSON.parse(JSON.stringify(localExport)), 'overwrite');
@@ -1460,12 +1460,12 @@ async function runContract(): Promise<void> {
   const offlineImportConnection = loadRemoteSyncConnection();
   assert.ok(offlineImportConnection);
   assert.equal(
-    canonicalDocumentQueue
+    (await canonicalDocumentQueue
       .list({
         datasetId: offlineImportConnection.datasetId,
         deviceId: offlineImportConnection.deviceId,
         documentType: 'match-scouting-entry',
-      })
+      }))
       .some(item => item.documentId === '2026miket::qm21::3314::red'),
     true,
     'accepted offline JSON imports enter the joined device outbox'
@@ -1502,12 +1502,12 @@ async function runContract(): Promise<void> {
   const qrImportConnection = loadRemoteSyncConnection();
   assert.ok(qrImportConnection);
   assert.equal(
-    canonicalDocumentQueue
+    (await canonicalDocumentQueue
       .list({
         datasetId: qrImportConnection.datasetId,
         deviceId: qrImportConnection.deviceId,
         documentType: 'match-scouting-entry',
-      })
+      }))
       .some(item => item.documentId === '2026miket::qm21::3314::red'),
     true,
     'scanned QR imports enter the same durable outbox'
@@ -1894,8 +1894,8 @@ async function runContract(): Promise<void> {
     })),
   } satisfies ScoutProfileSyncPayload;
   await requireActiveScoutProfilePort().saveLocalProfile(revokedPeriodProfile);
-  assert.equal(canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' }).length, 1);
-  assert.equal(canonicalDocumentQueue.list({ documentType: 'scout-profile' }).length, 1);
+  assert.equal((await canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' })).length, 1);
+  assert.equal((await canonicalDocumentQueue.list({ documentType: 'scout-profile' })).length, 1);
   await adapter.revokeJoinedDevice({
     datasetId: dataset.datasetId,
     actorDeviceId: joinedDeviceId,
@@ -1908,12 +1908,12 @@ async function runContract(): Promise<void> {
   );
   assert.equal(loadRemoteSyncConnection(), null, 'revocation removes the saved Remote sync join');
   assert.equal(
-    canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' }).length,
+    (await canonicalDocumentQueue.list({ documentType: 'match-scouting-entry' })).length,
     0,
     'revocation discards queued scouting writes'
   );
   assert.equal(
-    canonicalDocumentQueue.list({ documentType: 'scout-profile' }).length,
+    (await canonicalDocumentQueue.list({ documentType: 'scout-profile' })).length,
     0,
     'revocation discards queued Scout profile writes'
   );
@@ -1927,7 +1927,7 @@ async function runContract(): Promise<void> {
     revokedPeriodProfile,
     'revocation preserves local Scout profile data'
   );
-  disconnectRemoteSyncDeviceIfRevoked(
+  await disconnectRemoteSyncDeviceIfRevoked(
     new RemoteSyncDeviceRevokedError(
       revokedLifecycleConnection.datasetId,
       revokedLifecycleConnection.deviceId
@@ -2292,7 +2292,7 @@ async function runContract(): Promise<void> {
     'Cleanup tombstones delete replicated Scout profiles'
   );
   assert.equal(
-    canonicalDocumentQueue.list({ documentType: 'scout-profile' }).length,
+    (await canonicalDocumentQueue.list({ documentType: 'scout-profile' })).length,
     0,
     'remote profile deletion does not requeue or resurrect the removed profile'
   );

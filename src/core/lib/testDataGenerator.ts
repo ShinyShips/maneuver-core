@@ -36,8 +36,17 @@ const randomInt = (min: number, max: number) => Math.floor(Math.random() * (max 
  *
  * Uses gameDataTransformation to ensure the output format exactly matches
  * what the real application saves to the database.
+ *
+ * @param skill - From 0 to 1 for each phase, so that a good team scores more than a poor one.
  */
-export const generateRandomGameData = (): Record<string, unknown> => {
+export const generateRandomGameData = (skill?: {
+  auto: number;
+  teleop: number;
+}): Record<string, unknown> => {
+  const countUpTo = (max: number, level?: number) =>
+    level === undefined
+      ? randomInt(0, max)
+      : Math.min(max, Math.round(max * level * (0.6 + Math.random() * 0.6)));
   // 1. Generate Raw Match Data (Simulating the Form State)
   const autoActions: any[] = [];
   const teleopActions: any[] = [];
@@ -46,7 +55,7 @@ export const generateRandomGameData = (): Record<string, unknown> => {
   Object.entries(actions).forEach(([key, action]) => {
     // Auto actions
     if ('points' in action && (action.points as any).auto > 0) {
-      const count = randomInt(0, 5);
+      const count = countUpTo(5, skill?.auto);
       for (let i = 0; i < count; i++) {
         autoActions.push({ actionType: key, timestamp: Date.now() });
       }
@@ -54,7 +63,7 @@ export const generateRandomGameData = (): Record<string, unknown> => {
 
     // Teleop actions
     if ('points' in action && (action.points as any).teleop > 0) {
-      const count = randomInt(0, 15);
+      const count = countUpTo(15, skill?.teleop);
       for (let i = 0; i < count; i++) {
         teleopActions.push({ actionType: key, timestamp: Date.now() });
       }

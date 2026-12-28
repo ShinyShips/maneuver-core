@@ -1,4 +1,4 @@
-import { clearAllScoutingData, maintainScoutingEntryReplica, pitDB } from '@/core/db/database';
+import { clearAllScoutingData, db, maintainScoutingEntryReplica, pitDB } from '@/core/db/database';
 import type { PitScoutingEntryBase } from '@/core/types/pit-scouting';
 import type { ScoutingEntryBase, ScoutingDataExport } from '@/core/types/scouting-entry';
 import type { Scout } from '@/core/types/gamification';
@@ -167,6 +167,8 @@ export async function resetTestHarnessState(): Promise<void> {
 
   await Promise.all([
     clearAllScoutingData(),
+    db.syncQueue.clear(),
+    db.syncQueueState.clear(),
     pitDB.pitScoutingData.clear(),
     gamificationDB.scouts.clear(),
     gamificationDB.predictions.clear(),

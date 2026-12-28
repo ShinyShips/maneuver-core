@@ -29,6 +29,7 @@
 | [remote-sync/README.md](remote-sync/README.md)   | Firebase setup, onboarding, backup and restore, operations, and developer guides for Remote sync |
 | [DATA_TRANSFORMATION.md](DATA_TRANSFORMATION.md) | How raw scouting interactions become persisted counters                      |
 | [CLEAR_DATA.md](CLEAR_DATA.md)                   | Data-reset and cleanup flows                                                 |
+| [DEMO_DATA.md](DEMO_DATA.md)                     | The made-up event on the Home page, and making it look like your game        |
 | [DEV_UTILITIES.md](DEV_UTILITIES.md)             | Debug and seeding tools exposed by the shell                                 |
 
 ## Shared pages
@@ -36,6 +37,7 @@
 | Topic                                        | Purpose                                              |
 | -------------------------------------------- | ---------------------------------------------------- |
 | [SCOUTING_WORKFLOW.md](SCOUTING_WORKFLOW.md) | Shared scouting route flow and yearly-owned surfaces |
+| [FIELD_MAP.md](FIELD_MAP.md) | Recording matches on a picture of the field, and setting it up for a season |
 | [TEAM_STATS.md](TEAM_STATS.md)               | Team statistics page and analysis bindings           |
 | [STRATEGY_OVERVIEW.md](STRATEGY_OVERVIEW.md) | Strategy table configuration and usage               |
 | [MATCH_STRATEGY.md](MATCH_STRATEGY.md)       | Match-specific strategy workflow                     |

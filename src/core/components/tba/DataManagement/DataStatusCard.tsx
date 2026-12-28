@@ -1,3 +1,5 @@
+import { predictionMatchKey } from '@/core/types/gamification';
+import { loadSchedule } from '@/core/lib/matchScheduleStorage';
 import React from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from "@/core/components/ui/card";
 import { Badge } from "@/core/components/ui/badge";
@@ -73,7 +75,7 @@ export const DataStatusCard: React.FC<DataStatusCardProps> = ({
           .toArray();
 
         // Count unique matches
-        const uniqueMatches = new Set(allPredictions.map(p => p.matchNumber));
+        const uniqueMatches = new Set(allPredictions.map(predictionMatchKey));
 
         setVerifiedPredictions({
           count: allPredictions.length,
@@ -108,7 +110,7 @@ export const DataStatusCard: React.FC<DataStatusCardProps> = ({
   }
 
   // Check various data sources
-  const hasMatchData = localStorage.getItem('matchData') !== null && localStorage.getItem('matchData') !== '';
+  const schedule = loadSchedule(eventKey);
 
   // Use verified predictions from database instead of localStorage
   const hasVerifiedPredictions = verifiedPredictions.count > 0;
@@ -177,8 +179,8 @@ export const DataStatusCard: React.FC<DataStatusCardProps> = ({
   const statusItems: StatusItem[] = [
     {
       label: 'Match Schedule',
-      status: hasMatchData ? 'loaded' : 'empty',
-      count: hasMatchData ? (JSON.parse(localStorage.getItem('matchData') || '[]')).length : 0,
+      status: schedule.length ? 'loaded' : 'empty',
+      count: schedule.length,
       icon: Calendar
     },
     {

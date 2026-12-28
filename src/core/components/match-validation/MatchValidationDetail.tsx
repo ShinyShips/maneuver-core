@@ -15,6 +15,9 @@ import { MatchSummaryCard } from './MatchSummaryCard';
 import { DiscrepancyList } from './DiscrepancyList';
 import { TeamBreakdown } from './TeamBreakdown';
 import { RefreshCw, Users, ExternalLink, AlertTriangle, Info } from 'lucide-react';
+import { parseMatchKey } from '@/core/lib/matchKeys';
+import type { RescoutState } from '@/core/lib/scoutingFlow';
+import { toast } from 'sonner';
 import type { MatchListItem, Discrepancy } from '@/core/lib/matchValidationTypes';
 
 interface MatchValidationDetailProps {
@@ -44,47 +47,36 @@ export const MatchValidationDetail: React.FC<MatchValidationDetailProps> = ({
     return `https://www.thebluealliance.com/match/${match.matchKey}`;
   };
 
-  // Handler to re-scout a single team
-  const handleRescoutTeam = (teamNumber: string, alliance: 'red' | 'blue') => {
-    navigate('/game-start', {
-      state: {
-        rescout: {
-          isRescout: true,
-          matchNumber: match.matchNumber.toString(),
-          teamNumber: teamNumber,
-          alliance: alliance,
-          eventKey: match.matchKey.split('_')[0]
-        }
-      }
-    });
-  };
-
-  // Handler to re-scout entire alliance
-  const handleRescoutAlliance = (alliance: 'red' | 'blue') => {
-    const teams = validationResult?.teams
-      ?.filter(t => t.alliance === alliance)
-      .map(t => t.teamNumber) || [];
-
-    if (teams.length === 0) {
-      console.warn('No teams found for alliance:', alliance);
+  const rescout = (alliance: 'red' | 'blue', teams: string[]) => {
+    const parsed = parseMatchKey(match.matchKey);
+    if (!parsed || teams.length === 0) {
+      toast.error('This match cannot be scouted again.');
       return;
     }
-
-    const rescoutState = {
+    const rescoutState: RescoutState = {
       isRescout: true,
-      matchNumber: match.matchNumber.toString(),
-      alliance: alliance,
-      eventKey: match.matchKey.split('_')[0],
-      teams: teams,
-      currentTeamIndex: 0
+      matchType: parsed.matchType,
+      matchNumber: String(parsed.matchNumber),
+      alliance,
+      eventKey: match.matchKey.split('_')[0]!,
+      teams,
+      currentTeamIndex: 0,
     };
-
-    navigate('/game-start', {
-      state: {
-        rescout: rescoutState
-      }
-    });
+    navigate('/game-start', { state: { rescout: rescoutState } });
   };
+
+  // Handler to re-scout a single team
+  const handleRescoutTeam = (teamNumber: string, alliance: 'red' | 'blue') =>
+    rescout(alliance, [teamNumber]);
+
+  // Handler to re-scout entire alliance
+  const handleRescoutAlliance = (alliance: 'red' | 'blue') =>
+    rescout(
+      alliance,
+      (validationResult?.teams ?? [])
+        .filter(team => team.alliance === alliance)
+        .map(team => team.teamNumber)
+    );
 
   // Get severity badge variant
   const getSeverityVariant = (severity: Discrepancy['severity']) => {

@@ -1,371 +1,205 @@
-import { useEffect, useState, useMemo, type JSX } from "react";
-import SelectTeamButton from "./GameStartSelectTeamButton";
-import { Input } from "../ui/input";
-import { loadScoutingEntriesByMatch } from "@/core/db/database";
-/**
- * A component that renders a team selection interface.
- *
- * @param {string} defaultSelectTeam - The default selected team.
- * @param {function} setSelectTeam - Function to set the selected team.
- * @param {number} selectedMatch - The currently selected match number.
- * @param {string} selectedAlliance - The currently selected alliance.
- * @param {number} preferredTeamPosition - The preferred team position (1, 2, or 3) based on player station.
- * @return {JSX.Element} The rendered component.
- */
-interface InitialSelectTeamProps {
-  defaultSelectTeam: string;
-  setSelectTeam: (team: string | null) => void;
-  selectedMatch: string;
-  selectedAlliance: string;
-  selectedEventKey?: string;
-  preferredTeamPosition?: number;
+import { Check } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import {
+  ALLIANCE_STYLES,
+  ALLIANCES,
+} from '@/core/components/GameStartComponents/allianceStyles';
+import { SectionHeading } from '@/core/components/GameStartComponents/SectionHeading';
+import { Button } from '@/core/components/ui/button';
+import { Input } from '@/core/components/ui/input';
+import type { GameStartTeam } from '@/core/hooks/useGameStartTeam';
+import { isMatchNumber, matchLabel, type MatchType } from '@/core/lib/matchKeys';
+import { cn } from '@/core/lib/utils';
+
+interface GameStartSelectTeamProps {
+  selection: GameStartTeam;
+  eventKey: string;
+  matchType: MatchType;
+  matchNumber: string;
+  isPractice: boolean;
+  onPracticeChange: (isPractice: boolean) => void;
+  className?: string;
 }
 
-const InitialSelectTeam = ({
-  defaultSelectTeam,
-  setSelectTeam,
-  selectedMatch,
-  selectedAlliance,
-  selectedEventKey,
-  preferredTeamPosition = 0,
-}: InitialSelectTeamProps): JSX.Element => {
-  const baseTeams = useMemo(() => {
-    try {
-      const matchDataStr = localStorage.getItem("matchData");
-      const matchData = matchDataStr ? JSON.parse(matchDataStr) : [];
+/** Both alliances of this very match. Without a schedule for it, the scout types the team. */
+export default function GameStartSelectTeam({
+  selection,
+  eventKey,
+  matchType,
+  matchNumber,
+  isPractice,
+  onPracticeChange,
+  className,
+}: GameStartSelectTeamProps) {
+  const navigate = useNavigate();
+  const { own, lineup, hasLineup, lastMatch, alliance, team, position, isTyping } = selection;
 
-      // Check if matchData is valid
-      if (!Array.isArray(matchData) || matchData.length === 0) {
-        return ["0001", "0002", "0003"];
-      }
-
-      // Get the correct match data
-      let matchIndex = parseInt(selectedMatch) - 1;
-      if (isNaN(matchIndex) || matchIndex < 0 || matchIndex >= matchData.length) {
-        matchIndex = 0; // Default to first match if index is invalid
-      }
-
-      const currentMatch = matchData[matchIndex];
-
-      // Convert alliance value to correct property name and get teams
-      if (currentMatch && typeof currentMatch === 'object') {
-        const allianceKey = selectedAlliance === "red" ? "redAlliance" :
-          selectedAlliance === "blue" ? "blueAlliance" : "redAlliance";
-        const teams = currentMatch[allianceKey];
-        if (Array.isArray(teams) && teams.length > 0) {
-          return teams;
-        }
-      }
-
-      return ["0001", "0002", "0003"];
-    } catch {
-      return ["0001", "0002", "0003"];
-    }
-  }, [selectedMatch, selectedAlliance]);
-
-  const [scoutedTeams, setScoutedTeams] = useState<string[]>([]);
-  const hasPreferredRolePosition = preferredTeamPosition >= 1 && preferredTeamPosition <= 3;
-
-  useEffect(() => {
-    const loadScoutedTeamsForMatch = async () => {
-      const matchNumber = parseInt(selectedMatch);
-      if (!Number.isFinite(matchNumber) || matchNumber <= 0 || !selectedAlliance) {
-        setScoutedTeams([]);
-        return;
-      }
-
-      try {
-        const activeEventKey = (selectedEventKey || localStorage.getItem("eventKey") || "").toLowerCase();
-        const entries = await loadScoutingEntriesByMatch(matchNumber);
-
-        const filteredEntries = entries.filter((entry) => {
-          const entryAlliance = entry.allianceColor?.toLowerCase();
-          const entryEvent = entry.eventKey?.toLowerCase();
-
-          if (entryAlliance !== selectedAlliance.toLowerCase()) {
-            return false;
-          }
-
-          if (!activeEventKey) {
-            return true;
-          }
-
-          return entryEvent === activeEventKey;
-        });
-
-        const seen = new Set<string>();
-        const teams: string[] = [];
-
-        filteredEntries
-          .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
-          .forEach((entry) => {
-            const team = String(entry.teamNumber || "").trim();
-            if (!team || seen.has(team)) {
-              return;
-            }
-            seen.add(team);
-            teams.push(team);
-          });
-
-        setScoutedTeams(teams.slice(0, 3));
-      } catch {
-        setScoutedTeams([]);
-      }
-    };
-
-    void loadScoutedTeamsForMatch();
-  }, [selectedMatch, selectedAlliance, selectedEventKey]);
-
-  const effectiveTeams = useMemo(() => {
-    if (!hasPreferredRolePosition) {
-      return baseTeams;
-    }
-
-    if (scoutedTeams.length === 0) {
-      return baseTeams;
-    }
-
-    const base = [...baseTeams];
-    const extras = scoutedTeams.filter((team) => !base.includes(team));
-
-    if (extras.length === 0) {
-      return base;
-    }
-
-    const replacementOrder: number[] = [];
-    if (preferredTeamPosition >= 1 && preferredTeamPosition <= 3) {
-      replacementOrder.push(preferredTeamPosition - 1);
-    }
-
-    for (let i = 0; i < base.length; i++) {
-      if (!replacementOrder.includes(i)) {
-        replacementOrder.push(i);
-      }
-    }
-
-    let extraIndex = 0;
-    for (const replaceIndex of replacementOrder) {
-      if (extraIndex >= extras.length) {
-        break;
-      }
-      const currentTeam = base[replaceIndex];
-      if (!scoutedTeams.includes(currentTeam)) {
-        base[replaceIndex] = extras[extraIndex]!;
-        extraIndex++;
-      }
-    }
-
-    return base;
-  }, [baseTeams, scoutedTeams, preferredTeamPosition, hasPreferredRolePosition]);
-
-  const recentCustomTeam = useMemo(() => {
-    return scoutedTeams.find((team) => !baseTeams.includes(team)) || "";
-  }, [scoutedTeams, baseTeams]);
-
-  // Helper function to determine if a team should be auto-selected based on position
-  const getInitialTeamSelection = () => {
-    // If there's already a defaultSelectTeam, use that
-    if (defaultSelectTeam) {
-      return {
-        team1: defaultSelectTeam === baseTeams[0],
-        team2: defaultSelectTeam === baseTeams[1],
-        team3: defaultSelectTeam === baseTeams[2],
-        custom: defaultSelectTeam !== baseTeams[0] &&
-          defaultSelectTeam !== baseTeams[1] &&
-          defaultSelectTeam !== baseTeams[2]
-      };
-    }
-
-    // If there's a preferred team position, auto-select that team
-    if (preferredTeamPosition >= 1 && preferredTeamPosition <= 3) {
-      return {
-        team1: preferredTeamPosition === 1,
-        team2: preferredTeamPosition === 2,
-        team3: preferredTeamPosition === 3,
-        custom: false
-      };
-    }
-
-    // Default - no selection
-    return {
-      team1: false,
-      team2: false,
-      team3: false,
-      custom: false
-    };
+  const note = () => {
+    if (isTyping) return undefined;
+    if (isPractice) return 'Made-up teams';
+    if (!position) return 'Tap a team';
+    if (!own) return undefined;
+    return alliance === own.alliance && position === own.position
+      ? 'Picked by your role'
+      : 'Not your assigned team';
   };
 
-  const initialSelection = getInitialTeamSelection();
-
-  // States for the team selection
-  const [team1Status, setTeam1Status] = useState(initialSelection.team1);
-  const [team2Status, setTeam2Status] = useState(initialSelection.team2);
-  const [team3Status, setTeam3Status] = useState(initialSelection.team3);
-  const [customTeamStatus, setCustomTeamStatus] = useState(initialSelection.custom);
-
-  // State for the custom team value
-  const [customTeamValue, setCustomTeamValue] = useState(
-    initialSelection.custom && defaultSelectTeam ? defaultSelectTeam : ""
-  );
-
-  // Sync customTeamValue with defaultSelectTeam prop changes (important for batch re-scout)
-  useEffect(() => {
-    if (defaultSelectTeam &&
-      defaultSelectTeam !== effectiveTeams[0] &&
-      defaultSelectTeam !== effectiveTeams[1] &&
-      defaultSelectTeam !== effectiveTeams[2]) {
-      setCustomTeamValue(defaultSelectTeam);
-      setCustomTeamStatus(true);
-      setTeam1Status(false);
-      setTeam2Status(false);
-      setTeam3Status(false);
+  const whyTyped = () => {
+    if (hasLineup) return "For a team that isn't in the line-up.";
+    if (!eventKey) return 'Select an event to see the line-up, or type the team.';
+    if (!isMatchNumber(matchNumber)) return 'Enter a match number to see the line-up.';
+    if (matchType !== 'qm') return "Playoff line-ups aren't in the schedule. Type the team.";
+    if (!lastMatch) {
+      return `The ${eventKey} schedule isn't on this device yet. Type the team, or load the schedule.`;
     }
-  }, [defaultSelectTeam, effectiveTeams]);
-
-  useEffect(() => {
-    if (hasPreferredRolePosition) return;
-    if (defaultSelectTeam) return;
-    if (!recentCustomTeam) return;
-    if (customTeamValue) return;
-
-    setCustomTeamValue(recentCustomTeam);
-  }, [hasPreferredRolePosition, defaultSelectTeam, recentCustomTeam, customTeamValue]);
-
-  // Function to handle team selection
-  const clickTeam = (currentTeamType: string, currentTeamStatus: boolean) => {
-    if (currentTeamType === "1") {
-      setTeam1Status(!currentTeamStatus);
-
-      setTeam2Status(false);
-      setTeam3Status(false);
-      setCustomTeamStatus(false);
-    } else if (currentTeamType === "2") {
-      setTeam2Status(!currentTeamStatus);
-
-      setTeam1Status(false);
-      setTeam3Status(false);
-      setCustomTeamStatus(false);
-    } else if (currentTeamType === "3") {
-      setTeam3Status(!currentTeamStatus);
-
-      setTeam1Status(false);
-      setTeam2Status(false);
-      setCustomTeamStatus(false);
-    } else if (currentTeamType === "custom") {
-      setCustomTeamStatus(true);
-
-      setTeam1Status(false);
-      setTeam2Status(false);
-      setTeam3Status(false);
-    }
+    return `${matchLabel(matchType, matchNumber)} isn't in the schedule (1 to ${lastMatch}). Check the number, or type the team.`;
   };
-
-  // Effect to set the selected team
-  useEffect(() => {
-    if (team1Status) {
-      setSelectTeam(effectiveTeams[0]);
-    } else if (team2Status) {
-      setSelectTeam(effectiveTeams[1]);
-    } else if (team3Status) {
-      setSelectTeam(effectiveTeams[2]);
-    } else if (customTeamStatus && customTeamValue != "") {
-      setSelectTeam(customTeamValue);
-    } else {
-      setSelectTeam(null);
-    }
-  }, [team1Status, team2Status, team3Status, customTeamStatus, customTeamValue, setSelectTeam, effectiveTeams]);
-
-  // Effect to update team selection when baseTeams or preferredTeamPosition changes
-  useEffect(() => {
-    // Only auto-select if no current selection and we have a preferred position
-    if (!team1Status && !team2Status && !team3Status && !customTeamStatus &&
-      preferredTeamPosition >= 1 && preferredTeamPosition <= 3) {
-
-      if (preferredTeamPosition === 1) {
-        setTeam1Status(true);
-      } else if (preferredTeamPosition === 2) {
-        setTeam2Status(true);
-      } else if (preferredTeamPosition === 3) {
-        setTeam3Status(true);
-      }
-    }
-  }, [effectiveTeams, preferredTeamPosition, team1Status, team2Status, team3Status, customTeamStatus]);
-
-  const [textSelected, setTextSelected] = useState(false);
 
   return (
-    <>
-      {/* Container */}
-      <div className="w-full h-full">
-        {/* when the text is selected on mobile, when clicking off of typing user doesn't accidentally click on something else */}
-        {textSelected &&
-          /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
-            navigator.userAgent
-          ) && (
-            <div className="absolute left-0 top-0 w-full h-full z-1"></div>
-          )}
-        {preferredTeamPosition > 0 && (
-          <p className="text-sm text-muted-foreground pb-2">
-            Your role suggests position {preferredTeamPosition}
+    <section aria-label="Team to scout" className={cn('flex flex-col gap-1.5', className)}>
+      <SectionHeading note={note()}>Team Selection</SectionHeading>
+
+      {isTyping ? (
+        <div className="flex flex-col gap-2 rounded-xl border bg-card p-3">
+          <p role="status" className="text-sm">
+            {whyTyped()}
           </p>
-        )}
-        {scoutedTeams.length > 0 && hasPreferredRolePosition && (
-          <p className="text-sm text-amber-700 dark:text-amber-300 pb-2">
-            Showing teams from existing scouting for this match/alliance.
-          </p>
-        )}
-        {/* Selectors */}
-        <div className="flex flex-col w-full h-full gap-4">
-          <div className="grow">
-            <SelectTeamButton
-              currentTeamType={"1"}
-              currentTeamStatus={team1Status}
-              clickTeam={clickTeam}
-              teamName={effectiveTeams[0]}
-              isPreferred={preferredTeamPosition === 1}
-            />
-          </div>
-          <div className="grow">
-            <SelectTeamButton
-              currentTeamType={"2"}
-              currentTeamStatus={team2Status}
-              clickTeam={clickTeam}
-              teamName={effectiveTeams[1]}
-              isPreferred={preferredTeamPosition === 2}
-            />
-          </div>
-          <div className="grow">
-            <SelectTeamButton
-              currentTeamType={"3"}
-              currentTeamStatus={team3Status}
-              clickTeam={clickTeam}
-              teamName={effectiveTeams[2]}
-              isPreferred={preferredTeamPosition === 3}
-            />
-          </div>
-          {/* Custom Team Selector */}
-          <div className="flex justify-center z-2 items-center">
-            <h2 className="text-2xl font-semibold grow mr-2 pb-2">
-              Custom:
-            </h2>
+          <div className="flex gap-2">
+            <div role="group" aria-label="Alliance" className="grid flex-1 grid-cols-2 gap-1.5">
+              {ALLIANCES.map(side => (
+                <Button
+                  key={side}
+                  id={`alliance-${side}`}
+                  type="button"
+                  variant="outline"
+                  aria-pressed={alliance === side}
+                  onClick={() => selection.pickAlliance(side)}
+                  className={cn(
+                    'h-12 border-2 px-1 text-base font-semibold',
+                    alliance === side && ALLIANCE_STYLES[side].selected
+                  )}
+                >
+                  {ALLIANCE_STYLES[side].name}
+                </Button>
+              ))}
+            </div>
             <Input
-              className="w-full h-12 text-xl rounded-lg"
-              type="number"
+              id="team-number"
+              aria-label="Team number"
               inputMode="numeric"
+              autoComplete="off"
               placeholder="Team #"
-              value={customTeamValue}
-              onChange={(e) => setCustomTeamValue(e.target.value)}
-              onFocus={() => {
-                clickTeam("custom", customTeamStatus);
-                setTextSelected(true);
-              }}
-              onBlur={() => setTextSelected(false)}
+              value={team}
+              onChange={event => selection.typeTeam(event.target.value)}
+              className="h-12 w-29 text-xl font-bold tabular-nums md:text-xl"
             />
           </div>
         </div>
-      </div>
-    </>
-  );
-};
+      ) : (
+        <div className="grid grid-cols-2 gap-2">
+          {ALLIANCES.map(side => {
+            const style = ALLIANCE_STYLES[side];
+            return (
+              <div
+                key={side}
+                role="group"
+                aria-label={`${style.name} alliance`}
+                className="flex min-w-0 flex-col gap-2 short:gap-1.5"
+              >
+                <span className={cn('text-sm leading-4 font-bold', style.text)}>{style.name}</span>
+                {lineup[side].map(({ team: number, insteadOf, isScouted }, index) => {
+                  const isSelected = side === alliance && number === team;
+                  const isOwn = side === own?.alliance && index === own.position - 1;
+                  const notes = [
+                    insteadOf && `In for ${insteadOf}`,
+                    isOwn && 'You',
+                    isScouted && 'Scouted',
+                  ].filter(Boolean);
+                  return (
+                    <Button
+                      key={number}
+                      id={`team-${side}-${index + 1}`}
+                      type="button"
+                      variant="outline"
+                      aria-pressed={isSelected}
+                      aria-label={[`${style.name} ${index + 1}`, `team ${number}`, ...notes].join(
+                        ', '
+                      )}
+                      onClick={() => selection.pickSlot(side, number)}
+                      className={cn(
+                        'h-15 justify-start gap-2.5 rounded-xl border-2 px-2.5 sm:h-18 short:h-12',
+                        isSelected && style.selected
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'grid size-6 shrink-0 place-items-center rounded-md text-sm font-bold',
+                          isSelected ? 'bg-white text-black' : style.badge
+                        )}
+                      >
+                        {index + 1}
+                      </span>
+                      <span className="flex min-w-0 flex-1 flex-col text-left leading-tight">
+                        <strong className="text-xl leading-6 tabular-nums">{number}</strong>
+                        {notes.length > 0 && (
+                          <span className="truncate text-xs font-normal">
+                            {/* A swap says enough, and there is little room. */}
+                            {insteadOf ? notes[0] : notes.join(' · ')}
+                          </span>
+                        )}
+                      </span>
+                      {isSelected && <Check aria-hidden className="size-5" strokeWidth={3} />}
+                    </Button>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
-export default InitialSelectTeam;
+      <div className="flex flex-wrap gap-2 empty:hidden">
+        {hasLineup && !isPractice && (
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11"
+            onClick={isTyping ? selection.backToLineup : selection.startTyping}
+          >
+            {isTyping ? 'Back to the line-up' : 'Different team?'}
+          </Button>
+        )}
+        {isPractice && (
+          <Button
+            type="button"
+            variant="outline"
+            className="h-11"
+            onClick={() => onPracticeChange(false)}
+          >
+            Stop practicing
+          </Button>
+        )}
+        {!isPractice && !lastMatch && eventKey && (
+          <div className="grid grid-cols-2 gap-2 max-sm:w-full">
+            <Button
+              type="button"
+              variant="outline"
+              className="h-11 px-2 sm:px-4"
+              onClick={() => navigate('/api-data')}
+            >
+              Load schedule
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-11 px-2 sm:px-4"
+              onClick={() => onPracticeChange(true)}
+            >
+              Practice match
+            </Button>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

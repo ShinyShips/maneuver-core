@@ -1,5 +1,5 @@
 import type { PitScoutingEntryBase } from '@/core/types/pit-scouting';
-import { mergePitReports } from './pitReportMerge';
+import { isPitVisit, mergePitReports } from './pitReportMerge';
 import {
   savePitScoutingEntry as dbSavePitScoutingEntry,
   loadPitScoutingByTeamAndEvent,
@@ -23,12 +23,15 @@ export interface PitScoutingData {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** A first report for this event starts from the team's latest report at an earlier event. */
+/**
+ * A first report for this event starts from the team's latest report at an earlier event. Not if it
+ * only holds autos: those answers would make it look as if someone visited the pit.
+ */
 const seedFromPriorEvent = (
   incoming: PitScoutingEntry,
   priorEntry: PitScoutingEntry | undefined
 ): PitScoutingEntry =>
-  priorEntry
+  priorEntry && isPitVisit(incoming)
     ? mergePitReports(
         { ...priorEntry, id: incoming.id, eventKey: incoming.eventKey, timestamp: 0 },
         incoming
@@ -86,6 +89,12 @@ export const loadPitScoutingEntry = async (teamNumber: number, eventKey: string)
     console.error('Error loading pit scouting entry:', error);
     return null;
   }
+};
+
+/** The team's report, if someone filled it in. One that only holds reported autos doesn't count. */
+export const loadPitVisit = async (teamNumber: number, eventKey: string): Promise<PitScoutingEntry | null> => {
+  const report = await loadPitScoutingEntry(teamNumber, eventKey);
+  return report && isPitVisit(report) ? report : null;
 };
 
 // Load pit scouting entries by team
@@ -243,7 +252,7 @@ export const importPitScoutingData = async (
       const knownReports = new Set(existingEntries.map(getPitReportKey));
       const latestEntryByTeam = new Map<number, PitScoutingEntry>();
 
-      existingEntries.forEach((entry) => {
+      existingEntries.filter(isPitVisit).forEach((entry) => {
         const currentLatest = latestEntryByTeam.get(entry.teamNumber);
         if (!currentLatest || entry.timestamp > currentLatest.timestamp) {
           latestEntryByTeam.set(entry.teamNumber, entry);
@@ -269,7 +278,7 @@ export const importPitScoutingData = async (
         knownReports.add(key);
 
         const currentLatest = latestEntryByTeam.get(entry.teamNumber);
-        if (!currentLatest || entry.timestamp >= currentLatest.timestamp) {
+        if (isPitVisit(entry) && (!currentLatest || entry.timestamp >= currentLatest.timestamp)) {
           latestEntryByTeam.set(entry.teamNumber, entry);
         }
 
@@ -279,7 +288,7 @@ export const importPitScoutingData = async (
         }
 
         imported += 1;
-        if (priorEntry) {
+        if (priorEntry && isPitVisit(incomingEntry)) {
           seededFromPrevious += 1;
         }
       }

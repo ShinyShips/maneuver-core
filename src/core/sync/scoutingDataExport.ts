@@ -119,6 +119,11 @@ export async function createScoutingDataExport(
 
   const entries = (await db.scoutingData.toArray()) as ScoutingEntryBase<Record<string, unknown>>[];
   const connection = loadRemoteSyncConnection();
+  const unsynced = await canonicalDocumentQueue.list({
+    datasetId: connection?.datasetId,
+    deviceId: connection?.deviceId,
+    documentType: 'match-scouting-entry',
+  });
 
   return {
     formatVersion: 1,
@@ -130,11 +135,7 @@ export async function createScoutingDataExport(
     },
     warnings: {
       incompleteLocalReplica: true,
-      unsyncedLocalChanges: canonicalDocumentQueue.list({
-        datasetId: connection?.datasetId,
-        deviceId: connection?.deviceId,
-        documentType: 'match-scouting-entry',
-      }).length,
+      unsyncedLocalChanges: unsynced.length,
     },
     canonicalDocuments: [],
     entries,

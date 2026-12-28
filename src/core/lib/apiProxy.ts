@@ -1,4 +1,4 @@
-type ApiProvider = 'tba' | 'nexus';
+type ApiProvider = 'tba' | 'nexus' | 'match13' | 'statbotics';
 
 interface ProxyRequestOptions {
   apiKeyOverride?: string;

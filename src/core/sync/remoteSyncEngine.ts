@@ -86,7 +86,7 @@ export async function readJoinedDatasetOverview(
       deviceId: connection.deviceId,
     });
   } catch (error) {
-    disconnectRemoteSyncDeviceIfRevoked(error, connection);
+    await disconnectRemoteSyncDeviceIfRevoked(error, connection);
     throw error;
   }
 }
@@ -146,8 +146,8 @@ export async function syncScoutingEntries(
       (pushedCount > 0 && acknowledgedCursor === undefined) || initialPullResult.needsFollowUp
         ? await pullRemoteChanges(connection, adapter, assertCurrentScope)
         : undefined;
-    const queueHealth = canonicalDocumentQueue.getHealth();
-    canonicalDocumentQueue.setHealth({
+    const queueHealth = await canonicalDocumentQueue.getHealth();
+    await canonicalDocumentQueue.setHealth({
       state: queueHealth.pendingWrites > 0 ? 'healthy' : 'idle',
       pendingWrites: queueHealth.pendingWrites,
       lastSuccessfulSyncAt: Date.now(),
@@ -159,17 +159,22 @@ export async function syncScoutingEntries(
       cursor: finalPullResult?.cursor ?? acknowledgedCursor ?? initialPullResult.cursor,
     };
   } catch (error) {
-    disconnectRemoteSyncDeviceIfRevoked(error, connection);
-    canonicalDocumentQueue.setHealth({
-      ...canonicalDocumentQueue.getHealth(),
-      state:
-        error instanceof RemoteSyncDeviceRevokedError || error instanceof ScoutNameCollisionError
-          ? 'blocked'
-          : typeof navigator !== 'undefined' && navigator.onLine
-            ? 'error'
-            : 'offline',
-      blockedReason: error instanceof Error ? error.message : 'Remote sync failed.',
-    });
+    await disconnectRemoteSyncDeviceIfRevoked(error, connection);
+    try {
+      await canonicalDocumentQueue.setHealth({
+        ...(await canonicalDocumentQueue.getHealth()),
+        state:
+          error instanceof RemoteSyncDeviceRevokedError || error instanceof ScoutNameCollisionError
+            ? 'blocked'
+            : typeof navigator !== 'undefined' && navigator.onLine
+              ? 'error'
+              : 'offline',
+        blockedReason: error instanceof Error ? error.message : 'Remote sync failed.',
+      });
+    } catch (healthError) {
+      // Report why the sync failed, not this.
+      console.warn('Could not save the sync status:', healthError);
+    }
     throw error;
   }
 }
@@ -184,15 +189,15 @@ async function pushQueuedScoutingEntries(
     datasetId: connection.datasetId,
     deviceId: connection.deviceId,
     documentType: 'match-scouting-entry',
-  }) as MatchScoutingQueueItem[];
+  }) as Promise<MatchScoutingQueueItem[]>;
 
-  const snapshot = list();
+  const snapshot = await list();
   let count = 0;
   for (let offset = 0; offset < snapshot.length; offset += MATCH_UPLOAD_BATCH_SIZE) {
     assertCurrentScope();
     const batch = snapshot.slice(offset, offset + MATCH_UPLOAD_BATCH_SIZE);
     if (offset > 0) {
-      const current = new Map(list().map(item => [item.id, item]));
+      const current = new Map((await list()).map(item => [item.id, item]));
       // Leave replacements for the next sync instead of sending stale edits.
       if (batch.some(item => !sameQueuedWrite(current.get(item.id), item))) break;
     }
@@ -210,7 +215,7 @@ async function pushMatchBatch(
   afterCursor: number,
   assertCurrentScope: () => void
 ): Promise<{ count: number; nextCursor?: number }> {
-  canonicalDocumentQueue.markAttempted(queueItems.map(item => item.id));
+  await canonicalDocumentQueue.markAttempted(queueItems.map(item => item.id));
   const result = await adapter.pushDocuments<ScoutingEntryBase<Record<string, unknown>>>({
     datasetId: connection.datasetId,
     deviceId: connection.deviceId,
@@ -253,14 +258,14 @@ async function pushQueuedPitReports(
   const queued = () =>
     canonicalDocumentQueue.list({
       datasetId, deviceId, documentType: 'pit-scouting-entry',
-    }) as PitReportQueueItem[];
+    }) as Promise<PitReportQueueItem[]>;
 
   let count = 0;
-  for (const item of queued()) {
+  for (const item of await queued()) {
     assertCurrentScope();
     // Leave a newer edit for the next sync instead of sending this one.
-    if (!sameQueuedWrite(queued().find(row => row.id === item.id), item)) continue;
-    canonicalDocumentQueue.markAttempted([item.id]);
+    if (!sameQueuedWrite((await queued()).find(row => row.id === item.id), item)) continue;
+    await canonicalDocumentQueue.markAttempted([item.id]);
     const { document, rescoutAfterRevision, basedOnRevision } = item;
     const result = await adapter.pushDocuments<PitReportPayload>({
       datasetId,
@@ -296,16 +301,16 @@ async function pushQueuedScoutProfiles(
       datasetId: connection.datasetId,
       deviceId: connection.deviceId,
       documentType: 'scout-profile',
-    }) as ScoutProfileQueueItem[];
+    }) as Promise<ScoutProfileQueueItem[]>;
 
   // Profiles share the match limit: one transaction can only check a few documents.
-  const snapshot = list();
+  const snapshot = await list();
   let count = 0;
   for (let offset = 0; offset < snapshot.length; offset += MATCH_UPLOAD_BATCH_SIZE) {
     assertCurrentScope();
     const batch = snapshot.slice(offset, offset + MATCH_UPLOAD_BATCH_SIZE);
     if (offset > 0) {
-      const current = new Map(list().map(item => [item.id, item]));
+      const current = new Map((await list()).map(item => [item.id, item]));
       if (batch.some(item => !sameQueuedWrite(current.get(item.id), item))) break;
     }
     count += await pushScoutProfileBatch(connection, adapter, batch);
@@ -332,7 +337,7 @@ async function pushScoutProfileBatch(
   );
 
   const queuedProfileIds = new Set(queuedProfiles.map(({ item }) => item.id));
-  canonicalDocumentQueue.acknowledgeUnchanged(
+  await canonicalDocumentQueue.acknowledgeUnchanged(
     queueItems.filter(item => !queuedProfileIds.has(item.id))
   );
 
@@ -340,7 +345,7 @@ async function pushScoutProfileBatch(
     return 0;
   }
 
-  canonicalDocumentQueue.markAttempted(queuedProfiles.map(({ item }) => item.id));
+  await canonicalDocumentQueue.markAttempted(queuedProfiles.map(({ item }) => item.id));
   const result = await adapter
     .pushDocuments<ScoutProfileSyncPayload>({
       datasetId: connection.datasetId,
@@ -421,10 +426,10 @@ async function settleUploads<TPayload>(
     sent.push(document);
   }
   if (!handled.length) return;
-  canonicalDocumentQueue.acknowledgeUnchanged(handled);
+  await canonicalDocumentQueue.acknowledgeUnchanged(handled);
   recordSentChanges(connection, sent);
   const pending = new Set(
-    canonicalDocumentQueue.list({ datasetId, deviceId }).map(item => item.id)
+    (await canonicalDocumentQueue.list({ datasetId, deviceId })).map(item => item.id)
   );
   markRemoteSyncDocumentsSynced(
     datasetId,
@@ -577,7 +582,7 @@ async function pullRemoteChanges(
         if (change.document.tombstone || change.authoritativeReplacement) continue;
         // A queued profile references the live tables. A superseded revision
         // must not merge into that work or trigger a name collision first.
-        if (change.documentType === 'scout-profile' && hasPendingProfile(connection, change.documentId))
+        if (change.documentType === 'scout-profile' && await hasPendingProfile(connection, change.documentId))
           continue;
       }
       const { document } = change;
@@ -784,16 +789,16 @@ async function applyRemotePitReportChange(
   }
 
   const { datasetId, deviceId } = connection;
-  const isPending = () =>
-    canonicalDocumentQueue
-      .list({ datasetId, deviceId, documentType: 'pit-scouting-entry' })
-      .some(item => item.documentId === documentId);
+  const isPending = async () =>
+    (
+      await canonicalDocumentQueue.list({ datasetId, deviceId, documentType: 'pit-scouting-entry' })
+    ).some(item => item.documentId === documentId);
   const before = await port.load(documentId);
   const beforePayload = before && createPitReportDocumentCandidate(before).payload;
   // If this device has nothing of its own to add, take the team's copy exactly as it is, so
   // answers a teammate cleared are cleared here too.
   const hasOwnWork =
-    isPending() ||
+    (await isPending()) ||
     (beforePayload !== undefined && !(await isAppliedCopy(connection, document, beforePayload)));
   const heldPhoto = await takeHeldPhoto(port, document);
 
@@ -811,15 +816,15 @@ async function applyRemotePitReportChange(
     );
   });
   await rememberAppliedDocument(connection, document);
-  if (!isPending()) markRemoteSyncDocumentsSynced(datasetId, [documentId]);
+  if (!(await isPending())) markRemoteSyncDocumentsSynced(datasetId, [documentId]);
   return true;
 }
 
-function hasPendingProfile(connection: RemoteSyncConnection, documentId: string) {
+async function hasPendingProfile(connection: RemoteSyncConnection, documentId: string) {
   const { datasetId, deviceId } = connection;
-  return canonicalDocumentQueue
-    .list({ datasetId, deviceId, documentType: 'scout-profile' })
-    .some(item => item.documentId === documentId);
+  return (
+    await canonicalDocumentQueue.list({ datasetId, deviceId, documentType: 'scout-profile' })
+  ).some(item => item.documentId === documentId);
 }
 
 async function applyRemoteScoutProfileChange(
@@ -848,7 +853,7 @@ async function applyRemoteScoutProfileChange(
       throw new ScoutNameCollisionError(collision);
     }
 
-    const hasQueuedLocalProfile = hasPendingProfile(connection, document.documentId);
+    const hasQueuedLocalProfile = await hasPendingProfile(connection, document.documentId);
 
     let payload = document.payload;
     if (localProfile && hasQueuedLocalProfile) {

@@ -52,8 +52,14 @@ export interface MatchPrediction {
     /** Event key (e.g., "2025mrcmp") */
     eventKey: string;
 
-    /** Match number (numeric) */
+    /** Match number. For a semifinal, which semifinal it is. */
     matchNumber: number;
+
+    /** Which match, such as "sf3m1". Missing for a qualification match saved by an older version. */
+    matchKey?: string;
+
+    /** The scout chose No Prediction afterwards. Kept, so that sync can't bring the choice back. */
+    withdrawn?: boolean;
 
     /** Predicted winning alliance */
     predictedWinner: 'red' | 'blue';
@@ -73,6 +79,11 @@ export interface MatchPrediction {
     /** Has this been verified against actual results? */
     verified: boolean;
 }
+
+/** Tells Qual 3, Semi 3 and Final 3 apart. */
+export const predictionMatchKey = (
+    prediction: Pick<MatchPrediction, 'matchNumber' | 'matchKey'>
+): string => prediction.matchKey ?? `qm${prediction.matchNumber}`;
 
 /** A Scout achievement persisted as part of the durable Scout profile. */
 export interface ScoutAchievement {

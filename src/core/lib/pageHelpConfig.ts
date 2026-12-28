@@ -11,7 +11,7 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
     content: [
       "This is the home page of Maneuver, your comprehensive FRC scouting solution.",
       "To get started, you can load demo data to explore the app's features, or use the sidebar menu to navigate to different sections.",
-      "Demo data includes 51 sample matches and 14 teams to help you understand how the scouting system works.",
+      "Demo data includes 75 sample matches and 30 teams to help you understand how the scouting system works. Remote Sync never sends it.",
       "Use the sidebar menu to access scouting forms, data management, and strategy tools.",
       "Each page has detailed help available via tooltips or dialogs.",
       "Click the ❓ icon on each page for quick tips or in-depth tutorials.",
@@ -20,18 +20,14 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
     ]
   },
   "/game-start": {
-    title: "Game Start Setup",
+    title: "Game Start",
     useDialog: true,
     content: [
-      "![Game Start Demo](./assets/tutorials/game-start-demo.gif)",
-      "This page is where you begin each scouting session by setting up match details.",
-      "1. Make sure your scout name is selected in the sidebar first",
-      "2. Add or select an event name",
-      "3. Enter the match number you're about to scout (match numbers will auto increment)",
-      "5. Choose your alliance color (Red/Blue) based on your position",
-      "6. Select the team number you'll be watching, enter a team number if match data is not available",
-      "7. Double-check all information before proceeding to Auto phase",
-      "Pro tip: Selecting your role will auto select alliance color and team slot to make selection faster."
+      "1. Set your scout and role in the sidebar, and the event here. They stay set on this device.",
+      "2. Check the match number. It goes up by one after each match you submit.",
+      "3. Your role picks your team. Tap another team to scout that one instead.",
+      "4. If the match isn't in the schedule, choose the alliance and type the team number.",
+      "5. Predict the winning alliance to earn points, or leave it on No Prediction."
     ]
   },
   "/auto-start": {
@@ -58,8 +54,9 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
       "2. Click coral pickup buttons when the robot collects coral pieces",
       "3. Record algae collection and processing in the Algae section",
       "4. Toggle 'Passed Starting Line' if the robot only leaves its starting zone",
-      "5. Use the 'Undo Last Action' button to correct any mistakes",
-      "6. Watch for the flashing 'Ending Soon!' indicator as auto period concludes",
+      "5. Press Broken Down (or X) if the robot can't drive, and again if it starts driving",
+      "6. Use the 'Undo Last Change' button to correct any mistakes",
+      "7. Watch for the flashing 'Ending Soon!' indicator as auto period concludes",
       "The sidebar shows your recent actions and current match info for reference."
     ]
   },
@@ -73,9 +70,10 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
       "2. Click pickup buttons when the robot collects coral or algae pieces",
       "3. Track algae processing and net scoring in the Algae section",
       "4. Toggle 'Played Defense' when the robot actively defends against opponents",
-      "5. Monitor the 'Recent Actions' sidebar to verify your entries",
-      "6. Use 'Undo Last Action' to correct any recording errors",
-      "7. Click 'Continue to Endgame' when your robot heads to perform endgame actions",
+      "5. Press Broken Down (or X) if the robot can't drive, and again if it starts driving",
+      "6. Monitor the 'Recent Actions' sidebar to verify your entries",
+      "7. Use 'Undo Last Change' to correct any recording errors",
+      "8. Click 'Continue to Endgame' when your robot heads to perform endgame actions",
       "Pro tip: The current coral/algae counts show what the robot is currently holding."
     ]
   },
@@ -86,7 +84,7 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
       "![Endgame Demo](./assets/tutorials/endgame-demo.gif)",
       "Complete the match by recording endgame activities and final observations.",
       "1. In the Climbing section, select one option: Shallow Climb, Deep Climb, or Park",
-      "2. Mark any issues that occurred: 'Climb Failed' or 'Broke Down'",
+      "2. Mark any issues that occurred, such as 'Climb Failed'",
       "3. Add detailed comments about robot performance, strategy, or notable events",
       "4. Review the match summary to ensure all information is correct",
       "5. Click 'Submit Match Data' to save the complete scouting report",
@@ -107,12 +105,15 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
   "/match-strategy": {
     title: "Match Strategy",
     content: [
-      "Plan strategy for upcoming matches using scouted data.",
-      "1. Draw on the field to visualize robot paths and scoring zones.",
-      "2. Switch tabs to strategize scoring and paths for different phases of the game",
-      "3. Enter the teams on each alliance or enter a match number to auto-fill the data.",
-      "4. Compare alliance abilities in each phase of the game.",
-      "Pro tip: Using the save all button will create an image with all drawings from each phase, team numbers, and match number"
+      "Compare the alliances and explain your plan before a match.",
+      "1. Enter a match number to fill in the teams, or tap a slot to pick one. You can type any team number. On a phone, the event, match number and stats menu are under the title.",
+      "2. Compare the alliances' points at the top. Open Teams for every team's stats, and use the menu in the middle to choose where the numbers come from.",
+      "3. Draw on the field. Each phase keeps its own drawing and robot positions.",
+      "4. Drag a robot to move it. Tap it, then drag its white handle, to turn it. The thick side is the front.",
+      "5. Tap a team, then Auto, to pick what it runs. Press Play to run every picked auto together. Tap a path to show only that one.",
+      "6. Your plan stays on this device until you clear it. Clear All keeps the teams and match number.",
+      "7. Save All downloads one image with every phase.",
+      "The path icon on a team means its auto is picked. The bar shows how many matches were scouted. It is dashed when there are fewer than 3, so the averages may be unreliable."
     ]
   },
   "/pick-list": {

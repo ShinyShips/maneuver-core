@@ -7,7 +7,12 @@ export interface TeamStats {
     // Basic info
     teamNumber: number;
     eventKey: string;
+    /** Matches the robot played. Leaves out no-shows. */
     matchCount: number;
+    /** Matches in which the robot broke down at least once. */
+    brokeDownCount?: number;
+    /** Matches the robot never appeared for. */
+    noShowCount?: number;
 
     // Aggregate scores
     totalPoints: number;

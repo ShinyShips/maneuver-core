@@ -68,6 +68,7 @@
  */
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/core/components/ui/card";
+import { ReportedAutosCard } from "@/core/components/pit-scouting/ReportedAutosCard";
 import { AlertTriangle } from "lucide-react";
 
 interface GameSpecificQuestionsProps {
@@ -85,10 +86,15 @@ interface GameSpecificQuestionsProps {
  */
 export function GameSpecificQuestions({
   gameData = {},
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  onGameDataChange: _onGameDataChange,
+  onGameDataChange,
 }: GameSpecificQuestionsProps) {
+  // Reported autos have a card of their own.
+  const { reportedAutos: _reportedAutos, ...answers } = gameData;
+  void _reportedAutos;
   return (
+    <>
+    {/* Keep this card, or leave it out if your team doesn't ask about autos. */}
+    <ReportedAutosCard gameData={gameData} onGameDataChange={onGameDataChange} />
     <Card>
       <CardHeader>
         <CardTitle>Game-Specific Questions</CardTitle>
@@ -107,11 +113,12 @@ export function GameSpecificQuestions({
             </p>
           </div>
           <div className="text-xs text-muted-foreground bg-muted p-3 rounded-md max-w-sm">
-            <p className="font-mono">gameData: {JSON.stringify(gameData, null, 2)}</p>
+            <p className="font-mono">gameData: {JSON.stringify(answers, null, 2)}</p>
           </div>
         </div>
       </CardContent>
     </Card>
+    </>
   );
 }
 

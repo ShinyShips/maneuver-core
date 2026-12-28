@@ -15,7 +15,6 @@ Quick reference for all custom React hooks in maneuver-core.
 | `useNavigationConfirm` | Navigation | [UTILITY_HOOKS.md](./UTILITY_HOOKS.md#usenavigationconfirm) |
 | `useOnlineStatus` | Network | [UTILITY_HOOKS.md](./UTILITY_HOOKS.md#useonlinestatus) |
 | `useKeyboardShortcut` | Keyboard | [UTILITY_HOOKS.md](./UTILITY_HOOKS.md#usekeyboardshortcut) |
-| `useFullscreen` | UI | [UTILITY_HOOKS.md](./UTILITY_HOOKS.md) |
 | **Data Transfer Hooks** |||
 | `useConflictResolution` | Conflict | [JSON_DATA_TRANSFER.md](./JSON_DATA_TRANSFER.md) |
 | **TBA/API Hooks** |||
@@ -31,6 +30,8 @@ Quick reference for all custom React hooks in maneuver-core.
 | **Match & Strategy Hooks** |||
 | `useMatchValidation` | Validation | [MATCH_VALIDATION.md](./MATCH_VALIDATION.md) |
 | `useMatchStrategy` | Strategy | [MATCH_STRATEGY.md](./MATCH_STRATEGY.md) |
+| `useMatchPlan` | Strategy | Internal use |
+| `useStatSources` | Strategy | Internal use |
 | `useAllMatches` | Matches | [DATABASE.md](./DATABASE.md) |
 | **Team Stats Hooks** |||
 | `useTeamStats` | Stats | [TEAM_STATS.md](./TEAM_STATS.md) |
@@ -39,9 +40,6 @@ Quick reference for all custom React hooks in maneuver-core.
 | `useChartData` | Stats | [STRATEGY_OVERVIEW.md](./STRATEGY_OVERVIEW.md) |
 | **Pick List Hooks** |||
 | `usePickList` | Pick Lists | [PICK_LISTS.md](./PICK_LISTS.md) |
-| **Canvas Hooks** |||
-| `useCanvasDrawing` | Drawing | Internal use |
-| `useCanvasSetup` | Drawing | Internal use |
 | **Data Management Hooks** |||
 | `useDataCleaning` | Data | [CLEAR_DATA.md](./CLEAR_DATA.md) |
 | `useDataStats` | Data | [DEV_UTILITIES.md](./DEV_UTILITIES.md) |

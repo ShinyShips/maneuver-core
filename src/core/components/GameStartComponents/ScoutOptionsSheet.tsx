@@ -32,9 +32,9 @@ export function ScoutOptionsSheet({
   return (
     <Sheet>
       <SheetTrigger asChild>
-        <Button variant="outline" size="sm">
-          <Settings2 className="h-4 w-4 mr-2" />
-          Scout Options
+        <Button variant="outline" className="h-11" aria-label="Scout Options">
+          <Settings2 className="h-4 w-4" />
+          Options
         </Button>
       </SheetTrigger>
 

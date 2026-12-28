@@ -12,6 +12,13 @@ export type PitReportLocalChange =
     }
   | { operation: 'delete'; documentId: string };
 
+export interface RemovePitReportOptions {
+  /** Keep the photos aside, for reports that may come back after a review. */
+  holdPhotos?: boolean;
+  /** Runs once the reports are gone, before anything else can be saved in their place. */
+  afterRemove?: () => Promise<void>;
+}
+
 /** How Remote sync reads and writes the pit reports on this device. */
 export interface PitReportSyncPort {
   loadAll(): Promise<PitScoutingEntryBase[]>;
@@ -30,12 +37,14 @@ export interface PitReportSyncPort {
   remove(
     documentIds: readonly string[],
     save: (reports: PitScoutingEntryBase[]) => void,
-    /** Keep the photos aside, for reports that may come back after a review. */
-    options?: { holdPhotos?: boolean }
+    options?: RemovePitReportOptions
   ): Promise<void>;
   /** Returns a photo kept by `remove`, if the report that came back is the one it belonged to. */
   takeHeldPhoto(documentId: string, timestamp: number): Promise<string | undefined>;
-  subscribeLocalChanges(listener: (change: PitReportLocalChange) => void): () => void;
+  /** Saving a report waits for the listener. */
+  subscribeLocalChanges(
+    listener: (change: PitReportLocalChange) => void | Promise<void>
+  ): () => void;
 }
 
 let configuredPort: PitReportSyncPort | undefined;
@@ -44,10 +53,11 @@ let unsubscribeLocalChanges: (() => void) | undefined;
 export function configurePitReportSyncPort(port: PitReportSyncPort): () => void {
   unsubscribeLocalChanges?.();
   configuredPort = port;
-  unsubscribeLocalChanges = port.subscribeLocalChanges(change => {
-    if (change.operation === 'delete') discardQueuedPitReport(change.documentId);
-    else enqueuePitReportUpsert(change.report, change);
-  });
+  unsubscribeLocalChanges = port.subscribeLocalChanges(change =>
+    change.operation === 'delete'
+      ? discardQueuedPitReport(change.documentId)
+      : enqueuePitReportUpsert(change.report, change)
+  );
 
   return () => {
     if (configuredPort !== port) return;

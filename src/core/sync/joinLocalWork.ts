@@ -1,4 +1,5 @@
 import { db } from '@/core/db/database';
+import { isDemoRecord, isDemoScout } from '../lib/demoEvent';
 import type { ScoutingEntryBase } from '@/core/types/scouting-entry';
 import { createCanonicalDocumentKey } from './canonicalDocumentIdentity';
 import {
@@ -29,7 +30,7 @@ export async function collectLocalWorkForJoin(
   const { datasetId, deviceId } = connection;
   const reserved = new Set(
     [
-      ...canonicalDocumentQueue.list().filter(item => item.datasetId !== datasetId),
+      ...(await canonicalDocumentQueue.list()).filter(item => item.datasetId !== datasetId),
       ...(loadRejoinRecoveryContext()?.queuedDocuments ?? []),
     ].map(item => createCanonicalDocumentKey(item.documentType, item.documentId))
   );
@@ -46,6 +47,7 @@ export async function collectLocalWorkForJoin(
     Record<string, unknown>
   >[];
   for (const entry of entries) {
+    if (isDemoRecord(entry)) continue;
     const document = validCandidate(() =>
       shouldQueueScoutingEntryForConnection(entry, connection.eventSyncScope)
         ? // The queue stores JSON, which drops undefined optional fields.
@@ -66,6 +68,7 @@ export async function collectLocalWorkForJoin(
   }
 
   for (const report of (await getPitReportSyncPort()?.loadAll()) ?? []) {
+    if (isDemoRecord(report)) continue;
     const document = createValidPitReport(report);
     if (
       !document ||
@@ -84,6 +87,7 @@ export async function collectLocalWorkForJoin(
   }
 
   for (const profile of await getScoutProfileSyncPort().loadAllProfiles()) {
+    if (isDemoScout(profile.scout.name)) continue;
     const document = validCandidate(() => createScoutProfileSyncDocumentCandidate(profile));
     if (!document || !(await isUnshared(document))) continue;
     intents.push({

@@ -1,3 +1,4 @@
+import { loadSchedule, SCHEDULE_KEYS } from '@/core/lib/matchScheduleStorage';
 import { useState, useEffect, useCallback } from "react";
 import { loadScoutingData } from "@/core/lib/scoutingDataUtils";
 import { pitDB } from "@/core/db/database";
@@ -115,7 +116,7 @@ export const useDataStats = () => {
         key.startsWith('tba_') ||
         key.includes('nexus_') ||
         key.startsWith('nexus_') ||
-        key === 'matchData' ||
+        SCHEDULE_KEYS.includes(key) ||
         key === 'eventsList' ||
         key === 'eventKey' ||
         key.includes('matchResults_') ||
@@ -204,8 +205,8 @@ export const useDataStats = () => {
   }, []);
 
   useEffect(() => {
-    const matchData = localStorage.getItem("matchData");
-    updateMatchData(matchData);
+    const schedule = loadSchedule(localStorage.getItem("eventKey") ?? "");
+    updateMatchData(schedule.length ? JSON.stringify(schedule) : null);
     refreshData();
   }, [refreshData, updateMatchData]);
 

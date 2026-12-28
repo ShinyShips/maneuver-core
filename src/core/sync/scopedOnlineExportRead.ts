@@ -89,7 +89,7 @@ async function readOnlineCanonicalDocumentsForConnection(
 
       hasMore = result.hasMore;
     } catch (error) {
-      disconnectRemoteSyncDeviceIfRevoked(error, connection);
+      await disconnectRemoteSyncDeviceIfRevoked(error, connection);
       throw error;
     }
   }

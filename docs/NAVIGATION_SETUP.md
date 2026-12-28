@@ -113,13 +113,6 @@ function CustomHomePage() {
       logo="/my-team-logo.png"
       version="2025.1.0"
       appName="Team 3314 Scouting"
-      demoDataSection={
-        <div>
-          <h3>Demo Data</h3>
-          <p>Current entries: 150</p>
-          <Button onClick={loadDemoData}>Load Demo Data</Button>
-        </div>
-      }
       additionalContent={
         <Card>
           <CardHeader>Quick Links</CardHeader>
@@ -219,7 +212,11 @@ interface HomePageProps {
   logo?: string;                    // Logo image URL
   version?: string;                 // Version string
   appName?: string;                 // App name (default: "FRC Scouting App")
-  demoDataSection?: ReactNode;      // Game-specific demo UI
+  // The framework shell sets these. See DEMO_DATA.md.
+  onLoadDemoData?: () => Promise<void>;
+  onLoadDemoSchedule?: () => Promise<void>;
+  onClearData?: () => Promise<void>;
+  checkExistingData?: () => Promise<boolean>;
   additionalContent?: ReactNode;    // Extra custom content
 }
 ```

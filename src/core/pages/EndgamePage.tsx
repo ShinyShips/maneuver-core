@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { ArrowRight } from "lucide-react";
 import { useGame } from "@/core/contexts/GameContext";
 import { useWorkflowNavigation } from "@/core/hooks/useWorkflowNavigation";
+import { afterSubmit } from "@/core/lib/scoutingFlow";
 import { submitMatchData } from "@/core/lib/submitMatch";
 import { workflowConfig } from "@/game-template/game-schema";
 
@@ -35,6 +36,11 @@ const EndgamePage = () => {
     toast.success("Status updated");
   };
 
+  const leaveMatch = () => {
+    const next = afterSubmit(states);
+    navigate(next.to, { state: next.state });
+  };
+
   const handleSubmit = async () => {
     // Save endgame status to localStorage so submitMatch can access it
     localStorage.setItem("endgameRobotStatus", JSON.stringify(robotStatus));
@@ -43,7 +49,8 @@ const EndgamePage = () => {
       inputs: states?.inputs,
       transformation,
       comment,
-      onSuccess: () => navigate('/game-start'),
+      isRescout: !!states?.rescout,
+        onSuccess: leaveMatch,
     });
   };
 

@@ -44,8 +44,10 @@ The app is at `http://localhost:5173`, with Remote sync at `/remote-sync`. The e
 ## How sync works
 
 1. Scouting a match saves it locally and adds it to the queue in one step
-   (`scoutingEntryChangeIngress.ts`). Changes received from the team skip the queue, so they aren't sent
-   back.
+   (`scoutingEntryChangeIngress.ts`). Both are saved, or neither is, because the queue is in the same
+   IndexedDB database as the matches. Changes received from the team skip the queue, so they aren't sent
+   back. Pit reports and scout profiles are in other databases, so they are saved first and queued right
+   after.
 2. One runtime, mounted above the router, decides when to sync. Pages can ask for a sync, but they don't
    manage the queue or retries.
 3. A sync downloads changes after the device's cursor, applies them, then sends the queue.

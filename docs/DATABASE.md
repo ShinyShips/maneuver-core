@@ -56,18 +56,26 @@ scoutingData: 'id, teamNumber, matchNumber, alliance, scoutName, eventName, time
 - Added correction tracking fields for re-scouting workflow
 - Auto-migration initializes `isCorrected = false` for existing entries
 
-**Version 3** (Compound Indexes - Current):
+**Version 3** (Compound Indexes):
 ```typescript
 scoutingData: 'id, teamNumber, matchNumber, alliance, scoutName, eventName, timestamp, isCorrected, [teamNumber+eventName], [scoutName+eventName+matchNumber]'
 ```
 - Added compound indexes for faster team-event queries
 - Added compound index for prediction system (scout+event+match lookups)
 
+**Version 4** (Remote sync queue - Current):
+```typescript
+syncQueue: 'id'
+syncQueueState: 'id'
+```
+- Holds changes that haven't been sent to the team yet, so a match and its place in the queue are saved together
+- Unsent changes that an older version kept in `localStorage` are moved here the first time the queue is used
+
 ### Adding New Versions
 
 ```typescript
 // In SimpleScoutingAppDB class:
-this.version(4).stores({
+this.version(5).stores({
   scoutingData: 'id, teamNumber, ..., newField'
 }).upgrade(tx => {
   // Optional: Migrate existing data
@@ -366,15 +374,7 @@ await updateScoutPoints('Alice', 10);
 const scouts = await getAllScouts();  // Ordered by stakes DESC
 
 // Save match prediction
-await savePrediction({
-  id: 'pred-alice-2025mrcmp-qm42',
-  scoutName: 'Alice',
-  eventName: '2025mrcmp',
-  matchNumber: 'qm42',
-  predictedWinner: 'red',
-  timestamp: Date.now(),
-  verified: false
-});
+await savePrediction('Alice', '2025mrcmp', 'qm42', 'red');
 
 // Unlock achievement
 await unlockAchievement('Alice', 'first_prediction');

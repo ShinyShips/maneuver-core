@@ -3,7 +3,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/core/components/ui/c
 import { Badge } from '@/core/components/ui/badge';
 
 interface ProcessingResult {
-  matchNumber: number;
+  matchKey: string;
+  label: string;
   winner: string;
   predictionsCount: number;
   correctPredictions: number;
@@ -52,14 +53,14 @@ export const ProcessingResults: React.FC<ProcessingResultsProps> = ({ results })
         <div className="space-y-4">
           {results.map((result) => (
             <div
-              key={result.matchNumber}
+              key={result.matchKey}
               className="p-4 border rounded-lg bg-gray-50 dark:bg-gray-800/50"
             >
               {/* Mobile layout: Two rows */}
               <div className="space-y-2 sm:hidden">
                 {/* Mobile Row 1: Match number and predictions */}
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-base">Match {result.matchNumber}</span>
+                  <span className="font-medium text-base">{result.label}</span>
                   <span className="text-gray-600 dark:text-gray-300 text-sm">
                     Predictions: <span className="font-medium">{result.correctPredictions}/{result.predictionsCount}</span>
                     {result.predictionsCount === 0 && (
@@ -86,7 +87,7 @@ export const ProcessingResults: React.FC<ProcessingResultsProps> = ({ results })
               <div className="hidden sm:flex items-center justify-between gap-6">
                 {/* Group 1: Match number and winner badge */}
                 <div className="flex items-center gap-3">
-                  <span className="font-medium text-base">Match {result.matchNumber}</span>
+                  <span className="font-medium text-base">{result.label}</span>
                   <Badge 
                     variant={result.winner === 'red' ? 'destructive' : 'default'}
                     className={`px-3 py-1 w-fit ${result.winner === 'red' ? 'bg-red-500' : 'bg-blue-500'}`}

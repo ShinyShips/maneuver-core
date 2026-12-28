@@ -8,6 +8,8 @@
 import { db, saveScoutingEntry } from '@/core/db/database';
 import { captureRescout } from '@/core/sync/remoteSyncDocumentStatus';
 import { isSubstantiveComment } from '@/core/lib/commentValidation';
+import { downTotals, endMatch, loadDownPeriods } from '@/core/lib/brokenDown';
+import { buildMatchKey, type MatchType } from '@/core/lib/matchKeys';
 import { clearScoutingLocalStorage } from '@/core/lib/utils';
 import { toast } from 'sonner';
 import type { DataTransformation } from '@/types';
@@ -15,11 +17,13 @@ import type { DataTransformation } from '@/types';
 interface MatchInputs {
   eventKey: string;
   matchNumber: string;
-  matchType: 'qm' | 'sf' | 'f';
+  matchType: MatchType;
   selectTeam: string;
   alliance: 'red' | 'blue';
   scoutName: string;
   startPosition?: boolean[];
+  /** Made-up teams, to try the pages out. Nothing is saved. */
+  isPractice?: boolean;
 }
 
 interface SubmitOptions {
@@ -36,6 +40,8 @@ interface SubmitOptions {
    * without changing persistence behavior.
    */
   noShow?: boolean;
+  /** Scouting an old match again, which leaves the scout's own match number alone */
+  isRescout?: boolean;
   /** Callback on successful submission */
   onSuccess?: () => void;
   /** Callback on error */
@@ -56,27 +62,6 @@ function getActionsFromLocalStorage(phase: string): unknown[] {
 function getRobotStatusFromLocalStorage(phase: string): Record<string, unknown> {
   const saved = localStorage.getItem(`${phase}RobotStatus`);
   return saved ? JSON.parse(saved) : {};
-}
-
-/**
- * Build match key from match type and number
- */
-function buildMatchKey(
-  matchType: string,
-  matchNumber: string
-): { matchKey: string; numericMatch: number } {
-  const numericMatch = parseInt(matchNumber) || 0;
-
-  if (matchType === 'sf') {
-    // Semifinal: user enters "1" → becomes "sf1m1"
-    return { matchKey: `sf${matchNumber}m1`, numericMatch };
-  } else if (matchType === 'f') {
-    // Final: user enters "2" → becomes "f1m2"
-    return { matchKey: `f1m${matchNumber}`, numericMatch };
-  } else {
-    // Qualification match: qm24
-    return { matchKey: `qm${matchNumber}`, numericMatch };
-  }
 }
 
 function advanceStoredMatchNumber(submittedMatchNumber: string): void {
@@ -108,6 +93,7 @@ export async function submitMatchData({
   transformation,
   comment = '',
   noShow = false,
+  isRescout = false,
   onSuccess,
   onError,
 }: SubmitOptions): Promise<boolean> {
@@ -125,9 +111,16 @@ export async function submitMatchData({
     await recordMatchCommentForAchievements(inputs.scoutName, comment);
   };
 
+  if (inputs.isPractice) {
+    clearScoutingLocalStorage();
+    toast.success('Practice match finished. Nothing was saved.');
+    onSuccess?.();
+    return true;
+  }
+
   try {
-    // Build match key
-    const { matchKey, numericMatch } = buildMatchKey(inputs.matchType || 'qm', inputs.matchNumber);
+    const matchKey = buildMatchKey(inputs.matchType || 'qm', inputs.matchNumber);
+    const numericMatch = parseInt(inputs.matchNumber) || 0;
     const entryId = `${inputs.eventKey}::${matchKey}::${inputs.selectTeam}::${inputs.alliance}`;
     const rescout = captureRescout(entryId);
     const existingEntry = await db.scoutingData.get(entryId);
@@ -162,7 +155,7 @@ export async function submitMatchData({
 
       toast.success('No-show match submitted');
       clearScoutingLocalStorage();
-      advanceStoredMatchNumber(inputs.matchNumber);
+      if (!isRescout) advanceStoredMatchNumber(inputs.matchNumber);
 
       if (onSuccess) {
         onSuccess();
@@ -187,6 +180,14 @@ export async function submitMatchData({
       startPosition: inputs.startPosition,
     });
 
+    // Broken down time is the same in every game, so the season's code doesn't handle it.
+    const downPeriods = endMatch(loadDownPeriods());
+    const gameData = {
+      ...transformedGameData,
+      auto: { ...(transformedGameData.auto as object), ...downTotals(downPeriods, 'auto') },
+      teleop: { ...(transformedGameData.teleop as object), ...downTotals(downPeriods, 'teleop') },
+    };
+
     // Create the scouting entry
     const scoutingEntry: Record<string, unknown> = {
       id: entryId,
@@ -197,7 +198,7 @@ export async function submitMatchData({
       matchKey: matchKey,
       allianceColor: inputs.alliance,
       timestamp: Date.now(),
-      gameData: transformedGameData,
+      gameData,
       comments: comment,
     };
 
@@ -214,7 +215,7 @@ export async function submitMatchData({
     clearScoutingLocalStorage();
 
     // Update match counter
-    advanceStoredMatchNumber(inputs.matchNumber);
+    if (!isRescout) advanceStoredMatchNumber(inputs.matchNumber);
 
     toast.success('Match data saved successfully!');
     onSuccess?.();

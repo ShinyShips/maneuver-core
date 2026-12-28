@@ -179,6 +179,8 @@ function assertPrediction(value: unknown, profileId: string, index: number): voi
   ) {
     invalid(`prediction ${index} actualWinner is invalid`);
   }
+  if (value.matchKey !== undefined) requiredString(value, 'matchKey', 32);
+  optionalBoolean(value.withdrawn, `prediction ${index} withdrawn`);
   optionalBoolean(value.isCorrect, `prediction ${index} isCorrect`);
   optionalFiniteNumber(value.pointsAwarded, `prediction ${index} pointsAwarded`);
   finiteNumber(value.timestamp, `prediction ${index} timestamp`);

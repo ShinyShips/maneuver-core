@@ -5,13 +5,14 @@
  * Game-specific data goes in the `gameData` field as JSON.
  *
  * Two separate databases:
- * 1. MatchScoutingDB - Match scouting entries
+ * 1. MatchScoutingDB - Match scouting entries, and the Remote sync queue
  * 2. PitScoutingDB - Pit scouting/robot capabilities
  */
 
 import Dexie, { type Table } from 'dexie';
-import { mergePitReports } from '@/core/lib/pitReportMerge';
-import type { PitReportLocalChange } from '@/core/sync/pitReportSyncPort';
+import { withReportedAuto, type ReportedAuto } from '@/core/field-map/reportedAutos';
+import { combineReportedAutos, mergePitReports } from '@/core/lib/pitReportMerge';
+import type { PitReportLocalChange, RemovePitReportOptions } from '@/core/sync/pitReportSyncPort';
 import type { Rescout, RescoutEvidence } from '@/core/sync/remoteSyncDocumentStatus';
 import type {
   ScoutingEntryBase,
@@ -23,12 +24,14 @@ import type {
   PitScoutingEntryBase,
   PitScoutingStats,
 } from '../types';
+import type { CanonicalDocumentQueueItem } from '@/core/sync/canonicalDocumentQueue';
 import type { StrategySnapshot, StrategySnapshotCacheMetadata } from '../types/strategy-snapshot';
 import {
   createScoutingEntryChangeIngress,
   type ScoutingEntryChange,
   type ScoutingEntryRecord,
 } from './scoutingEntryChangeIngress';
+import { createSyncQueueStore, type SyncQueueStateRow } from './syncQueueStore';
 
 // ============================================================================
 // DATABASE CLASSES
@@ -41,6 +44,9 @@ export class MatchScoutingDB extends Dexie {
   scoutingData!: Table<ScoutingEntryBase, string>;
   strategySnapshots!: Table<StrategySnapshot, string>;
   strategyCacheMetadata!: Table<StrategySnapshotCacheMetadata, string>;
+  /** Kept here so that a match and its place in the queue are saved together. */
+  syncQueue!: Table<CanonicalDocumentQueueItem, string>;
+  syncQueueState!: Table<SyncQueueStateRow, string>;
 
   constructor() {
     super('MatchScoutingDB');
@@ -56,6 +62,8 @@ export class MatchScoutingDB extends Dexie {
       strategySnapshots: 'id, teamNumber, eventKey, updatedAt, cacheVersion, [teamNumber+eventKey]',
       strategyCacheMetadata: 'id, version, updatedAt',
     });
+
+    this.version(4).stores({ syncQueue: 'id', syncQueueState: 'id' });
   }
 }
 
@@ -83,6 +91,7 @@ export class PitScoutingDB extends Dexie {
 
 export const db = new MatchScoutingDB();
 export const pitDB = new PitScoutingDB();
+export const syncQueueStore = createSyncQueueStore(db);
 
 db.on('blocked', () => {
   console.warn(
@@ -105,6 +114,10 @@ db.open().catch(error => {
 pitDB.open().catch(error => {
   console.error('Failed to open PitScoutingDB:', error);
 });
+
+// The queue module imports this file, so it can't be imported at the top. Load it before opening a
+// transaction, because waiting for it would close the transaction.
+let syncQueueModule: typeof import('@/core/sync/canonicalDocumentQueue') | undefined;
 
 const scoutingEntryChangeIngress = createScoutingEntryChangeIngress({
   store: {
@@ -129,6 +142,10 @@ const scoutingEntryChangeIngress = createScoutingEntryChangeIngress({
         }
       });
     },
+    async transactionWithOutbox(work) {
+      syncQueueModule ??= await import('@/core/sync/canonicalDocumentQueue');
+      await db.transaction('rw', db.scoutingData, db.syncQueue, db.syncQueueState, work);
+    },
   },
   projection: {
     async applyUpserts(entries, previousEntries) {
@@ -143,14 +160,8 @@ const scoutingEntryChangeIngress = createScoutingEntryChangeIngress({
     },
   },
   outbox: {
-    async enqueueUpsert(entry, rescout) {
-      const { enqueueScoutingEntryUpsert } = await import('@/core/sync/canonicalDocumentQueue');
-      enqueueScoutingEntryUpsert(entry, rescout);
-    },
-    async discard(documentId) {
-      const { discardQueuedScoutingEntry } = await import('@/core/sync/canonicalDocumentQueue');
-      discardQueuedScoutingEntry(documentId);
-    },
+    enqueueUpsert: (entry, rescout) => syncQueueModule!.enqueueScoutingEntryUpsert(entry, rescout),
+    discard: documentId => syncQueueModule!.discardQueuedScoutingEntry(documentId),
   },
 });
 
@@ -194,17 +205,21 @@ export const applyRemoteScoutingEntryIfNewer = (
   return result.applied;
 });
 
-/** Remove records after `archive` has saved them. If it throws, nothing is removed. */
+/**
+ * Remove records after `archive` has saved them. If it throws, nothing is removed. It may also
+ * change the Remote sync queue, but must not wait for anything outside this database.
+ */
 export const archiveScoutingEntryReplica = (
   documentIds: readonly string[],
-  archive: (entries: readonly ScoutingEntryRecord[]) => void
+  archive: (entries: readonly ScoutingEntryRecord[]) => void | Promise<void>
 ): Promise<void> => serializeScoutingEntryChange(async () => {
   const { applyScoutingEntriesUpsertToStrategySnapshots } =
     await import('@/core/lib/strategySnapshotCache');
-  const removed = await db.transaction('rw', db.scoutingData, async () => {
+  const tables = [db.scoutingData, db.syncQueue, db.syncQueueState];
+  const removed = await db.transaction('rw', tables, async () => {
     const entries = (await db.scoutingData.bulkGet([...documentIds]))
       .filter((entry): entry is ScoutingEntryRecord => entry !== undefined);
-    archive(entries);
+    await archive(entries);
     await db.scoutingData.bulkDelete([...documentIds]);
     return entries;
   });
@@ -554,11 +569,24 @@ export const importScoutingData = async <TGameData = Record<string, unknown>>(
 // PIT SCOUTING OPERATIONS
 // ============================================================================
 
-const pitReportListeners = new Set<(change: PitReportLocalChange) => void>();
+const pitReportListeners = new Set<(change: PitReportLocalChange) => void | Promise<void>>();
+
+// The queue is in the other database, so saving a report and queueing it are two steps. Nothing
+// else may add or remove a report in between.
+let pitReportChanges = Promise.resolve();
+function serializePitReportChange<TResult>(work: () => Promise<TResult>): Promise<TResult> {
+  const operation = pitReportChanges.then(work);
+  pitReportChanges = operation.then(() => undefined, () => undefined);
+  return operation;
+}
+
+const notifyPitReportListeners = async (change: PitReportLocalChange): Promise<void> => {
+  await Promise.all([...pitReportListeners].map(listener => listener(change)));
+};
 
 /** Called after a pit report is saved or deleted on this device, but not for synced changes. */
 export const subscribePitReportChanges = (
-  listener: (change: PitReportLocalChange) => void
+  listener: (change: PitReportLocalChange) => void | Promise<void>
 ): (() => void) => {
   pitReportListeners.add(listener);
   return () => pitReportListeners.delete(listener);
@@ -598,10 +626,10 @@ export interface SavePitReportOptions {
  * Saves a pit report. There is one report per team and event, so a second one is combined with the
  * first instead of being added next to it. An edit of the saved report replaces it.
  */
-export const savePitScoutingEntry = async (
+export const savePitScoutingEntry = (
   entry: PitScoutingEntryBase,
   { editedFrom, rescout }: SavePitReportOptions = {}
-): Promise<void> => {
+): Promise<void> => serializePitReportChange(async () => {
   const change = await pitDB.transaction('rw', pitDB.pitScoutingData, async () => {
     const [current, ...duplicates] = await findPitReports(entry.teamNumber, entry.eventKey);
     const isEdit = current !== undefined && editedFrom === current.timestamp;
@@ -613,7 +641,16 @@ export const savePitScoutingEntry = async (
     const report =
       existing && !isEdit
         ? mergePitReports(existing, entry)
-        : { ...entry, id: existing?.id ?? entry.id, eventKey: existing?.eventKey ?? entry.eventKey };
+        : {
+            ...entry,
+            id: existing?.id ?? entry.id,
+            eventKey: existing?.eventKey ?? entry.eventKey,
+            // Match Strategy may have changed an auto while the form was open.
+            gameData: {
+              ...entry.gameData,
+              ...combineReportedAutos(existing?.gameData, entry.gameData),
+            },
+          };
 
     // The ids say which shared photo this is, so they only stay with the same photo.
     delete report.robotPhotoId;
@@ -627,8 +664,39 @@ export const savePitScoutingEntry = async (
     await pitDB.pitScoutingData.put(report);
     return { operation: 'upsert', report, isEdit, rescout } as const;
   });
-  pitReportListeners.forEach(listener => listener(change));
-};
+  await notifyPitReportListeners(change);
+});
+
+/**
+ * Adds, changes or deletes one reported auto, in the team's pit report for this event. The report
+ * keeps its date, because nobody looked at its other answers again.
+ */
+export const saveReportedAuto = (
+  { teamNumber, eventKey, scoutName }: Pick<PitScoutingEntryBase, 'teamNumber' | 'eventKey' | 'scoutName'>,
+  auto: ReportedAuto
+): Promise<void> => serializePitReportChange(async () => {
+  const change = await pitDB.transaction('rw', pitDB.pitScoutingData, async () => {
+    const [current, ...duplicates] = await findPitReports(teamNumber, eventKey);
+    const existing = duplicates.reduce<PitScoutingEntryBase | undefined>(
+      (combined, report) => combined && mergePitReports(combined, report),
+      current
+    );
+    const report: PitScoutingEntryBase = {
+      ...(existing ?? {
+        id: `pit-${teamNumber}-${eventKey}-${crypto.randomUUID()}`,
+        teamNumber,
+        eventKey,
+        scoutName,
+        timestamp: Date.now(),
+      }),
+      gameData: withReportedAuto(existing?.gameData ?? {}, auto),
+    };
+    await pitDB.pitScoutingData.bulkDelete(duplicates.map(duplicate => duplicate.id));
+    await pitDB.pitScoutingData.put(report);
+    return { operation: 'upsert', report, isEdit: existing !== undefined } as const;
+  });
+  await notifyPitReportListeners(change);
+});
 
 export const loadPitReport = async (
   documentId: string
@@ -654,9 +722,9 @@ export const updatePitReport = (
 export const removePitReports = (
   documentIds: readonly string[],
   save: (reports: PitScoutingEntryBase[]) => void,
-  { holdPhotos = false }: { holdPhotos?: boolean } = {}
-): Promise<void> =>
-  pitDB.transaction('rw', pitDB.pitScoutingData, pitDB.heldPhotos, async () => {
+  { holdPhotos = false, afterRemove }: RemovePitReportOptions = {}
+): Promise<void> => serializePitReportChange(async () => {
+  await pitDB.transaction('rw', pitDB.pitScoutingData, pitDB.heldPhotos, async () => {
     const wanted = new Set(documentIds);
     const reports = (await pitDB.pitScoutingData.toArray()).filter(report =>
       wanted.has(toPitReportId(report))
@@ -673,6 +741,8 @@ export const removePitReports = (
     }
     await pitDB.pitScoutingData.bulkDelete(reports.map(report => report.id));
   });
+  await afterRemove?.();
+});
 
 /** Used by Remote sync. See `PitReportSyncPort`. */
 export const takeHeldPitPhoto = (
@@ -707,13 +777,15 @@ export const loadPitScoutingByEvent = async (eventKey: string): Promise<PitScout
   return await pitDB.pitScoutingData.where('eventKey').equals(eventKey).toArray();
 };
 
-export const deletePitScoutingEntry = async (id: string): Promise<void> => {
+export const deletePitScoutingEntry = (
+  id: string
+): Promise<void> => serializePitReportChange(async () => {
   const report = await pitDB.pitScoutingData.get(id);
   if (!report) return;
   await pitDB.pitScoutingData.delete(id);
   const documentId = toPitReportId(report);
-  pitReportListeners.forEach(listener => listener({ operation: 'delete', documentId }));
-};
+  await notifyPitReportListeners({ operation: 'delete', documentId });
+});
 
 export const clearAllPitScoutingData = async (): Promise<void> => {
   await pitDB.pitScoutingData.clear();

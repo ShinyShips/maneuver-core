@@ -14,7 +14,6 @@ export { useDebounce, useDebouncedCallback } from '../core/hooks/useDebounce';
 export { useNavigationConfirm } from '../core/hooks/useNavigationConfirm';
 export { useOnlineStatus, useOnlineStatusWithCallback } from '../core/hooks/useOnlineStatus';
 export { useKeyboardShortcut, shortcuts } from '../core/hooks/useKeyboardShortcut';
-export { useFullscreen } from '../core/hooks/useFullscreen';
 
 // Data hooks
 export { useScoutManagement } from '../core/hooks/useScoutManagement';
@@ -43,10 +42,6 @@ export { usePitScoutingForm } from '../core/hooks/usePitScoutingForm';
 
 // Pick list hooks
 export { usePickList } from '../core/hooks/usePickList';
-
-// Canvas hooks
-export { useCanvasDrawing } from '../core/hooks/useCanvasDrawing';
-export { useCanvasSetup } from '../core/hooks/useCanvasSetup';
 
 // Data management hooks
 export { useDataCleaning } from '../core/hooks/useDataCleaning';

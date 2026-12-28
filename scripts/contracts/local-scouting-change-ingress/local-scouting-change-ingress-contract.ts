@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { MemoryStorage } from '../../remote-sync-test-browser-env.mjs';
+import { createInMemorySyncQueueStore } from '@/core/sync/testing/inMemorySyncQueueStore';
 import {
   createScoutingEntryChangeIngress,
   type ScoutingEntryChange,
@@ -34,6 +34,10 @@ class MemoryScoutingEntryStore implements ScoutingEntryChangeStore {
         this.entries.delete(change.documentId);
       }
     }
+  }
+
+  transactionWithOutbox(work: () => Promise<void>): Promise<void> {
+    return work();
   }
 
   snapshot(): Entry[] {
@@ -72,11 +76,13 @@ await adapter.joinDataset({
   deviceId: replicaDeviceId,
   deviceDisplayName: 'Replica tablet',
 });
-const sourceStorage = new MemoryStorage();
-const replicaStorage = new MemoryStorage();
-const sourceQueue = createCanonicalDocumentQueue({ storage: sourceStorage, now: monotonicClock() });
+const sourceQueueStore = createInMemorySyncQueueStore();
+const sourceQueue = createCanonicalDocumentQueue({
+  store: sourceQueueStore,
+  now: monotonicClock(),
+});
 const replicaQueue = createCanonicalDocumentQueue({
-  storage: replicaStorage,
+  store: createInMemorySyncQueueStore(),
   now: monotonicClock(),
 });
 const sourceStore = new MemoryScoutingEntryStore();
@@ -87,7 +93,7 @@ const replicaIngress = createIngress(replicaStore, replicaQueue, replicaDeviceId
 const normalSave = entry('normal-save', 1, 3314, { score: 10 }, 100);
 await sourceIngress.commitLocal([{ operation: 'upsert', entry: normalSave }]);
 assert.deepEqual(
-  sourceQueue.list().map(item => ({ deviceId: item.deviceId, operation: item.operation })),
+  (await sourceQueue.list()).map(item => ({ deviceId: item.deviceId, operation: item.operation })),
   [{ deviceId: sourceDeviceId, operation: 'upsert' }],
   'normal local saves enqueue device-scoped Remote sync work'
 );
@@ -95,7 +101,7 @@ assert.deepEqual(
 const imported = entry('imported-entry', 2, 67, { score: 20 }, 200);
 await sourceIngress.commitLocal([{ operation: 'upsert', entry: imported }]);
 assert.equal(
-  sourceQueue.list().find(item => item.documentId === imported.id)?.operation,
+  (await sourceQueue.list()).find(item => item.documentId === imported.id)?.operation,
   'upsert',
   'accepted JSON, QR, or peer imports enqueue through the same local-change seam'
 );
@@ -105,9 +111,9 @@ await sourceIngress.commitLocal([
   { operation: 'delete', documentId: imported.id },
   { operation: 'upsert', entry: correctedImport },
 ]);
-const correctedQueueItem = sourceQueue
-  .list()
-  .find(item => item.documentId === correctedImport.id) as MatchScoutingQueueItem | undefined;
+const correctedQueueItem = (await sourceQueue.list()).find(
+  item => item.documentId === correctedImport.id
+) as MatchScoutingQueueItem | undefined;
 assert.equal(correctedQueueItem?.operation, 'upsert');
 assert.deepEqual(
   correctedQueueItem?.document.payload.gameData,
@@ -128,8 +134,7 @@ await sourceIngress.commitLocal([
   { operation: 'upsert', entry: replacementIdentity },
 ]);
 assert.deepEqual(
-  sourceQueue
-    .list()
+  (await sourceQueue.list())
     .filter(
       item => item.documentId === oldIdentity.id || item.documentId === replacementIdentity.id
     )
@@ -139,7 +144,7 @@ assert.deepEqual(
 );
 
 const projectionFailureQueue = createCanonicalDocumentQueue({
-  storage: new MemoryStorage(),
+  store: createInMemorySyncQueueStore(),
   now: monotonicClock(),
 });
 const projectionFailureIngress = createScoutingEntryChangeIngress({
@@ -159,18 +164,18 @@ await assert.rejects(
   /derived projection failed/
 );
 assert.equal(
-  projectionFailureQueue.list().length,
+  (await projectionFailureQueue.list()).length,
   1,
   'a derived-projection failure cannot strand an accepted persisted change outside the outbox'
 );
 
 // Recreate the queue over the same durable storage to model an offline app reconnect/reload.
 const reconnectedSourceQueue = createCanonicalDocumentQueue({
-  storage: sourceStorage,
+  store: sourceQueueStore,
   now: monotonicClock(1_000),
 });
 assert.equal(
-  reconnectedSourceQueue.list({ datasetId, deviceId: sourceDeviceId }).length,
+  (await reconnectedSourceQueue.list({ datasetId, deviceId: sourceDeviceId })).length,
   3,
   'offline local-change work survives until reconnect replay'
 );
@@ -182,10 +187,10 @@ assert.deepEqual(
   sourceStore.snapshot(),
   'reconnect replay converges the replica'
 );
-assert.equal(replicaQueue.list().length, 0, 'applying remote upserts never requeues them');
+assert.equal((await replicaQueue.list()).length, 0, 'applying remote upserts never requeues them');
 
 await sourceIngress.commitLocal([{ operation: 'delete', documentId: normalSave.id }]);
-const deleteItem = sourceQueue.list().find(item => item.documentId === normalSave.id);
+const deleteItem = (await sourceQueue.list()).find(item => item.documentId === normalSave.id);
 assert.equal(
   deleteItem,
   undefined,
@@ -229,8 +234,8 @@ function createIngress(
 
 function createOutbox(queue: CanonicalDocumentQueue, deviceId: string) {
   return {
-    enqueueUpsert(entry: Entry) {
-      queue.enqueue({
+    async enqueueUpsert(entry: Entry) {
+      await queue.enqueue({
         datasetId,
         deviceId,
         documentId: entry.id,
@@ -239,10 +244,9 @@ function createOutbox(queue: CanonicalDocumentQueue, deviceId: string) {
         document: createScoutingEntrySyncDocumentCandidate(entry),
       });
     },
-    discard(documentId: string) {
-      queue.acknowledge(
-        queue
-          .list({ datasetId, deviceId, documentType: 'match-scouting-entry' })
+    async discard(documentId: string) {
+      await queue.acknowledge(
+        (await queue.list({ datasetId, deviceId, documentType: 'match-scouting-entry' }))
           .filter(item => item.documentId === documentId)
           .map(item => item.id)
       );
@@ -255,17 +259,17 @@ async function replayQueue(
   adapter: ReturnType<typeof createInMemoryRemoteSyncAdapter>,
   deviceId: string
 ): Promise<void> {
-  const items = queue.list({
+  const items = (await queue.list({
     datasetId,
     deviceId,
     documentType: 'match-scouting-entry',
-  }) as MatchScoutingQueueItem[];
+  })) as MatchScoutingQueueItem[];
   await adapter.pushDocuments({
     datasetId,
     deviceId,
     documents: items.map(item => item.document),
   });
-  queue.acknowledge(items.map(item => item.id));
+  await queue.acknowledge(items.map(item => item.id));
 }
 
 async function pullIntoReplica(

@@ -1,35 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from "@/core/components/ui/card";
 import { Badge } from "@/core/components/ui/badge";
+import { loadSchedule } from '@/core/lib/matchScheduleStorage';
 import { CheckCircle } from 'lucide-react';
 
-// No props needed - component handles its own state
 const MatchDataLoader: React.FC = () => {
-  const [lastLoadedEvent, setLastLoadedEvent] = useState("");
-  const [matchCount, setMatchCount] = useState(0);
-
-  // Check for existing match data on mount
-  useEffect(() => {
-    const matchDataStr = localStorage.getItem("matchData");
-    const eventKey = localStorage.getItem("eventKey");
-
-    if (matchDataStr && eventKey) {
-      try {
-        const matchData = JSON.parse(matchDataStr);
-        if (Array.isArray(matchData) && matchData.length > 0) {
-          setLastLoadedEvent(eventKey);
-          setMatchCount(matchData.length);
-        }
-      } catch (error) {
-        console.error("Error parsing existing match data:", error);
-      }
-    }
-  }, []);
+  const lastLoadedEvent = localStorage.getItem("eventKey") ?? "";
+  const matchCount = loadSchedule(lastLoadedEvent).length;
 
   return (
     <div className="space-y-6">
       {/* Current Status */}
-      {lastLoadedEvent && (
+      {matchCount > 0 && (
         <Card className="border-green-200 bg-green-50 dark:bg-green-950 dark:border-green-800">
           <CardContent>
             <div className="flex items-center gap-2">

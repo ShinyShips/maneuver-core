@@ -118,7 +118,7 @@ try {
     const history = [];
     const writer = scenario(history);
     const local = matchScoutingPayload('local');
-    enqueueScoutingEntryUpsert(local);
+    await enqueueScoutingEntryUpsert(local);
     writer.adapter.pushDocuments = async () => {
       if (mode === 'concurrent') {
         history.push(change(1, 'match-scouting-entry', 'peer', matchScoutingPayload('peer')));
@@ -146,7 +146,7 @@ try {
     ...change(1, 'match-scouting-entry', 'edited', matchScoutingPayload('edited')),
     authoritativeReplacement: {kind:'restore',sourceId:'browser-test'}
   }]);
-  enqueueScoutingEntryUpsert(matchScoutingPayload('edited', {comments:'offline correction'}));
+  await enqueueScoutingEntryUpsert(matchScoutingPayload('edited', {comments:'offline correction'}));
   const submissions = [];
   rollback.adapter.submitRestoreEdit = async (dataset, device, proposal) => {
     submissions.push(proposal);
@@ -212,7 +212,7 @@ try {
         assert.equal(loadSyncCursor(datasetId), history.length);
         assert.deepEqual(await db.scoutingData.get(id), original);
         assert.deepEqual([...reviews.values()], [corrected]);
-        assert.deepEqual(canonicalDocumentQueue.list({ datasetId }), []);
+        assert.deepEqual(await canonicalDocumentQueue.list({ datasetId }), []);
         assert.equal(loadPreservedEdits(datasetId, 'reader')[0].restored.id, id);
       }
     );
@@ -246,7 +246,7 @@ try {
           })
         );
       } else if (kind === 'retry' || kind === 'requeued') {
-        enqueueScoutingEntryUpsert(original);
+        await enqueueScoutingEntryUpsert(original);
       } else {
         await saveScoutingEntry({
           ...original,
@@ -254,11 +254,9 @@ try {
           timestamp: Date.now() + 100000,
         });
         if (kind === 'legacy') {
-          const { CANONICAL_DOCUMENT_QUEUE_STORAGE_KEY: key } =
-            await load('canonicalDocumentQueue');
-          const queue = JSON.parse(localStorage.getItem(key));
-          delete queue.items[0].writeToken;
-          localStorage.setItem(key, JSON.stringify(queue));
+          await db.syncQueue.toCollection().modify(item => {
+            delete item.writeToken;
+          });
         }
       }
       reopen();
@@ -281,7 +279,7 @@ try {
       assert.equal(uploads[0]?.rescoutAfterRevision, kind === 'rescout' ? 2 : undefined);
       assert.equal(history.length, kind === 'rescout' ? 3 : 2);
       assert.equal(proposals.length, ['correction', 'legacy'].includes(kind) ? 1 : 0);
-      assert.equal(canonicalDocumentQueue.list({ datasetId }).length, 0);
+      assert.equal((await canonicalDocumentQueue.list({ datasetId })).length, 0);
       const saved = await db.scoutingData.get(id);
       if (kind === 'rescout') assert.equal(saved.noShow, true);
       else assert.equal(saved, undefined);
@@ -358,7 +356,7 @@ try {
       if (accepted) assert.deepEqual(live.payload, edited);
       assert.deepEqual(await db.scoutingData.get(id), accepted ? edited : undefined);
       assert.deepEqual(proposals.map(row => row.payload), accepted ? [] : [edited]);
-      assert.deepEqual(canonicalDocumentQueue.list({ datasetId }), []);
+      assert.deepEqual(await canonicalDocumentQueue.list({ datasetId }), []);
     });
   }
   await test('failed preservation leaves the queued correction and cursor recoverable', async t => {
@@ -367,7 +365,7 @@ try {
     const local = matchScoutingPayload(id, { comments: 'Unsynced' });
     const { adapter, datasetId } = scenario([change(1, 'match-scouting-entry', id, null, true)]);
     await saveScoutingEntry(local);
-    const before = canonicalDocumentQueue.list({ datasetId });
+    const before = await canonicalDocumentQueue.list({ datasetId });
     const storage = window.localStorage;
     const save = storage.setItem.bind(storage);
     storage.setItem = (key, value) => {
@@ -377,7 +375,7 @@ try {
     try {
       await assert.rejects(syncScoutingEntries(adapter), /No storage left/);
       assert.equal(loadSyncCursor(datasetId), 0);
-      assert.deepEqual(canonicalDocumentQueue.list({ datasetId }), before);
+      assert.deepEqual(await canonicalDocumentQueue.list({ datasetId }), before);
       assert.deepEqual(await db.scoutingData.get(id), local);
     } finally {
       storage.setItem = save;
@@ -407,7 +405,7 @@ try {
       window.removeEventListener(preservedEditsChanged, onPreserve);
     }
     assert.equal(loadSyncCursor(datasetId), 0);
-    assert.deepEqual(canonicalDocumentQueue.list({ datasetId })[0].document.payload, newer);
+    assert.deepEqual((await canonicalDocumentQueue.list({ datasetId }))[0].document.payload, newer);
     await syncScoutingEntries(adapter);
     assert.deepEqual(
       loadPreservedEdits(datasetId, 'reader').map(row => row.local),
@@ -435,7 +433,7 @@ try {
     assert.equal(loadSyncCursor(datasetId), 2);
     assert.equal(await port.loadProfile(live.documentId), undefined);
     assert.deepEqual(proposed, [edited]);
-    assert.deepEqual(canonicalDocumentQueue.list({ datasetId }), []);
+    assert.deepEqual(await canonicalDocumentQueue.list({ datasetId }), []);
   });
   await test('a superseded profile in history cannot claim or merge the pending profile', async () => {
     const live = profileChange(1, { valid: true });
@@ -523,11 +521,11 @@ try {
     // Same ID in a different family must not clear the invalid report identity.
     profileChange(3, { valid: true, id: 'broken report' }),
   ]);
-  enqueueScoutingEntryUpsert(queuedEntry);
-  const beforeQueue = canonicalDocumentQueue.list({ datasetId: unresolved.datasetId });
+  await enqueueScoutingEntryUpsert(queuedEntry);
+  const beforeQueue = await canonicalDocumentQueue.list({ datasetId: unresolved.datasetId });
   await assert.rejects(syncScoutingEntries(unresolved.adapter), brokenReportError);
   assert.equal(loadSyncCursor(unresolved.datasetId), 0, 'current invalid data never advances the cursor');
-  assert.deepEqual(canonicalDocumentQueue.list({ datasetId: unresolved.datasetId }), beforeQueue,
+  assert.deepEqual(await canonicalDocumentQueue.list({ datasetId: unresolved.datasetId }), beforeQueue,
     'validation finishes before even an earlier valid tombstone can consume queued work');
   assert.equal(await unresolved.port.loadProfile('broken report'), undefined);
 
@@ -572,7 +570,7 @@ try {
     await syncScoutingEntries(adapter);
     assert.equal(loadSyncCursor(datasetId), 3);
     assert.equal((await port.loadProfile('broken scout')).scout.stakes, 42);
-    assert.deepEqual(canonicalDocumentQueue.list({ datasetId }), []);
+    assert.deepEqual(await canonicalDocumentQueue.list({ datasetId }), []);
     assert.deepEqual(loadSkippedScoutProfiles(datasetId), []);
   });
 

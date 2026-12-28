@@ -3,6 +3,7 @@ import { normalizeTransferredScoutAchievement } from '@/core/lib/normalizeTransf
 import { normalizeTransferredScoutProfile } from '@/core/lib/normalizeTransferredScoutProfile';
 import { normalizeScoutProfileName } from '@/core/sync/canonicalDocumentIdentity';
 import {
+  getPredictionKey,
   reconcileScoutProfile,
   type ScoutProfileSyncPayload,
 } from '@/core/sync/scoutProfileDocuments';
@@ -26,9 +27,7 @@ function mergeProfile(local: ScoutProfileSyncPayload, incoming: ScoutProfileSync
 
     // Two different predictions made at the same moment. Keep the one on this device.
     const { key } = result.conflict;
-    predictions = predictions.filter(
-      item => `${item.eventKey.trim().toLowerCase()}:${item.matchNumber}` !== key
-    );
+    predictions = predictions.filter(item => getPredictionKey(item) !== key);
   }
 }
 

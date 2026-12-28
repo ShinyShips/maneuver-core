@@ -35,7 +35,7 @@
  * StatusToggles fields:
  *   - Auto: leftStartingZone
  *   - Teleop: playedDefense
- *   - Endgame: shallowClimbAttempted, deepClimbAttempted, parkAttempted, climbFailed, brokeDown
+ *   - Endgame: shallowClimbAttempted, deepClimbAttempted, parkAttempted, climbFailed
  * 
  * transformation.ts matching defaults:
  *   - auto: { leftStartingZone: false }
@@ -164,13 +164,13 @@ export function StatusToggles({
           <div>
             <h3 className="font-medium text-sm mb-1">Section 2: Multiple Selection</h3>
             <p className="text-xs text-muted-foreground mb-3">
-              Example: Issues (2025: Climb Failed, Broke Down) or bonuses (2024: Harmony, Spotlit)
+              Example: Issues (2025: Climb Failed) or bonuses (2024: Harmony, Spotlit)
             </p>
             <div className="grid grid-cols-1 gap-2">
               {['toggle1', 'toggle2'].map((key) => {
                 const labels = {
                   toggle1: 'Toggle 1 (e.g., Climb Failed)',
-                  toggle2: 'Toggle 2 (e.g., Broke Down)'
+                  toggle2: 'Toggle 2 (e.g., Needed Help)'
                 };
                 return (
                   <Button
