@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PitScoutingEntryBase } from '@/core/types/pit-scouting';
 import { deletedAuto, readReportedAutos, type ReportedAuto } from '@/core/field-map/reportedAutos';
 import { isPitVisit } from '@/core/lib/pitReportMerge';
+import { importPitScoutingData } from '@/core/lib/pitScoutingUtils';
 import { deletePitScoutingEntry, pitDB, savePitScoutingEntry, saveReportedAuto } from './database';
 import { createPitReportSyncAdapter } from './pitReportSyncAdapter';
 
@@ -137,6 +138,49 @@ describe('reported autos', () => {
     await savePitScoutingEntry({ ...saved, id: 'visit', gameData: {}, timestamp: 6_000 });
     expect((await reports()).map(isPitVisit)).toEqual([true]);
     expect(await names()).toEqual(['Two piece']);
+  });
+
+  it('do not make older answers look newer than a correction', async () => {
+    await pitDB.pitScoutingData.clear();
+    // Drawn before any real report reached this device.
+    await saveReportedAuto(team, auto('a', 'Two piece', 5_000));
+    const answers = { ...saved, robotPhoto: undefined, robotPhotoId: undefined };
+    await savePitScoutingEntry({ ...answers, id: 'first', weight: 120, timestamp: 1_000 });
+    await savePitScoutingEntry({
+      ...answers, id: 'correction', scoutName: 'Carol', weight: 115, timestamp: 2_000,
+    });
+    expect(await reports()).toMatchObject([{ scoutName: 'Carol', weight: 115, timestamp: 2_000 }]);
+    expect(await names()).toEqual(['Two piece']);
+  });
+
+  it('do not become a visit when they are imported', async () => {
+    const incoming = {
+      id: 'autos',
+      ...team,
+      eventKey: '2026other',
+      timestamp: 5_000,
+      gameData: { reportedAutos: { a: auto('a', 'Two piece', 5_000) } },
+    };
+    const lastUpdated = 5_000;
+    const result = await importPitScoutingData({ entries: [incoming], lastUpdated });
+    expect(result).toMatchObject({ imported: 1, seededFromPrevious: 0 });
+    const find = async () => (await reports()).find(({ eventKey }) => eventKey === '2026other')!;
+    expect(isPitVisit(await find())).toBe(false);
+    // A real report still starts from the last visit, and not from the autos.
+    const visit = { ...incoming, id: 'visit', eventKey: '2026third', timestamp: 6_000, gameData: {} };
+    await importPitScoutingData({ entries: [visit], lastUpdated });
+    expect((await reports()).find(({ id }) => id === 'visit')).toMatchObject({ notes: 'fast' });
+  });
+
+  it('can be deleted, changed and brought back when the other clock was ahead', async () => {
+    const fromFastClock = auto('a', 'Two piece', Date.now() + 300_000);
+    await saveReportedAuto(team, fromFastClock);
+    await saveReportedAuto(team, deletedAuto(fromFastClock));
+    const current = async () => readReportedAutos((await reports())[0]?.gameData).a;
+    expect(await current()).toMatchObject({ deleted: true });
+    await saveReportedAuto(team, auto('a', 'Two piece again', Date.now()));
+    expect(await current()).toMatchObject({ name: 'Two piece again' });
+    expect(await current()).not.toHaveProperty('deleted');
   });
 
   it('stay deleted when an older copy comes back', async () => {

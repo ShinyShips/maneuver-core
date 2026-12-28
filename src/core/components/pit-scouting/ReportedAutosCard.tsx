@@ -11,7 +11,7 @@ import {
 import { describeAuto } from '@/core/lib/teamAutos';
 import { fieldMapConfig } from '@/game-template/field-map-config';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 
 interface ReportedAutosCardProps {
@@ -23,7 +23,10 @@ interface ReportedAutosCardProps {
 export function ReportedAutosCard({ gameData = {}, onGameDataChange }: ReportedAutosCardProps) {
   const autos = listReportedAutos(readReportedAutos(gameData));
   const [recording, setRecording] = useState<{ auto?: ReportedAuto } | null>(null);
-  const save = (auto: ReportedAuto) => onGameDataChange(withReportedAuto(gameData, auto));
+  // Undo may come after other answers changed, and must not put the old ones back.
+  const latest = useRef(gameData);
+  latest.current = gameData;
+  const save = (auto: ReportedAuto) => onGameDataChange(withReportedAuto(latest.current, auto));
 
   return (
     <Card>
@@ -60,7 +63,9 @@ export function ReportedAutosCard({ gameData = {}, onGameDataChange }: ReportedA
               aria-label={`Delete ${auto.name}`}
               onClick={() => {
                 save(deletedAuto(auto));
-                toast.success(`${auto.name} removed. Save the report to keep this change.`);
+                toast.success(`${auto.name} removed. Save the report to keep this change.`, {
+                  action: { label: 'Undo', onClick: () => save(auto) },
+                });
               }}
             >
               <Trash2 />

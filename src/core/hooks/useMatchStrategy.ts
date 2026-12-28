@@ -143,18 +143,28 @@ export const useMatchStrategy = () => {
   );
 
   /**
-   * For a number someone typed. Only then are the teams filled in, so that a reload never replaces
-   * teams that were picked by hand.
+   * For a number someone typed. Only then, or when they change the event, are the teams filled in, so
+   * that a reload never replaces teams that were picked by hand.
    */
   const changeMatchNumber = (value: string) => {
     matchPlan.setMatchNumber(value);
+    lookUpTeams(value, selectedEvent);
+  };
+
+  /** The same number is another match at another event. */
+  const changeEvent = (event: string) => {
+    setSelectedEvent(event);
+    lookUpTeams(plan.matchNumber, event);
+  };
+
+  const lookUpTeams = (value: string, event: string) => {
     cancelLookup();
     const matchNumber = Number(value);
     if (!Number.isInteger(matchNumber) || matchNumber <= 0) return;
     const id = latestLookup.current;
     lookupTimer.current = setTimeout(async () => {
       setLookup('searching');
-      const teams = await findMatchTeams(matchNumber, selectedEvent).catch(error => {
+      const teams = await findMatchTeams(matchNumber, event).catch(error => {
         console.error('Error looking up match teams:', error);
         return null;
       });
@@ -201,7 +211,7 @@ export const useMatchStrategy = () => {
     autos,
     pickedAutos,
     selectedEvent,
-    setSelectedEvent,
+    changeEvent,
     availableEvents,
     availableTeams,
     alliances,

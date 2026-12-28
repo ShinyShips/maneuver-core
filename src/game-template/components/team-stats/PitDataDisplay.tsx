@@ -28,7 +28,9 @@ export function PitDataDisplay({ teamNumber, selectedEvent }: PitDataDisplayProp
                 const teamNum = parseInt(teamNumber);
 
                 if (selectedEvent && selectedEvent !== "all") {
-                    data = await loadPitScoutingByTeamAndEvent(teamNum, selectedEvent);
+                    const report = await loadPitScoutingByTeamAndEvent(teamNum, selectedEvent);
+                    // Match Strategy also keeps a team's autos in a report.
+                    data = report && isPitVisit(report) ? report : undefined;
                 } else {
                     // If no event selected or "all", get the most recent one for the team across events
                     const entries = await loadPitScoutingByTeam(teamNum);

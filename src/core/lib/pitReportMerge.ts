@@ -34,7 +34,7 @@ export function combineReportedAutos(
  * Whether anyone filled in the report. Match Strategy also makes one to keep a team's autos in, and
  * that doesn't mean someone visited the pit.
  */
-export function isPitVisit(report: PitScoutingEntryBase): boolean {
+export function isPitVisit(report: Omit<PitScoutingEntryBase, 'robotPhoto'>): boolean {
   const { id, teamNumber, eventKey, scoutName, timestamp, gameData, ...answers } = report;
   void [id, teamNumber, eventKey, scoutName, timestamp];
   const { reportedAutos, ...gameAnswers } = isRecord(gameData) ? gameData : {};
@@ -48,13 +48,19 @@ export function isPitVisit(report: PitScoutingEntryBase): boolean {
  * Combines two reports about the same team at the same event. The newer one wins, and the older
  * one fills in anything it is missing. `incoming` wins a tie. The result keeps the identity of
  * `existing`.
+ *
+ * A report that only holds autos counts as the oldest, whatever its date. Otherwise the first real
+ * report would take over that date, and a later correction would look older.
  */
 export function mergePitReports<T extends Omit<PitScoutingEntryBase, 'robotPhoto'>>(
   existing: T,
   incoming: T
 ): T {
-  const [older, newer] =
-    incoming.timestamp < existing.timestamp ? [incoming, existing] : [existing, incoming];
+  const isIncomingOlder =
+    isPitVisit(existing) === isPitVisit(incoming)
+      ? incoming.timestamp < existing.timestamp
+      : isPitVisit(existing);
+  const [older, newer] = isIncomingOlder ? [incoming, existing] : [existing, incoming];
   const merged = {
     ...older,
     ...withoutMissing(newer),

@@ -40,14 +40,18 @@ export function mergeReportedAutos(first: ReportedAutos, second: ReportedAutos):
   return merged;
 }
 
-/** Adds, changes or restores one auto. */
+/**
+ * Adds, changes, deletes or restores one auto on this device. The change always counts as newer than
+ * what it replaces, even if that came from a device whose clock is ahead.
+ */
 export const withReportedAuto = (
   gameData: Record<string, unknown>,
   auto: ReportedAuto
-): Record<string, unknown> => ({
-  ...gameData,
-  reportedAutos: mergeReportedAutos(readReportedAutos(gameData), { [auto.id]: auto }),
-});
+): Record<string, unknown> => {
+  const autos = readReportedAutos(gameData);
+  const updatedAt = Math.max(auto.updatedAt, (autos[auto.id]?.updatedAt ?? 0) + 1);
+  return { ...gameData, reportedAutos: { ...autos, [auto.id]: { ...auto, updatedAt } } };
+};
 
 /** What is left of an auto after it is deleted. */
 export const deletedAuto = ({ id, name }: ReportedAuto): ReportedAuto => ({

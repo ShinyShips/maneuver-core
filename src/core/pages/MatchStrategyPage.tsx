@@ -165,9 +165,14 @@ const MatchStrategyPage = () => {
         eventKey={strategy.selectedEvent}
         config={fieldMapConfig}
         onPick={next => {
+          const previous = pickedAuto(plan, slot);
           pickAuto(slot, next);
-          // The list would cover the field on a phone.
-          if (isCompact) onClose();
+          if (!isCompact) return;
+          // The list would cover the field on a phone, so it can't show what was picked.
+          onClose();
+          toast.success(next ? `Auto set for ${team}` : `No auto for ${team}`, {
+            action: { label: 'Undo', onClick: () => strategy.pickAuto(slot, previous ?? null) },
+          });
         }}
         onAdd={strategy.selectedEvent ? () => record() : undefined}
         onEdit={record}
@@ -408,7 +413,7 @@ const MatchStrategyPage = () => {
             label="Select Event"
             value={strategy.selectedEvent}
             availableOptions={strategy.availableEvents}
-            onValueChange={strategy.setSelectedEvent}
+            onValueChange={strategy.changeEvent}
             placeholder="Select event"
             className={cn('h-10!', isCompact ? 'w-full' : 'w-32')}
           />

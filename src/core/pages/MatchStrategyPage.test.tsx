@@ -4,7 +4,16 @@ import { SidebarProvider } from '@/core/components/ui/sidebar';
 import type { Alliance } from '@/core/lib/allianceTypes';
 import { saveSchedule } from '@/core/lib/matchScheduleStorage';
 import { forgetAttempts, statSourceDB } from '@/core/lib/statSourceData';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useMatchStrategy } from '@/core/hooks/useMatchStrategy';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import MatchStrategyPage from './MatchStrategyPage';
@@ -93,6 +102,23 @@ describe('getting teams in', () => {
     await slot(/^Red 1, team 9999, /);
     await new Promise(resolve => setTimeout(resolve, 700));
     expect(savedPlan().teams[0]).toBe(9999);
+  });
+
+  it('looks the match up again when the event changes, but not when the page opens', async () => {
+    await saveScoutingEntries([
+      { ...scouted(21, 7), id: 'other-red', eventKey: '2027other' },
+      { ...scouted(24, 7), id: 'other-blue', eventKey: '2027other', allianceColor: 'blue' },
+    ]);
+    savePlan({ matchNumber: '7', teams: [9999, 2, 3, 4, 5, 6] });
+    const { result } = renderHook(useMatchStrategy);
+    await waitFor(() => expect(result.current.availableEvents).toHaveLength(2), PATIENT);
+    await new Promise(resolve => setTimeout(resolve, 700));
+    expect(savedPlan().teams[0]).toBe(9999);
+    act(() => result.current.changeEvent('2027other'));
+    await waitFor(
+      () => expect(savedPlan().teams).toEqual([21, null, null, 24, null, null]),
+      PATIENT
+    );
   });
 
   it('says when a match is not known', async () => {
