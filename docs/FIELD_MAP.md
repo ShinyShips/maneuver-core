@@ -21,6 +21,7 @@ The example in core works with the default field image.
 | --- | --- |
 | `input: 'tap'` | Saves right away, at the button's own spot |
 | `input: 'place'` | Asks the scout to tap or draw where it happened |
+| `input: 'defense'` | Opens core's Defense form. Put one in every teleop zone. Otherwise the button shows above the field |
 | `actionType` | Which action in `game-schema.ts` to count |
 | `amount` | How many to count. One if missing |
 | `details: true` | Opens the season's `Details` form before saving |

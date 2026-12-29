@@ -15,7 +15,7 @@
 import type { FieldMapConfig } from '@/core/field-map';
 import { strategyAnalysis } from '@/game-template/analysis';
 import fieldImage from '@/game-template/assets/field.png';
-import { ArrowUp, Package, Target } from 'lucide-react';
+import { ArrowUp, Package, Shield, Target } from 'lucide-react';
 
 const { positionLabels = [] } = strategyAnalysis.getStartPositionConfig();
 
@@ -73,6 +73,18 @@ export const fieldMapConfig: FieldMapConfig = {
       input: 'tap',
       hotkey: 'f',
     },
+    // Core asks who the robot is defending. Over the other alliance's goal, where it happens.
+    defense: {
+      x: 0.744,
+      y: 0.5,
+      width: 0.13,
+      height: 0.3,
+      label: 'Defense',
+      icon: Shield,
+      iconClassName: 'text-cyan-400',
+      type: 'defense',
+      input: 'defense',
+    },
   },
   startPoints: [0.1, 0.3, 0.5, 0.7, 0.9].map((y, position) => ({
     x: 0.42,
@@ -92,7 +104,7 @@ export const fieldMapConfig: FieldMapConfig = {
       durationMs: 15_000,
     },
     teleop: {
-      elements: { field: ['goal', 'stationLeft', 'stationRight', 'climb'] },
+      elements: { field: ['goal', 'stationLeft', 'stationRight', 'climb', 'defense'] },
       startZone: 'field',
       zoneChange: 'moves',
     },

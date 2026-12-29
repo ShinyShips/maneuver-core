@@ -90,6 +90,8 @@ These work the same in every game, so the shell owns them.
 - **Defense** is on the Teleop page (or press Q). Each time the robot defends, the scout chooses the
   opponent and whether it was very, somewhat or not effective. The three opponents come from the
   schedule. Without one, the scout types the number.
+- On the field map, the button is wherever `field-map-config.ts` puts it. See
+  [FIELD_MAP.md](FIELD_MAP.md).
 - Each time is saved in `gameData.teleop.defense` as `{ team, result }`. A match without defense leaves
   it out. `src/core/lib/defense.ts` adds them up, and `TeamStats.defended` holds the totals.
 - "Defended by" is worked out from the scouts who watched the defenders. Nobody records it twice.

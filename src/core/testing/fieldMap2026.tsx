@@ -40,7 +40,6 @@ export const fieldMap2026: FieldMapConfig = {
     climb: { label: 'Climb', color: '#a855f7' },
     traversal: { label: 'Cross', color: '#06b6d4' },
     foul: { label: 'Foul', color: '#ef4444' },
-    defense: { label: 'Defense', color: '#22d3ee' },
     steal: { label: 'Steal', color: '#fb7185' },
   },
   elements: {
@@ -62,12 +61,17 @@ export const fieldMap2026: FieldMapConfig = {
     bump1: crossing(0.31, 0.32, 'Bump', '2', 0.15),
     bump2: crossing(0.31, 0.68, 'Bump', '3', 0.15),
     trench2: crossing(0.31, 0.87, 'Trench', '4'),
-    defense: {
-      ...tap(0.5, 0.15, 'Defense', 'defense', 'd'),
-      details: true,
-      marker: false,
-      showCount: true,
-    },
+    // One in each zone, along the edge of the field.
+    ...Object.fromEntries(
+      [
+        ['defense_alliance', 0.17] as const,
+        ['defense_neutral', 0.5] as const,
+        ['defense_opponent', 0.83] as const,
+      ].map(([key, x]) => [
+        key,
+        { ...tap(x, 0.15, 'Defense', 'defense'), input: 'defense' } satisfies FieldElement,
+      ])
+    ),
     steal: { ...tap(0.83, 0.85, 'Steal', 'steal', 's'), marker: false, showCount: true },
   },
   startPoints: ['Left Trench', 'Left Bump', 'Hub', 'Right Bump', 'Right Trench'].map(
@@ -80,7 +84,11 @@ export const fieldMap2026: FieldMapConfig = {
     })
   ),
   zones: {
-    alliance: { label: 'Alliance', side: 'own', bounds: { xMin: 0, xMax: 0.309, yMin: 0, yMax: 1 } },
+    alliance: {
+      label: 'Alliance',
+      side: 'own',
+      bounds: { xMin: 0, xMax: 0.309, yMin: 0, yMax: 1 },
+    },
     neutral: { label: 'Neutral', bounds: { xMin: 0.309, xMax: 0.691, yMin: 0, yMax: 1 } },
     opponent: {
       label: 'Opponent',
@@ -110,9 +118,9 @@ export const fieldMap2026: FieldMapConfig = {
       startZone: null,
       zoneChange: 'tap',
       elements: {
-        alliance: ['hub', 'tower', 'defense', 'pass_alliance'],
-        neutral: ['pass', 'defense'],
-        opponent: ['defense', 'pass_opponent', 'steal'],
+        alliance: ['hub', 'tower', 'defense_alliance', 'pass_alliance'],
+        neutral: ['pass', 'defense_neutral'],
+        opponent: ['defense_opponent', 'pass_opponent', 'steal'],
       },
     },
   },
@@ -131,7 +139,6 @@ export const fieldMap2026: FieldMapConfig = {
     skipDetails: [
       ...(scoutOptions.disableHubFuelScoringPopup ? ['score'] : []),
       ...(scoutOptions.disablePassingPopup ? ['pass'] : []),
-      ...(scoutOptions.disableDefensePopup ? ['defense'] : []),
     ],
     proceedAfterDuration: scoutOptions.autoAdvanceToTeleop === true,
   }),
@@ -140,7 +147,6 @@ export const fieldMap2026: FieldMapConfig = {
 
 function Details(props: WaypointDetailsProps) {
   if (props.waypoint.type === 'climb') return <ClimbForm {...props} />;
-  if (props.waypoint.type === 'defense') return <DefenseForm {...props} />;
   return <FuelForm {...props} />;
 }
 
@@ -194,25 +200,6 @@ function ClimbForm({ phase, waypoint, onSave }: WaypointDetailsProps) {
       </label>
       <button onClick={() => save('success')}>Climbed</button>
       <button onClick={() => save('fail')}>Failed</button>
-    </div>
-  );
-}
-
-function DefenseForm({ waypoint, onSave }: WaypointDetailsProps) {
-  const [team, setTeam] = useState('');
-  return (
-    <div role="dialog" aria-label="Defense">
-      <input aria-label="Team defended" onChange={event => setTeam(event.target.value)} />
-      <button
-        onClick={() =>
-          onSave({
-            ...waypoint,
-            data: { defendedTeamNumber: Number(team), defenseEffectiveness: 'very' },
-          })
-        }
-      >
-        Very effective
-      </button>
     </div>
   );
 }

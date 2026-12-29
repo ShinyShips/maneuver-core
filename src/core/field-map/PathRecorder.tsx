@@ -108,7 +108,13 @@ export function PathRecorder({
   const needsStart = phase === 'auto' && !start;
   const zoneKey = phaseConfig.zoneChange === 'tap' ? tappedZone : zoneAfter(config, phase, actions);
   const zone = zoneKey === null ? undefined : config.zones[zoneKey];
-  const shownElements = (zoneKey !== null && phaseConfig.elements[zoneKey]) || [];
+  const canDefend = isMatch && onDefense !== undefined;
+  const isDefense = (key: string) => config.elements[key]?.input === 'defense';
+  const shownElements = ((zoneKey !== null && phaseConfig.elements[zoneKey]) || []).filter(
+    key => canDefend || !isDefense(key)
+  );
+  // A season that leaves it off the field, even in one zone, gets it above the field.
+  const isDefenseOnField = Object.values(phaseConfig.elements).every(keys => keys.some(isDefense));
   const isBusy = placing !== null || pending !== null || selectedStart !== null;
   const isBlocked = isBusy || isBrokenDown;
   const placingElement = placing === null ? undefined : config.elements[placing];
@@ -141,7 +147,8 @@ export function PathRecorder({
   const pressElement = (elementKey: string) => {
     const element = config.elements[elementKey];
     if (!element || isBlocked || needsStart) return;
-    if (element.input === 'place') setPlacing(elementKey);
+    if (element.input === 'defense') onDefense?.();
+    else if (element.input === 'place') setPlacing(elementKey);
     else record(elementKey, [{ x: element.x, y: element.y }]);
   };
 
@@ -261,7 +268,7 @@ export function PathRecorder({
         isBrokenDown={isBrokenDown}
         onBrokenDownToggle={isMatch ? onBrokenDownToggle : undefined}
         defenseCount={defenseCount}
-        onDefense={isMatch ? onDefense : undefined}
+        onDefense={canDefend && !isDefenseOnField ? onDefense : undefined}
         onNoShow={isMatch && needsStart ? onNoShow : undefined}
         // The start of a reported auto was chosen elsewhere, so it can't be undone here.
         canUndo={canUndo && !(presetStart && actions.length <= 1)}
@@ -382,15 +389,18 @@ export function PathRecorder({
                     element && (
                       <FieldButton
                         key={key}
-                        spot={element}
+                        // The page listens for Q, so that it works without a field map too.
+                        spot={isDefense(key) ? { ...element, hotkey: 'q' } : element}
                         view={view}
                         fieldWidth={field.width}
                         fieldHeight={field.height}
                         disabled={isBlocked || needsStart}
                         count={
-                          element.showCount
-                            ? actions.filter(({ type }) => type === element.type).length
-                            : undefined
+                          isDefense(key)
+                            ? defenseCount
+                            : element.showCount
+                              ? actions.filter(({ type }) => type === element.type).length
+                              : undefined
                         }
                         onPress={() => pressElement(key)}
                       />
