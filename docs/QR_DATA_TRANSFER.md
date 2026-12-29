@@ -71,7 +71,7 @@ After scanning, the app may ask who is scouting, or whether to replace or merge 
 
 ### Changing the event
 
-Match schedules, pit assignments and pick lists belong to one event, and the receiving device switches to it. If another event is selected there, it shows the same **Switch Event?** warning as the API Data page. Nothing is saved until the switch is confirmed, and **Cancel** saves nothing. JSON uploads of schedules and pick lists ask too. `useEventSwitch` holds this.
+Match schedules, pit assignments and pick lists belong to one event, and the receiving device switches to it. If another event is selected there, it shows the app's **Switch Event?** warning. Nothing is saved until the switch is confirmed, and **Cancel** saves nothing. JSON uploads of schedules and pick lists ask too. The event picker, and **Show them** on Pick Lists, use the same warning. Anything new that changes the selected event should call `useEventSwitch` first.
 
 ### Pick lists
 

@@ -21,6 +21,9 @@ export const EventDataClearCard = ({ eventKeys, onClearEventData }: EventDataCle
     [eventKeys]
   );
 
+  const isCurrentEvent =
+    selectedEventKey.trim().toLowerCase() === (localStorage.getItem("eventKey") ?? "").trim().toLowerCase();
+
   const handleConfirmDelete = async () => {
     if (!selectedEventKey) return;
 
@@ -72,6 +75,7 @@ export const EventDataClearCard = ({ eventKeys, onClearEventData }: EventDataCle
               <AlertTriangle className="h-5 w-5" color="red" />
               <AlertDescription>
                 This will permanently delete all scouting data, pit reports, predictions, pick lists, alliances, pit assignments and downloaded data for <strong>{selectedEventKey}</strong>.
+                {isCurrentEvent && " It is your selected event, so no event will be selected afterwards."}
               </AlertDescription>
             </Alert>
             <div className="flex gap-2">

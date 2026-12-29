@@ -94,7 +94,7 @@ const QRDataTransferPage = () => {
         finishImport: finishPitAssignmentImport
     } = usePitAssignmentImport({ onImported: () => navigate('/pit-scouting') });
 
-    const { confirmEvent, eventSwitchDialog } = useEventSwitch();
+    const { confirmEvent, eventSwitchDialog } = useEventSwitch('Nothing was saved.');
 
     // Use conflict resolution hook
     const {

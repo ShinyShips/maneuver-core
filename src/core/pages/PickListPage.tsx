@@ -3,6 +3,7 @@ import { OtherEventNotice } from '@/core/components/PickListComponents/OtherEven
 import { ListBuilder } from '@/core/components/PickListComponents/ListBuilder';
 import { Tabs, TabsList, TabsTrigger } from '@/core/components/animate-ui/radix/tabs';
 import { useAllTeamStats } from '@/core/hooks/useAllTeamStats';
+import { useEventSwitch } from '@/core/hooks/useEventSwitch';
 import { usePickLists } from '@/core/hooks/usePickLists';
 import { adoptEvent, loadSchedule } from '@/core/lib/matchScheduleStorage';
 import { getStoredEventTeams } from '@/core/lib/tba';
@@ -23,6 +24,7 @@ const PickListPage = () => {
   const [tab, setTab] = useState<Tab>(searchParams.get('tab') === 'lists' ? 'lists' : 'teams');
   const [selectedEvent, setSelectedEvent] = useState(currentEvent);
   const [listId, setListId] = useState(MAIN_LIST_ID);
+  const { confirmEvent, eventSwitchDialog } = useEventSwitch();
   const { teamStats } = useAllTeamStats();
 
   const eventKey = selectedEvent || teamStats.find(team => team.eventKey)?.eventKey || '';
@@ -71,11 +73,13 @@ const PickListPage = () => {
           ))}
         </TabsList>
       </Tabs>
+      {eventSwitchDialog}
       {listEvent && (
         <OtherEventNotice
           listEvent={listEvent}
           selectedEvent={eventKey}
-          onShow={() => {
+          onShow={async () => {
+            if (!(await confirmEvent(listEvent))) return;
             adoptEvent(listEvent);
             setSelectedEvent(listEvent);
           }}

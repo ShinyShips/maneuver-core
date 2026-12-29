@@ -43,6 +43,7 @@ Quick reference for all custom React hooks in maneuver-core.
 | **Data Management Hooks** |||
 | `useDataCleaning` | Data | [CLEAR_DATA.md](./CLEAR_DATA.md) |
 | `useDataStats` | Data | [DEV_UTILITIES.md](./DEV_UTILITIES.md) |
+| `useEventSwitch` | Data | [QR_DATA_TRANSFER.md](./QR_DATA_TRANSFER.md#changing-the-event) |
 
 ## Hook Categories
 

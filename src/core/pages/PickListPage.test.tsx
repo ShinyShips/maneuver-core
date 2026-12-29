@@ -511,11 +511,17 @@ describe('lists for another event', () => {
     await screen.findByRole('button', { name: 'Look up' });
   };
 
-  it('are offered, and showing them selects their event', async () => {
+  it('are offered, and showing them selects their event after asking', async () => {
     await openAt('2027other');
     expect(screen.getByText(NOTICE)).toBeTruthy();
     press('Show them');
-    expect(screen.queryByText(NOTICE)).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(localStorage.getItem('eventKey')).toBe('2027other');
+
+    press('Show them');
+    fireEvent.click(await screen.findByRole('button', { name: `Switch to ${EVENT}` }));
+    await waitFor(() => expect(screen.queryByText(NOTICE)).toBeNull());
     expect(localStorage.getItem('eventKey')).toBe(EVENT);
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Pick Lists' }), { button: 0 });
     expect(screen.getByRole('button', { name: 'Move team 1000, 1st of 8' })).toBeTruthy();

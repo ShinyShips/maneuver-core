@@ -4,7 +4,6 @@
  */
 
 export { EventConfigurationCard } from './EventConfigurationCard';
-export { EventSwitchConfirmDialog } from './EventSwitchConfirmDialog';
 export { EventTeamsDisplay } from './EventTeamsDisplay';
 export { EventTeamsLoader } from './EventTeamsLoader';
 export { DataTypeSelector, type TBADataType } from './DataTypeSelector';

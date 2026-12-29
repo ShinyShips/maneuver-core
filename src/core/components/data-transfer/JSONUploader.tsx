@@ -38,7 +38,7 @@ const JSONUploader: React.FC<JSONUploaderProps> = ({ onBack }) => {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [detectedDataType, setDetectedDataType] = useState<ReturnType<typeof detectDataType>>(null);
   const [isProcessing, setIsProcessing] = useState(false);
-  const { confirmEvent, eventSwitchDialog } = useEventSwitch();
+  const { confirmEvent, eventSwitchDialog } = useEventSwitch("Nothing was saved.");
   
   // Batch review state
   const [showBatchDialog, setShowBatchDialog] = useState(false);
