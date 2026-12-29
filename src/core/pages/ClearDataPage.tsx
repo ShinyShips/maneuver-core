@@ -7,6 +7,7 @@ import { ClearAllDataDialog } from "@/core/components/data-management/ClearCompo
 import { DataClearCard } from "@/core/components/data-management/ClearComponents/DataClearCard";
 import { EventDataClearCard } from "@/core/components/data-management/ClearComponents/EventDataClearCard";
 import { db, pitDB } from "@/core/db/database";
+import { pickListEvents } from "@/core/lib/pickListStorage";
 import { gamificationDB as gameDB } from "@/game-template/gamification";
 
 
@@ -15,16 +16,18 @@ const ClearDataPage = () => {
   const [showClearAllConfirm, setShowClearAllConfirm] = useState(false);
   const [eventKeys, setEventKeys] = useState<string[]>([]);
 
-  const { stats, refreshData, resetStats, updateMatchData } = useDataStats();
+  const { stats, refreshData } = useDataStats();
   const {
     handleClearScoutingData,
     handleClearPitScoutingData,
     handleClearScoutGameData,
     handleClearMatchData,
     handleClearApiData,
+    handleClearPickLists,
+    handleClearMatchPlan,
     handleClearEventData,
     handleClearAllData,
-  } = useDataCleaning(refreshData, resetStats, updateMatchData);
+  } = useDataCleaning(refreshData);
 
   const getEventKeysFromStorage = useCallback(() => {
     const keys = new Set<string>();
@@ -70,7 +73,7 @@ const ClearDataPage = () => {
     addFromArrayStorage('customEventsList');
     addFromArrayStorage('event_history');
 
-    const eventKeyPattern = /^(?:tba_event_teams_|nexus_pit_addresses_|nexus_pit_map_|nexus_event_teams_|matches_|match_results_|event_info_|pit_assignments_|pit_assignments_meta_|pit_assignments_mine_|tba_match_schedule_|tba_match_data_|matchResults_|stakesAwarded_)(.+)$/;
+    const eventKeyPattern = /^(?:tba_event_teams_|nexus_pit_addresses_|nexus_pit_map_|nexus_event_teams_|matches_|match_results_|event_info_|pit_assignments_(?:meta_|mine_)?|tba_match_schedule_|tba_match_data_|matchResults_|stakesAwarded_)(.+)$/;
 
     Object.keys(localStorage).forEach(storageKey => {
       const match = storageKey.match(eventKeyPattern);
@@ -78,6 +81,10 @@ const ClearDataPage = () => {
         addIfValid(match[1]);
       }
     });
+
+    // Their names are saved in lowercase, so an event may be here already.
+    const known = new Set([...keys].map(key => key.toLowerCase()));
+    pickListEvents().filter(event => !known.has(event)).forEach(addIfValid);
 
     return keys;
   }, []);
@@ -131,6 +138,7 @@ const ClearDataPage = () => {
     stats.scoutGameDataCount,
     stats.apiDataCount,
     stats.matchDataCount,
+    stats.pickListEvents,
   ]);
 
   return (
@@ -184,12 +192,12 @@ const ClearDataPage = () => {
 
           <DataClearCard
             title="TBA & Nexus API Data"
-            description="Teams, pit data, matches, and event data from APIs"
+            description="Downloaded teams, matches, pit maps and team ratings, and pit assignments"
             entryCount={stats.apiDataCount}
             entryLabel="items"
             storageSize={stats.apiDataSize}
             onClear={handleClearApiData}
-            warningMessage={`This will permanently delete all downloaded API data including teams, pit addresses, pit maps, match results, and event information.`}
+            warningMessage="This will permanently delete all downloaded data, including teams, pit addresses, pit maps, the match schedule, match results and team ratings. It also deletes pit assignments, and no event will be selected."
           />
 
           <DataClearCard
@@ -199,6 +207,26 @@ const ClearDataPage = () => {
             entryLabel="matches"
             storageSize={stats.matchDataSize}
             onClear={handleClearMatchData}
+          />
+
+          <DataClearCard
+            title="Pick Lists"
+            description="Pick lists, team notes and alliances for every event"
+            entryCount={stats.pickListEvents.length}
+            entryLabel={stats.pickListEvents.length === 1 ? "event" : "events"}
+            storageSize={stats.pickListSize}
+            onClear={handleClearPickLists}
+            warningMessage={`This will permanently delete the pick lists, team notes and alliances for ${stats.pickListEvents.join(", ")}.`}
+          />
+
+          <DataClearCard
+            title="Match Plan"
+            description="Teams, drawings, robots and autos on the Match Strategy page"
+            entryCount={stats.hasMatchPlan ? 1 : 0}
+            entryLabel={stats.hasMatchPlan ? "plan" : "plans"}
+            storageSize={stats.matchPlanSize}
+            onClear={handleClearMatchPlan}
+            warningMessage="This will permanently delete the plan, with its teams, drawings, robots and picked autos."
           />
 
           <EventDataClearCard
@@ -215,11 +243,7 @@ const ClearDataPage = () => {
         open={showClearAllConfirm}
         onOpenChange={setShowClearAllConfirm}
         onConfirm={handleClearAllData}
-        scoutingDataCount={stats.scoutingDataCount}
-        pitScoutingDataCount={stats.pitScoutingDataCount}
-        scoutGameDataCount={stats.scoutGameDataCount}
-        apiDataCount={stats.apiDataCount}
-        matchDataCount={stats.matchDataCount}
+        stats={stats}
       />
     </div>
   );

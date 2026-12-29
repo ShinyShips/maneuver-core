@@ -49,16 +49,25 @@ const createRecord = (): PickListRecord => ({
 const KEY_PREFIX = 'pickList_';
 export const pickListKey = (eventKey: string) => `${KEY_PREFIX}${eventKey.trim().toLowerCase()}`;
 
+/** Every event with anything saved for it. */
+export const pickListEvents = (): string[] =>
+  Object.keys(localStorage)
+    .filter(key => key.startsWith(KEY_PREFIX))
+    .map(key => key.slice(KEY_PREFIX.length))
+    .sort();
+
 /** Whether anyone has started on lists or alliances. */
 export const isStarted = ({ lists, selection }: PickListRecord): boolean =>
   lists.some(({ teams }) => teams.length > 0) || selection.alliances.flat().some(Boolean);
 
 /** Another event with lists, for when the selected one has none. Practice lists don't count. */
 export function findOtherLists(eventKey: string): string | null {
-  const others = Object.keys(localStorage)
-    .filter(key => key.startsWith(KEY_PREFIX) && key !== pickListKey(eventKey))
-    .map(key => key.slice(KEY_PREFIX.length))
-    .filter(event => !isDemoEvent(event) && isStarted(loadPickLists(event).record));
+  const others = pickListEvents().filter(
+    event =>
+      pickListKey(event) !== pickListKey(eventKey) &&
+      !isDemoEvent(event) &&
+      isStarted(loadPickLists(event).record)
+  );
   // The event used last is the likeliest one.
   const recent = getEventHistory().map(event => event.eventKey.trim().toLowerCase());
   return recent.find(event => others.includes(event)) ?? others[0] ?? null;

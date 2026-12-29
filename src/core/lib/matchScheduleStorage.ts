@@ -34,6 +34,10 @@ export function loadSchedule(eventKey: string): MatchScheduleTransferEntry[] {
   }
 }
 
+/** The saved schedule, whichever event it is for. */
+export const loadAnySchedule = (): MatchScheduleTransferEntry[] =>
+  loadSchedule(localStorage.getItem(EVENT) ?? '');
+
 export function clearSchedule(): void {
   localStorage.removeItem(DATA);
   localStorage.removeItem(EVENT);

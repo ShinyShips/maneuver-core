@@ -261,9 +261,10 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
   "/clear-data": {
     title: "Clear Data",
     content: [
-      "Manage and clear scouting data when needed.",
-      "Use carefully as this action cannot be undone.",
-      "Consider exporting important data before clearing.",
+      "Delete one kind of data, such as match reports, pick lists or the match plan, and keep the rest.",
+      "Delete Specific Event Data removes one event's reports, pick lists and downloaded data, and keeps your other events.",
+      "Clear All Data resets this device, including its settings.",
+      "Nothing here can be undone, so export what you need from JSON Transfer first.",
       "Useful for starting fresh at new competitions or clearing test data."
     ]
   },

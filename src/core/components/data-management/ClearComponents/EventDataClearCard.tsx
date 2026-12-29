@@ -71,7 +71,7 @@ export const EventDataClearCard = ({ eventKeys, onClearEventData }: EventDataCle
             <Alert>
               <AlertTriangle className="h-5 w-5" color="red" />
               <AlertDescription>
-                This will permanently delete all scouting data, pick lists, alliances and cached API data for <strong>{selectedEventKey}</strong>.
+                This will permanently delete all scouting data, pit reports, predictions, pick lists, alliances, pit assignments and downloaded data for <strong>{selectedEventKey}</strong>.
               </AlertDescription>
             </Alert>
             <div className="flex gap-2">

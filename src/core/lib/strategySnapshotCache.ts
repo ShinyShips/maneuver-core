@@ -174,6 +174,11 @@ export const getStrategySnapshots = async (eventKey?: string): Promise<StrategyS
     return await db.strategySnapshots.toArray();
 };
 
+/** For when all of an event's entries are deleted at once. */
+export const clearEventStrategySnapshots = async (eventKey: string): Promise<void> => {
+    await db.strategySnapshots.where("eventKey").equals(normalizeEventKey(eventKey)).delete();
+};
+
 export const applyScoutingEntryUpsertToStrategySnapshots = async (
     entry: ScoutingEntryBase,
     previousEntry?: ScoutingEntryBase
