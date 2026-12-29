@@ -73,6 +73,20 @@ Some teams pull out of the playoffs, for example because they don't compete on a
 mark of their own. **Do not pick** already moves a team to the bottom and keeps it from being
 suggested, and a note can say why.
 
+### Building lists
+
+The design selected a row to show its tools. Here a tap shows the team, as everywhere else.
+
+- Each row has a button that opens **Up**, **Down**, **Top** and **Compare**. Dragging the handle and
+  the arrow keys work too. One drag is one Undo.
+- **Compare** starts with the team right above. "2006 is better" puts it right above the other one.
+- A list keeps teams that were picked, crossed out, with their alliance.
+- Available Teams starts with the best teams by the main scoring stat, not by number.
+- Your own team can't be added to a list.
+- On a wide screen, the teams and the list are side by side. A panel covers the one that the tab isn't
+  about.
+- A note can be written wherever a team is open, including during alliance selection. Undo skips notes.
+
 ### Team filters
 
 Each season's filters stay as they are, inside **Sort**. The mockup left them out.

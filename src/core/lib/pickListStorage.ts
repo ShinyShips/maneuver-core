@@ -34,6 +34,7 @@ export interface SavedPickLists {
 }
 
 export const MAIN_LIST_ID = 'main';
+export const isMainList = ({ id }: Pick<PickList, 'id'>) => id === MAIN_LIST_ID;
 
 const createRecord = (): PickListRecord => ({
   lists: [{ id: MAIN_LIST_ID, name: 'Primary Pick List', role: null, teams: [] }],

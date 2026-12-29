@@ -1,11 +1,12 @@
 import { Button } from '@/core/components/ui/button';
+import { Textarea } from '@/core/components/ui/textarea';
 import { count } from '@/core/lib/allianceBoard';
 import { describeDefense, type DefenseRecord } from '@/core/lib/defense';
 import type { ComparisonRow } from '@/core/lib/teamComparison';
 import { cn } from '@/core/lib/utils';
 import type { TeamStats } from '@/core/types/team-stats';
 import { TeamStatsDialog } from '@/game-template/pick-list-config';
-import { useState, type MouseEvent } from 'react';
+import { Fragment, useState, type MouseEvent } from 'react';
 
 const TALL = 'h-12 text-base font-semibold';
 /** There can be one for every match, which would push the stats out of reach. */
@@ -21,7 +22,7 @@ const COLUMNS = [
   'grid-cols-3',
 ] as const;
 
-interface AddProps {
+export interface AddProps {
   /** Such as "Add to 2". Null if no spot is waiting for a team. */
   addLabel: string | null;
   canAdd: (team: number) => boolean;
@@ -32,6 +33,9 @@ interface TeamsPanelProps extends AddProps {
   /** One to three. */
   teams: number[];
   rows: ComparisonRow[];
+  /** Of the only team. */
+  note: string;
+  onNote: (team: number, note: string) => void;
   statsOf: (team: number) => TeamStats | undefined;
   describe: (team: number) => string;
   onOpen: (team: number) => void;
@@ -47,6 +51,29 @@ export function TeamsPanel(props: TeamsPanelProps) {
   const columns = cn('grid gap-x-2.5', COLUMNS[teams.length - 1]);
   const isWide = teams.length === 3;
   const only = teams.length === 1 ? teams[0]! : null;
+
+  const noteRow = only && (
+    <div role="row" className={cn('items-baseline', columns)}>
+      <label
+        role="rowheader"
+        htmlFor="team-note"
+        className="text-sm leading-tight text-muted-foreground"
+      >
+        Your note
+      </label>
+      <div role="cell">
+        <Textarea
+          id="team-note"
+          rows={1}
+          maxLength={200}
+          placeholder="Such as “tippy, great driver”"
+          className="min-h-11 resize-none py-2 text-base md:text-base"
+          value={props.note}
+          onChange={event => props.onNote(only, event.target.value)}
+        />
+      </div>
+    </div>
+  );
 
   return (
     <>
@@ -106,48 +133,52 @@ export function TeamsPanel(props: TeamsPanelProps) {
           const short = expanded.includes(key) ? undefined : SHORTENED[key];
           const longest = Math.max(...cells.map(({ lines }) => lines.length));
           return (
-            <div key={key} role="row" className={cn('items-baseline gap-y-0.5', columns)}>
-              <span
-                role="rowheader"
-                className={cn(
-                  'text-sm leading-tight text-muted-foreground',
-                  isWide && 'col-span-3'
+            <Fragment key={key}>
+              <div role="row" className={cn('items-baseline gap-y-0.5', columns)}>
+                <span
+                  role="rowheader"
+                  className={cn(
+                    'text-sm leading-tight text-muted-foreground',
+                    isWide && 'col-span-3'
+                  )}
+                >
+                  {label}
+                </span>
+                {cells.map(({ lines, isBest }, index) => (
+                  <div
+                    key={teams[index]}
+                    role="cell"
+                    className={cn(
+                      'grid min-w-0 gap-1 leading-snug [overflow-wrap:anywhere]',
+                      key === 'comments' || key === 'note' || key === 'defense'
+                        ? 'text-[15px] leading-snug'
+                        : only || isBest
+                          ? 'text-base font-semibold'
+                          : 'text-base',
+                      isBest === false && 'text-muted-foreground'
+                    )}
+                  >
+                    {lines.slice(0, short?.shown).map((line, at) => (
+                      <p key={at}>{line}</p>
+                    ))}
+                  </div>
+                ))}
+                {short && longest > short.shown && (
+                  <Button
+                    variant="link"
+                    className={cn(
+                      'h-11 justify-start px-0 text-foreground underline',
+                      isWide ? 'col-span-3' : 'col-span-full col-start-2'
+                    )}
+                    onClick={() => setExpanded([...expanded, key])}
+                  >
+                    {short.more}
+                  </Button>
                 )}
-              >
-                {label}
-              </span>
-              {cells.map(({ lines, isBest }, index) => (
-                <div
-                  key={teams[index]}
-                  role="cell"
-                  className={cn(
-                    'grid min-w-0 gap-1 leading-snug [overflow-wrap:anywhere]',
-                    key === 'comments' || key === 'note' || key === 'defense'
-                      ? 'text-[15px] leading-snug'
-                      : only || isBest
-                        ? 'text-base font-semibold'
-                        : 'text-base',
-                    isBest === false && 'text-muted-foreground'
-                  )}
-                >
-                  {lines.slice(0, short?.shown).map((line, at) => (
-                    <p key={at}>{line}</p>
-                  ))}
-                </div>
-              ))}
-              {short && longest > short.shown && (
-                <Button
-                  variant="link"
-                  className={cn(
-                    'h-11 justify-start px-0 text-foreground underline',
-                    isWide ? 'col-span-3' : 'col-span-full col-start-2'
-                  )}
-                  onClick={() => setExpanded([...expanded, key])}
-                >
-                  {short.more}
-                </Button>
-              )}
-            </div>
+              </div>
+              {/* Problems come first, and then what the team itself wrote about them. */}
+              {key === 'noShows' && noteRow}
+            </Fragment>
           );
         })}
       </div>
@@ -188,7 +219,12 @@ export function TeamActions({ actions }: { actions: PanelAction[] }) {
         {actions
           .filter(({ isMain }) => !isMain)
           .map(({ label, onClick }) => (
-            <Button key={label} variant="secondary" className={TALL} onClick={onClick}>
+            <Button
+              key={label}
+              variant="secondary"
+              className="h-12 px-2 text-base leading-tight font-semibold whitespace-normal last:odd:col-span-2"
+              onClick={onClick}
+            >
               {label}
             </Button>
           ))}

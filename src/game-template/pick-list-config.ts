@@ -122,5 +122,4 @@ export function isAscendingSort(sortOption: PickListSortOption): boolean {
 }
 
 // Export year-specific components
-export { TeamCardStats } from './components/pick-list/TeamCardStats';
 export { TeamStatsDialog } from './components/pick-list/TeamStatsDialog';

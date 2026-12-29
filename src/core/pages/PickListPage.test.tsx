@@ -5,7 +5,7 @@ import { createSelection, type AllianceTeams } from '@/core/lib/allianceSelectio
 import type { DefensePlay } from '@/core/lib/defense';
 import { saveSchedule } from '@/core/lib/matchScheduleStorage';
 import { loadPickLists, savePickLists, type PickListRecord } from '@/core/lib/pickListStorage';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PickListPage from './PickListPage';
@@ -496,30 +496,161 @@ describe('looking up teams', () => {
   });
 });
 
-it('builds lists that the alliances follow', async () => {
-  await saveScoutingEntries([
-    {
-      id: `${EVENT}::qm1::4003::red`,
-      scoutName: 'Casey',
-      teamNumber: 4003,
-      matchNumber: 1,
-      matchKey: 'qm1',
-      eventKey: EVENT,
-      allianceColor: 'red',
-      timestamp: 1,
-      gameData: { auto: {}, teleop: {}, endgame: {} },
-    },
-  ]);
-  setUp();
-  await open();
-  fireEvent.mouseDown(screen.getByRole('tab', { name: 'Pick Lists' }), { button: 0 });
-  fireEvent.change(screen.getByPlaceholderText('List name...'), { target: { value: 'Climbers' } });
-  press('Create List');
-  expect(saved().lists.map(({ name }) => name)).toEqual([
-    'Primary Pick List',
-    'Defense',
-    'Climbers',
-  ]);
-  fireEvent.mouseDown(screen.getByRole('tab', { name: 'Available Teams' }), { button: 0 });
-  expect(await screen.findByText('Team 4003')).toBeTruthy();
+describe('building lists', () => {
+  const tab = (name: string) =>
+    fireEvent.mouseDown(screen.getByRole('tab', { name }), { button: 0 });
+  const openTab = async (name: 'Available Teams' | 'Pick Lists') => {
+    await open();
+    tab(name);
+    return screen.findByRole('button', { name: 'Look up' });
+  };
+  const list = (id: string) => saved().lists.find(entry => entry.id === id)!;
+  const sheet = async (name: string) => within(await screen.findByRole('dialog', { name }));
+  const scout = (teamNumber: number, points: number) => ({
+    id: `${EVENT}::qm1::${teamNumber}::red`,
+    scoutName: 'Casey',
+    teamNumber,
+    matchNumber: 1,
+    matchKey: 'qm1',
+    eventKey: EVENT,
+    allianceColor: 'red' as const,
+    timestamp: 1,
+    gameData: { auto: {}, teleop: { action1Count: points }, endgame: {} },
+  });
+
+  it('starts with the best teams, and adds one with one tap', async () => {
+    await saveScoutingEntries([scout(4003, 5), scout(4001, 9)]);
+    await openTab('Available Teams');
+    expect(screen.getByText('Start your Primary Pick List')).toBeTruthy();
+    await waitFor(() => expect(order().slice(0, 2)).toEqual([4001, 4003]));
+    expect(screen.queryByRole('button', { name: 'Add team 1002 to Primary Pick List' })).toBeNull();
+
+    press('Add team 4003 to Primary Pick List');
+    press('Add team 4001 to Primary Pick List');
+    expect(list('main').teams).toEqual([4003, 4001]);
+    expect(screen.queryByText('Start your Primary Pick List')).toBeNull();
+    press(/^Undo/);
+    expect(list('main').teams).toEqual([4003]);
+    press(/^See list/);
+    expect(screen.getByRole('button', { name: 'Move team 4003, 1st of 1' })).toBeTruthy();
+  });
+
+  it('adds to the chosen list, and hides teams in an alliance unless asked', async () => {
+    setUp();
+    await openTab('Available Teams');
+    expect(order()).toHaveLength(8);
+    fireEvent.change(screen.getByLabelText('Search teams'), { target: { value: '300' } });
+    expect(order()).toEqual([3004, 3006, 3007]);
+    press(/^Defense/);
+    press('Add team 3004 to Defense');
+    expect(list('d').teams).toEqual([3006, 3001, 4002, 4000, 3004]);
+    expect(list('main').teams).toHaveLength(8);
+
+    press(/^Sort/);
+    const panel = await sheet('Sort and filter');
+    fireEvent.click(panel.getByRole('checkbox', { name: /in an alliance/ }));
+    fireEvent.click(panel.getByRole('button', { name: 'Close' }));
+    expect(order()).toContain(3001);
+  });
+
+  it('moves a team with buttons and with the arrow keys, one undo for each', async () => {
+    setUp();
+    await openTab('Pick Lists');
+    press(/^Defense/);
+    press('Ways to move team 4000');
+    press('Up');
+    expect(list('d').teams).toEqual([3006, 3001, 4000, 4002]);
+    press('Top');
+    expect(list('d').teams).toEqual([4000, 3006, 3001, 4002]);
+    expect(screen.getByRole('button', { name: 'Up' })).toBeDisabled();
+    expect(screen.getByText('4000 is 1st of 4')).toBeTruthy();
+
+    const handle = screen.getByRole('button', { name: /^Move team 3006/ });
+    fireEvent.keyDown(handle, { key: 'End' });
+    expect(list('d').teams).toEqual([4000, 3001, 4002, 3006]);
+    fireEvent.keyDown(screen.getByRole('button', { name: /^Move team 3006/ }), { key: 'ArrowUp' });
+    expect(list('d').teams).toEqual([4000, 3001, 3006, 4002]);
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute('aria-label')).toBe('Move team 3006, 3rd of 4')
+    );
+    press(/^Undo/);
+    press(/^Undo/);
+    expect(list('d').teams).toEqual([4000, 3006, 3001, 4002]);
+  });
+
+  it('puts the better of two teams above the other', async () => {
+    setUp();
+    await openTab('Pick Lists');
+    press(/^Defense/);
+    press('Ways to move team 4002');
+    press('Compare');
+    const panel = await sheet('Compare teams');
+    // The other one is right above it.
+    fireEvent.click(panel.getByRole('button', { name: '4002 is better' }));
+    expect(list('d').teams).toEqual([3006, 4002, 3001, 4000]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps notes and marks, which alliance selection shows', async () => {
+    setUp();
+    await openTab('Pick Lists');
+    press(/^Defense/);
+    press('Team 4002');
+    const panel = await sheet('Team 4002');
+    fireEvent.change(panel.getByLabelText('Your note'), { target: { value: 'Steady driver' } });
+    expect(saved().notes).toEqual({ 4002: 'Steady driver' });
+    fireEvent.click(panel.getByRole('button', { name: 'Do not pick' }));
+    expect(saved().doNotPick).toEqual([4004, 4002]);
+    expect(screen.getByText('Do not pick. Steady driver')).toBeTruthy();
+
+    press('Team 4000');
+    fireEvent.click(
+      (await sheet('Team 4000')).getByRole('button', { name: 'Take off Defense (4th)' })
+    );
+    expect(list('d').teams).toEqual([3006, 3001, 4002]);
+    tab('Alliances');
+    press('Team 4002');
+    expect((await sheet('Team 4002')).getByLabelText('Your note')).toHaveValue('Steady driver');
+  });
+
+  it('makes a list for a role, renames it and deletes it, all undoable', async () => {
+    setUp();
+    await openTab('Pick Lists');
+    press('New list');
+    const panel = await sheet('New list');
+    // In a form, any other type would create the list right away.
+    expect(panel.getByRole('button', { name: 'Defense' })).toHaveAttribute('type', 'button');
+    fireEvent.click(panel.getByRole('button', { name: 'Defense' }));
+    // There is one already.
+    expect(panel.getByRole('button', { name: 'Create List' })).toBeDisabled();
+    fireEvent.click(panel.getByRole('button', { name: 'Endgame' }));
+    expect(panel.getByLabelText('Name')).toHaveValue('Endgame');
+    fireEvent.click(panel.getByRole('button', { name: 'Create List' }));
+    expect(saved().lists[2]).toMatchObject({ name: 'Endgame', role: 'endgame', teams: [] });
+    expect(screen.getByText(/No teams on this list yet/)).toBeTruthy();
+
+    press('List options');
+    const options = await sheet('Endgame');
+    fireEvent.change(options.getByLabelText('Name'), { target: { value: 'Climbers' } });
+    fireEvent.click(options.getByRole('button', { name: 'Rename' }));
+    expect(saved().lists[2]!.name).toBe('Climbers');
+    press('List options');
+    fireEvent.click((await sheet('Climbers')).getByRole('button', { name: 'Delete this list' }));
+    expect(saved().lists).toHaveLength(2);
+    press(/^Undo/);
+    expect(saved().lists[2]!.name).toBe('Climbers');
+  });
+
+  it('can empty the main list but never delete it, and crosses out picked teams', async () => {
+    setUp();
+    await openTab('Pick Lists');
+    expect(screen.getAllByText('Alliance 1').length).toBeGreaterThan(0);
+    press('List options');
+    const options = await sheet('Primary Pick List');
+    expect(options.queryByRole('button', { name: /Delete/ })).toBeNull();
+    fireEvent.click(options.getByRole('button', { name: 'Empty this list' }));
+    expect(list('main').teams).toEqual([]);
+    press(/^Undo/);
+    expect(list('main').teams).toHaveLength(8);
+  });
 });

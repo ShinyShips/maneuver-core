@@ -159,7 +159,6 @@ export const sortOptions = [
 ];
 
 // Re-export components
-export { TeamCardStats } from './components/pick-list/TeamCardStats';
 export { TeamStatsDialog } from './components/pick-list/TeamStatsDialog';
 ```
 
@@ -191,7 +190,6 @@ export const achievements: Achievement[] = [
 - **`PerformanceAnalysis.tsx`** - Team performance summary
 
 ### `pick-list/`
-- **`TeamCardStats.tsx`** - Stats shown on pick list cards
 - **`TeamStatsDialog.tsx`** - Detailed stats dialog for pick lists
 
 ### Other Components

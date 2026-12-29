@@ -5,7 +5,7 @@ import { useAllTeamStats } from '@/core/hooks/useAllTeamStats';
 import { usePickLists } from '@/core/hooks/usePickLists';
 import { loadSchedule } from '@/core/lib/matchScheduleStorage';
 import { getStoredEventTeams } from '@/core/lib/tba';
-import { cn } from '@/core/lib/utils';
+import { MAIN_LIST_ID } from '@/core/lib/pickListStorage';
 import { useMemo, useState } from 'react';
 
 const TABS = { teams: 'Available Teams', alliances: 'Alliances', lists: 'Pick Lists' } as const;
@@ -18,6 +18,7 @@ const currentEvent = () => (localStorage.getItem('eventKey') ?? '').trim();
 const PickListPage = () => {
   const [tab, setTab] = useState<Tab>('teams');
   const [chosenEvent, setChosenEvent] = useState<string | null>(null);
+  const [listId, setListId] = useState(MAIN_LIST_ID);
   const { teamStats } = useAllTeamStats();
 
   const eventKeys = useMemo(
@@ -54,17 +55,9 @@ const PickListPage = () => {
       .map(team => ({ team, stats: byNumber.get(team) }));
   }, [stats, eventKey, pickLists.record.lists]);
 
-  const isBoard = tab === 'alliances';
   return (
-    <div
-      className={cn(
-        'flex w-full flex-col gap-3 px-3 pt-2 pb-2.5 md:px-6 cramped:gap-2 cramped:pt-1.5',
-        // The alliances fill the screen, and only scroll if it's very short.
-        isBoard
-          ? 'mb-(--bottom-nav-height) h-[calc(100dvh-var(--header-height)-var(--bottom-nav-height,0px))] min-h-[520px] 2xl:h-[calc(100dvh-var(--header-height)-1rem)]'
-          : 'pb-[calc(var(--bottom-nav-height,0px)+1rem)]'
-      )}
-    >
+    // Every tab fills the screen, and only scrolls if it's very short.
+    <div className="mb-(--bottom-nav-height) flex h-[calc(100dvh-var(--header-height)-var(--bottom-nav-height,0px))] min-h-[520px] w-full flex-col gap-3 px-3 pt-2 pb-2.5 md:px-6 2xl:h-[calc(100dvh-var(--header-height)-1rem)] cramped:gap-2 cramped:pt-1.5">
       <h1 className="sr-only">Pick Lists</h1>
       <Tabs value={tab} onValueChange={value => setTab(value as Tab)} className="shrink-0">
         <TabsList className="grid h-12 w-full grid-cols-3 cramped:h-11">
@@ -75,20 +68,21 @@ const PickListPage = () => {
           ))}
         </TabsList>
       </Tabs>
-      {isBoard ? (
+      {tab === 'alliances' ? (
         // The screen starts over for another event.
         <AllianceBoard key={eventKey} eventKey={eventKey} pickLists={pickLists} teams={teams} />
       ) : (
-        <div className="mx-auto w-full max-w-4xl">
-          <ListBuilder
-            pickLists={pickLists}
-            view={tab}
-            stats={stats}
-            eventKey={eventKey}
-            eventKeys={eventKeys}
-            onEventChange={setChosenEvent}
-          />
-        </div>
+        <ListBuilder
+          pickLists={pickLists}
+          view={tab}
+          onView={setTab}
+          teams={teams}
+          listId={listId}
+          onList={setListId}
+          eventKey={eventKey}
+          eventKeys={eventKeys}
+          onEvent={setChosenEvent}
+        />
       )}
     </div>
   );

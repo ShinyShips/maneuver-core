@@ -7,25 +7,17 @@ import {
   NeedPanel,
   OptionsPanel,
 } from '@/core/components/PickListComponents/BoardPanels';
+import { FooterButton } from '@/core/components/PickListComponents/FooterButton';
 import { LookUpPanel } from '@/core/components/PickListComponents/LookUpPanel';
 import { PanelFrame } from '@/core/components/PickListComponents/PanelFrame';
-import {
-  DefendersPanel,
-  TeamActions,
-  TeamsPanel,
-  type PanelAction,
-} from '@/core/components/PickListComponents/TeamPanels';
+import { LOOK_UP, type Panel } from '@/core/components/PickListComponents/panels';
+import { renderTeamPanel } from '@/core/components/PickListComponents/renderTeamPanel';
+import type { PanelAction } from '@/core/components/PickListComponents/TeamPanels';
 import { TurnBar } from '@/core/components/PickListComponents/TurnBar';
-import { Button } from '@/core/components/ui/button';
+import { usePanels } from '@/core/hooks/usePanels';
 import type { usePickLists } from '@/core/hooks/usePickLists';
-import { useScoutComments } from '@/core/hooks/useScoutComments';
-import {
-  availableTeams,
-  describeTurn,
-  needsFor,
-  ordinal,
-  PICK_NAMES,
-} from '@/core/lib/allianceBoard';
+import { useTeamInfo } from '@/core/hooks/useTeamInfo';
+import { availableTeams, describeTurn, needsFor, PICK_NAMES } from '@/core/lib/allianceBoard';
 import {
   canTakeNextSpot,
   chooseSpot,
@@ -41,52 +33,29 @@ import {
   type AllianceSelection,
   type Spot,
 } from '@/core/lib/allianceSelection';
-import { defendersOf } from '@/core/lib/defense';
+import type { EventTeam } from '@/core/lib/teamSort';
 import { loadMyTeam, saveMyTeam } from '@/core/lib/myTeam';
 import { pickListStats } from '@/core/lib/pickListStats';
-import { MAIN_LIST_ID } from '@/core/lib/pickListStorage';
-import { compareTeams } from '@/core/lib/teamComparison';
-import { readSearch, searchAfter } from '@/core/lib/teamSearch';
-import type { TeamStats } from '@/core/types/team-stats';
-import { pickListConfig } from '@/game-template/pick-list-config';
 import { Search } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useMemo, useState, type MouseEvent } from 'react';
 import { toast } from 'sonner';
 
 const NEED_KEY = 'pickListNeed';
-/** From here on, panels fit beside the alliances. */
-const DOCKED_WIDTH = 1024;
-/** Other teams move under the finger after a tap, so a double tap would pick one of those too. */
-const DOUBLE_TAP_MS = 350;
-
-type Panel =
-  | { kind: 'need' | 'options' | 'myTeam' }
-  | { kind: 'look' | 'backups'; text: string; scrollTop?: number; back?: Panel }
-  /** One team, or two or three to compare. */
-  | { kind: 'teams'; teams: number[]; back?: Panel }
-  | { kind: 'defenders'; target: number; back: Panel };
-
-const LOOK_UP = { kind: 'look', text: '' } as const;
-
 interface AllianceBoardProps {
   eventKey: string;
   pickLists: ReturnType<typeof usePickLists>;
   /** Everyone at the event, scouted or not. */
-  teams: { team: number; stats: TeamStats | undefined }[];
+  teams: EventTeam[];
 }
 
 /** Follows alliance selection: who is left, all the alliances, and whose turn it is. */
 export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps) {
   const { record, change, undo, undoLabel, isSaved } = pickLists;
-  const { selection, lists, doNotPick, notes, backups } = record;
+  const { selection, lists, doNotPick, backups } = record;
 
   const [myTeam, setMyTeam] = useState(loadMyTeam);
-  const [panel, setPanel] = useState<Panel | null>(() =>
-    myTeam === undefined ? { kind: 'myTeam' } : null
-  );
-  // A sheet that was closed keeps its contents while it slides away.
-  const [lastPanel, setLastPanel] = useState(panel);
-  if (panel && panel !== lastPanel) setLastPanel(panel);
+  const panels = usePanels(() => (myTeam === undefined ? { kind: 'myTeam' } : null));
+  const { pageRef, isDocked, shown, frame, setPanel, show, markTap, isDoubleTap } = panels;
   const [filling, setFilling] = useState<Spot | null>(null);
   const [needKey, setNeedKey] = useState(() => localStorage.getItem(NEED_KEY));
   const needs = needsFor(lists, pickListStats);
@@ -98,22 +67,7 @@ export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [record, teams, need.key]
   );
-  const comments = useScoutComments(eventKey);
-  const defense = useMemo(() => {
-    const records = teams.flatMap(({ stats }) => stats?.defended ?? []);
-    return records.length > 0 ? records : null;
-  }, [teams]);
-  const statsOf = (team: number) => teams.find(entry => entry.team === team)?.stats;
-
-  const boardRef = useRef<HTMLDivElement>(null);
-  const [isDocked, setIsDocked] = useState(false);
-  useEffect(() => {
-    const board = boardRef.current;
-    if (!board) return;
-    const observer = new ResizeObserver(() => setIsDocked(board.clientWidth >= DOCKED_WIDTH));
-    observer.observe(board);
-    return () => observer.disconnect();
-  }, []);
+  const info = useTeamInfo(eventKey, record, teams, myTeam ?? null);
 
   const update = (label: string, next: AllianceSelection) =>
     change(label, current => ({ ...current, selection: next }));
@@ -126,20 +80,9 @@ export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps
   const mine = myTeam ? (findTeam(selection, myTeam)?.alliance ?? null) : null;
   const turn = describeTurn(selection, myTeam ?? null, filling, available);
 
-  const lastTap = useRef(0);
-  // `detail` is 0 for the keyboard, which can't tap twice by accident.
-  const isDoubleTap = (event: MouseEvent) =>
-    event.detail > 0 && Date.now() - lastTap.current < DOUBLE_TAP_MS;
-
-  /** Opens a panel with buttons that could be under the finger. */
-  const show = (next: Panel) => {
-    lastTap.current = Date.now();
-    setPanel(next);
-  };
-
   const place = (team: number) => {
     if (!spot) return;
-    lastTap.current = Date.now();
+    markTap();
     const from = findTeam(selection, team);
     const next = placeTeam(selection, team, filling);
     update(`${team} to ${spot.alliance}`, next);
@@ -162,23 +105,6 @@ export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps
       setFilling(chosen.filling);
       setPanel(null);
     }
-  };
-
-  const describeTeam = (team: number): string => {
-    const at = findTeam(selection, team);
-    const declined = selection.declined.includes(team);
-    if (at) return `Alliance ${at.alliance}, ${PICK_NAMES[at.pick]}${declined ? '. Declined' : ''}`;
-    if (declined) return 'Declined, can’t be picked';
-    if (team === myTeam) return 'Your team';
-    const on = lists
-      .filter(list => list.teams.includes(team))
-      .map(
-        ({ id, name, teams: ranked }) =>
-          `${id === MAIN_LIST_ID ? 'Primary' : name} ${ordinal(ranked.indexOf(team) + 1)}`
-      );
-    if (doNotPick.includes(team)) on.unshift('Do not pick');
-    if (!teams.some(entry => entry.team === team)) return 'Not in this event’s data';
-    return on.join(', ') || 'Not on a list';
   };
 
   const addLabel = !spot
@@ -269,15 +195,24 @@ export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps
       if (!isDoubleTap(event)) place(team);
     },
   };
-  const everyone = teams.map(({ team }) => team);
   const listed = available
     .filter(({ team, group }) => group !== 'declined' || adding.canAdd(team))
     .map(({ team }) => team)
     .sort((a, b) => a - b);
 
   const renderPanel = () => {
-    const shown = panel ?? (isDocked ? null : lastPanel);
-    const frame = { isDocked, isOpen: panel !== null, onClose: () => setPanel(null) };
+    if (shown?.kind === 'look' || shown?.kind === 'teams' || shown?.kind === 'defenders') {
+      const onNote = pickLists.setNote;
+      return renderTeamPanel(shown, {
+        panels,
+        info,
+        need,
+        adding,
+        listed,
+        actionsFor: teamActions,
+        onNote,
+      });
+    }
     switch (shown?.kind) {
       case 'need':
         return (
@@ -298,81 +233,6 @@ export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps
             />
           </PanelFrame>
         );
-      case 'teams': {
-        const [only, ...others] = shown.teams;
-        const { back } = shown;
-        const isOne = others.length === 0;
-        return (
-          <PanelFrame
-            {...frame}
-            title={isOne ? `Team ${only}` : 'Compare teams'}
-            detail={isOne ? describeTeam(only!) : undefined}
-            contentKey={shown.teams.join(' ')}
-            isTall={back !== undefined}
-            onBack={back && (() => show(back))}
-            footer={
-              isOne && (
-                <TeamActions
-                  actions={teamActions(only!).map(action => ({
-                    ...action,
-                    onClick: event => {
-                      if (!isDoubleTap(event)) action.onClick(event);
-                    },
-                  }))}
-                />
-              )
-            }
-          >
-            <TeamsPanel
-              {...adding}
-              teams={shown.teams}
-              rows={compareTeams(
-                shown.teams.map(team => ({
-                  team,
-                  stats: statsOf(team),
-                  note: notes[team],
-                  comments: comments.get(team) ?? [],
-                })),
-                need,
-                { stats: pickListStats, roles: pickListConfig.roles, defense }
-              )}
-              statsOf={statsOf}
-              describe={describeTeam}
-              onOpen={team => openTeam(team, shown)}
-              onCompare={() => show({ kind: 'look', text: searchAfter(shown.teams), back: shown })}
-              onDefenders={
-                defense ? target => show({ kind: 'defenders', target, back: shown }) : undefined
-              }
-            />
-          </PanelFrame>
-        );
-      }
-      case 'defenders': {
-        const { target, back } = shown;
-        return (
-          <PanelFrame
-            {...frame}
-            isTall
-            title={`Who has defended ${target}?`}
-            detail={describeTeam(target)}
-            contentKey={`defended ${target}`}
-            onBack={() => show(back)}
-          >
-            <DefendersPanel
-              {...adding}
-              target={target}
-              records={defendersOf(defense ?? [], target)}
-              isAvailable={team =>
-                findTeam(selection, team) === null && !selection.declined.includes(team)
-              }
-              statsOf={statsOf}
-              notes={notes}
-              describe={describeTeam}
-              onOpen={team => openTeam(team, shown)}
-            />
-          </PanelFrame>
-        );
-      }
       case 'options':
         return (
           <PanelFrame {...frame} contentKey="options" title="Alliance options">
@@ -399,7 +259,7 @@ export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps
       case 'backups': {
         const { text, scrollTop, back } = shown;
         const setBackups = (team: number, next: number[]) => {
-          lastTap.current = Date.now();
+          markTap();
           change(`backup ${team}`, current => ({ ...current, backups: next }));
         };
         return (
@@ -414,13 +274,13 @@ export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps
             <LookUpPanel
               text={text}
               onType={typed => setPanel({ kind: 'backups', text: typed, back })}
-              teams={everyone}
+              teams={info.everyone}
               listed={available
                 .filter(({ team, group }) => group !== 'declined' && !backups.includes(team))
                 .map(({ team }) => team)
                 .sort((a, b) => a - b)}
               scrollTop={scrollTop}
-              describe={team => (backups.includes(team) ? 'Already a backup' : describeTeam(team))}
+              describe={team => (backups.includes(team) ? 'Already a backup' : info.describe(team))}
               addLabel="Add"
               canAdd={team => !backups.includes(team)}
               onAdd={(team, event) => {
@@ -438,7 +298,7 @@ export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps
             >
               <BackupTeams
                 backups={backups}
-                describe={describeTeam}
+                describe={info.describe}
                 onOpen={team => openTeam(team, shown)}
                 onRemove={team =>
                   setBackups(
@@ -471,49 +331,27 @@ export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps
           </PanelFrame>
         );
       }
-      default: {
+      default:
         // Beside the alliances, Look up is there whenever nothing else is.
-        if (!shown && !isDocked) return null;
-        const { text, scrollTop, back } = shown ?? { ...LOOK_UP, scrollTop: 0, back: undefined };
-        const { chosen } = readSearch(text);
-        return (
-          <PanelFrame
-            {...frame}
-            isTall
-            title={chosen.length > 0 ? `Compare with ${chosen.join(' and ')}` : 'Look up a team'}
-            contentKey="look"
-            onBack={back && (() => show(back))}
-            onClose={shown ? frame.onClose : undefined}
-          >
+        return isDocked ? (
+          <PanelFrame {...frame} title="Look up a team" contentKey="look" onClose={undefined}>
             <LookUpPanel
               {...adding}
-              text={text}
-              onType={typed => setPanel({ kind: 'look', text: typed, back })}
-              teams={everyone}
-              listed={shown ? listed : undefined}
-              scrollTop={scrollTop}
-              describe={describeTeam}
-              onOpen={(opened, listTop) =>
-                show({
-                  kind: 'teams',
-                  teams: opened,
-                  back: { kind: 'look', text, scrollTop: listTop, back },
-                })
-              }
+              text=""
+              onType={text => setPanel({ kind: 'look', text })}
+              teams={info.everyone}
+              describe={info.describe}
+              onOpen={opened => show({ kind: 'teams', teams: opened })}
             />
-            {!shown && (
-              <ListsLeft lists={lists} available={available} onOpen={team => openTeam(team)} />
-            )}
+            <ListsLeft lists={lists} available={available} onOpen={team => openTeam(team)} />
           </PanelFrame>
-        );
-      }
+        ) : null;
     }
   };
 
   const { latestPick } = selection;
-  const twoLines = 'h-12 flex-col gap-0 rounded-lg py-0 leading-tight';
   return (
-    <div ref={boardRef} className="@container flex min-h-0 flex-1 flex-col gap-3 cramped:gap-2">
+    <div ref={pageRef} className="@container flex min-h-0 flex-1 flex-col gap-3 cramped:gap-2">
       <TurnBar
         turn={turn}
         onPick={place}
@@ -529,7 +367,7 @@ export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps
           teams={available}
           need={need}
           mainStat={pickListStats[0]}
-          notes={notes}
+          notes={info.notes}
           myTeam={myTeam ?? null}
           isMyTurn={turn.tone === 'yours'}
           destination={
@@ -551,42 +389,31 @@ export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps
         {renderPanel()}
       </div>
       <div className="grid shrink-0 auto-cols-fr grid-flow-col gap-3">
-        <Button
-          variant="secondary"
-          className={twoLines}
+        <FooterButton
+          title="Undo"
+          detail={undoLabel ?? 'Nothing yet'}
           disabled={undoLabel === null}
           onClick={() => {
             undo();
             finish();
           }}
-        >
-          <span className="text-base leading-tight font-bold">Undo</span>
-          <span className="max-w-full truncate text-[13px] leading-tight">
-            {undoLabel ?? 'Nothing yet'}
-          </span>
-        </Button>
-        <Button
-          variant="secondary"
-          className={twoLines}
+        />
+        <FooterButton
+          title="Declined"
+          detail={latestPick ? String(latestPick.team) : 'Last pick'}
           disabled={latestPick === null}
           onClick={() => {
             if (!latestPick) return;
             update(`${latestPick.team} declined`, declineTeam(selection, latestPick.team));
             finish();
           }}
-        >
-          <span className="text-base leading-tight font-bold">Declined</span>
-          <span className="text-[13px] leading-tight">{latestPick?.team ?? 'Last pick'}</span>
-        </Button>
+        />
         {!isDocked && (
-          <Button
-            variant="secondary"
-            className="h-12 rounded-lg text-base font-bold"
+          <FooterButton
+            title="Look up"
+            icon={<Search aria-hidden className="size-4" />}
             onClick={() => show(LOOK_UP)}
-          >
-            <Search aria-hidden />
-            Look up
-          </Button>
+          />
         )}
       </div>
     </div>

@@ -1,6 +1,6 @@
 # Pick Lists: build plan
 
-Status: approved on 2026-12-28. Steps 1 to 5 are done.
+Status: approved on 2026-12-28. Steps 1 to 6 are done.
 
 maneuver-core is the base for the 2027 app, so nothing here has to work with last season's saved lists,
 exported files or season setup.
@@ -30,7 +30,7 @@ These came up while planning, and were approved with it.
 | Part | Where | Notes |
 | --- | --- | --- |
 | Rules: turns, picks, declines, corrections | `src/core/lib/allianceSelection.ts` (new) | Plain functions with no React or storage |
-| List rules: add, move, compare, order of available teams | `src/core/lib/pickListUtils.ts` | Extends what is there |
+| List rules: add, move, names | `src/core/lib/pickListEdits.ts` (new) | Sorting and filters are in `teamSort.ts` and `teamFilters.ts` |
 | Saving and loading | `src/core/lib/pickListStorage.ts` (new) | One record per event in local storage |
 | State and undo | `src/core/hooks/usePickList.ts` | Rewritten around one record |
 | Screens | `src/core/components/PickListComponents/` | Mostly replaced |
