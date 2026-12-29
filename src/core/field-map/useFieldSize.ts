@@ -3,9 +3,14 @@ import { useLayoutEffect, useState, type RefObject } from 'react';
 /** An element's size inside its border. Zero until it is on the page. */
 export function useElementSize(ref: RefObject<HTMLElement>): { width: number; height: number } {
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const [element, setElement] = useState<HTMLElement | null>(null);
+
+  // Going full screen puts a new element on the page, and only the ref knows about it.
+  // Setting the same element again changes nothing, so this can't loop.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => setElement(ref.current));
 
   useLayoutEffect(() => {
-    const element = ref.current;
     if (!element) return;
     const measure = () =>
       setSize(previous => {
@@ -16,7 +21,7 @@ export function useElementSize(ref: RefObject<HTMLElement>): { width: number; he
     observer.observe(element);
     measure();
     return () => observer.disconnect();
-  }, [ref]);
+  }, [element]);
 
   return size;
 }
