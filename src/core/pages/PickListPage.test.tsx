@@ -229,6 +229,41 @@ describe('less usual changes', () => {
     expect(localStorage.getItem('pickListNeed')).toBe('reliable');
   });
 
+  it('lists every available team when the highlighted spot is tapped', async () => {
+    await open();
+    fireEvent.click(spot(1, 'Captain'), { detail: 1 });
+    const sheet = await screen.findByRole('dialog', { name: 'Look up a team' });
+    const listed = () =>
+      within(within(sheet).getByRole('list', { name: 'Available teams' }))
+        .getAllByRole('button', { name: /^\d+/ })
+        .map(button => Number.parseInt(button.textContent!));
+    expect(listed()).toHaveLength(30);
+    expect(listed()).toEqual([...listed()].sort((a, b) => a - b));
+
+    // The other half of a double tap lands on whatever has just opened.
+    const add = within(sheet).getAllByRole('button', { name: 'Captain of 1' })[1]!;
+    fireEvent.click(add, { detail: 2 });
+    expect(saved().selection.alliances[0]![0]).toBeNull();
+    fireEvent.click(add);
+    expect(saved().selection.alliances[0]![0]).toBe(1001);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    fireEvent.click(spot(1, 'Pick 1'));
+    expect(await screen.findAllByRole('button', { name: 'Add to 1' })).toHaveLength(29);
+  });
+
+  it('leaves out picked and declined teams when looking up a pick', async () => {
+    setUp();
+    await open();
+    fireEvent.click(spot(2, 'Pick 2'));
+    const list = await screen.findByRole('list', { name: 'Available teams' });
+    expect(
+      within(list)
+        .getAllByRole('button', { name: /^\d+/ })
+        .map(button => Number.parseInt(button.textContent!))
+    ).toEqual([3004, 3006, 4000, 4001, 4002, 4003, 4004]);
+  });
+
   it('finds a team by number, even one this device has never seen', async () => {
     setUp();
     await open();

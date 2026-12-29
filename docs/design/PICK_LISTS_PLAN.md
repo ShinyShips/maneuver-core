@@ -55,6 +55,7 @@ Your team number and the current need are saved separately on the device.
   manual (sections 10.6.1 and 13.2).
 - **Tap a team:** it goes in the spot whose turn it is. In round 1, an alliance with no captain gets its
   captain first, and then its pick.
+- **Tap the highlighted spot:** it opens **Look up**, with every available team in number order.
 - **Tap an open pick spot later in this round:** that alliance is choosing now.
 - **Tap any other open spot:** the next team tapped fills it, and the turn doesn't move.
 - **End of a round:** the turn goes to any alliance still missing its pick, and then to the next round.
@@ -118,6 +119,7 @@ phone layout is used until all three columns fit.
 
 ### 5. Look up
 
+- Tap the highlighted spot, such as "Who?", or **Look up**, to see every available team in number order
 - Type one to three numbers, or tap "..." beside a team or any team in the table
 - The need's stat first, then breakdowns and no-shows, notes, scout comments and the other stats
 - What a defender has done against each team, and "Who has defended this team?"

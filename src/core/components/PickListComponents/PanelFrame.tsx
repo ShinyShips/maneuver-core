@@ -68,7 +68,7 @@ export function PanelFrame({
           </div>
           {back}
         </div>
-        <div className="flex flex-col gap-3">{children}</div>
+        <div className={cn('flex flex-col gap-3', hasInput && 'min-h-0 flex-1')}>{children}</div>
       </SheetContent>
     </Sheet>
   );

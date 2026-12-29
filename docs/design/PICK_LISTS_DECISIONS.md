@@ -39,6 +39,8 @@ doesn't need rankings, so it works the same with no connection.
   the next tap sets its pick.
 - Captains can also be filled in ahead of time by tapping their spots. If one of them is then picked,
   the captains below move up and the last spot is left open.
+- Tapping "Who?", or any other highlighted spot, opens **Look up** with every available team. This came
+  from trying the page. One tap on a team in the main list still works too.
 - There is no "Fill in top 8", and the app never works out who the next captain is.
 
 ### Correcting a wrong pick

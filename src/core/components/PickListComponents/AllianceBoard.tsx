@@ -47,7 +47,7 @@ import { toast } from 'sonner';
 const NEED_KEY = 'pickListNeed';
 /** From here on, panels fit beside the alliances. */
 const DOCKED_WIDTH = 1024;
-/** The list moves up after a pick, so a double tap would pick the next team too. */
+/** Other teams move under the finger after a tap, so a double tap would pick one of those too. */
 const DOUBLE_TAP_MS = 350;
 
 type Panel =
@@ -103,8 +103,14 @@ export function AllianceBoard({ pickLists, teams }: AllianceBoardProps) {
   const mine = myTeam ? (findTeam(selection, myTeam)?.alliance ?? null) : null;
   const turn = describeTurn(selection, myTeam ?? null, filling, available);
 
+  const lastTap = useRef(0);
+  // `detail` is 0 for the keyboard, which can't tap twice by accident.
+  const isDoubleTap = (event: MouseEvent) =>
+    event.detail > 0 && Date.now() - lastTap.current < DOUBLE_TAP_MS;
+
   const place = (team: number) => {
     if (!spot) return;
+    lastTap.current = Date.now();
     const from = findTeam(selection, team);
     const next = placeTeam(selection, team, filling);
     update(`${team} to ${spot.alliance}`, next);
@@ -114,19 +120,17 @@ export function AllianceBoard({ pickLists, teams }: AllianceBoardProps) {
     finish();
   };
 
-  const lastPick = useRef(0);
   const handlePick = (team: number, event: MouseEvent) => {
-    // `detail` is 0 for the keyboard, which can't tap twice by accident.
-    if (event.detail > 0 && Date.now() - lastPick.current < DOUBLE_TAP_MS) return;
-    if (filling || canTakeNextSpot(selection, team)) {
-      lastPick.current = Date.now();
-      place(team);
-    } else setPanel({ kind: 'team', team });
+    if (isDoubleTap(event)) return;
+    if (filling || canTakeNextSpot(selection, team)) place(team);
+    else setPanel({ kind: 'team', team });
   };
 
   const handleSpot = (tapped: Spot, team: number | null) => {
-    if (filling?.alliance === tapped.alliance && filling.pick === tapped.pick) {
-      setFilling(null);
+    if (spot?.alliance === tapped.alliance && spot.pick === tapped.pick) {
+      // It's already waiting for a team, so help find one.
+      lastTap.current = Date.now();
+      setPanel({ kind: 'look' });
     } else if (team !== null) {
       if (filling) place(team);
       else setPanel({ kind: 'team', team });
@@ -235,15 +239,18 @@ export function AllianceBoard({ pickLists, teams }: AllianceBoardProps) {
   };
 
   const openTeam = (team: number) => setPanel({ kind: 'team', team });
-  const lookUp = (
+  const canAdd = (team: number) => filling !== null || canTakeNextSpot(selection, team);
+  const renderLookUp = (listed?: number[]) => (
     <LookUpPanel
+      listed={listed}
       teams={teams.map(({ team }) => team)}
       describe={describeTeam}
       addLabel={addLabel}
-      canAdd={team => filling !== null || canTakeNextSpot(selection, team)}
-      onAdd={place}
+      canAdd={canAdd}
+      onAdd={(team, event) => {
+        if (!isDoubleTap(event)) place(team);
+      }}
       onOpen={openTeam}
-      autoFocus={!isDocked}
     />
   );
 
@@ -335,13 +342,18 @@ export function AllianceBoard({ pickLists, teams }: AllianceBoardProps) {
       case 'look':
         return (
           <PanelFrame {...frame} hasInput title="Look up a team">
-            {lookUp}
+            {renderLookUp(
+              available
+                .filter(({ team, group }) => group !== 'declined' || canAdd(team))
+                .map(({ team }) => team)
+                .sort((a, b) => a - b)
+            )}
           </PanelFrame>
         );
       default:
         return isDocked ? (
           <PanelFrame isDocked title="Look up a team">
-            {lookUp}
+            {renderLookUp()}
             <ListsLeft lists={lists} available={available} onOpen={openTeam} />
           </PanelFrame>
         ) : null;
