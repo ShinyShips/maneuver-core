@@ -26,6 +26,13 @@ interface PageHelpTooltipProps {
   useDialog?: boolean; // New prop to control dialog vs tooltip
 }
 
+/** The help texts mark bold words with two asterisks on each side. */
+const withBold = (text: string) =>
+  text.split('**').map((part, index) => (index % 2 ? <strong key={index}>{part}</strong> : part));
+
+/** A numbered step or a bullet point. */
+const STEP = /^\s*(\d+\.|•|-)\s*/;
+
 export const PageHelpTooltip = ({ title, content, useDialog = false }: PageHelpTooltipProps) => {
   const [isOpen, setIsOpen] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -112,16 +119,10 @@ export const PageHelpTooltip = ({ title, content, useDialog = false }: PageHelpT
                 }
               }
               
-              // Check if it's a step (starts with number or bullet)
-              const isStep = /^\d+\.|•|-/.test(paragraph.trim());
-              
-              // Extract the actual step number from the content
-              let stepNumber = '';
-              if (isStep) {
-                const match = paragraph.trim().match(/^(\d+)\./);
-                stepNumber = match?.[1] ?? '•';
-              }
-              
+              const marker = STEP.exec(paragraph)?.[1];
+              const isStep = marker !== undefined;
+              const stepNumber = /^\d/.test(marker ?? '') ? marker!.slice(0, -1) : '•';
+
               return (
                 <div key={index} className={isStep ? "flex gap-3" : ""}>
                   {isStep && (
@@ -130,7 +131,7 @@ export const PageHelpTooltip = ({ title, content, useDialog = false }: PageHelpT
                     </div>
                   )}
                   <p className={`text-sm ${isStep ? 'flex-1' : ''} ${isStep ? 'text-foreground' : 'text-muted-foreground'}`}>
-                    {paragraph.replace(/^\d+\.|•|-\s*/, '')}
+                    {withBold(paragraph.replace(STEP, ''))}
                   </p>
                 </div>
               );
@@ -162,7 +163,7 @@ export const PageHelpTooltip = ({ title, content, useDialog = false }: PageHelpT
           <div className="space-y-3 text-sm">
             {contentArray.map((paragraph, index) => (
               <p key={index} className="text-muted-foreground">
-                {paragraph}
+                {withBold(paragraph)}
               </p>
             ))}
           </div>

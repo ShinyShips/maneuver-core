@@ -1,6 +1,7 @@
 # Pick Lists: build plan
 
-Status: approved on 2026-12-28. Steps 1 to 7 are done.
+Status: approved on 2026-12-28. All eight steps are done.
+What is left is the part of the checklist that only people can check.
 
 maneuver-core is the base for the 2027 app, so nothing here has to work with last season's saved lists,
 exported files or season setup.
@@ -32,7 +33,7 @@ These came up while planning, and were approved with it.
 | Rules: turns, picks, declines, corrections | `src/core/lib/allianceSelection.ts` (new) | Plain functions with no React or storage |
 | List rules: add, move, names | `src/core/lib/pickListEdits.ts` (new) | Sorting and filters are in `teamSort.ts` and `teamFilters.ts` |
 | Saving and loading | `src/core/lib/pickListStorage.ts` (new) | One record per event in local storage |
-| State and undo | `src/core/hooks/usePickList.ts` | Rewritten around one record |
+| State and undo | `src/core/hooks/usePickLists.ts` | Rewritten around one record |
 | Screens | `src/core/components/PickListComponents/` | Mostly replaced |
 | Sending and receiving lists | `src/core/lib/pickListTransfer.ts` (new) | Used by both the QR and JSON pages |
 | What a season supplies | `src/game-template/pick-list-config.ts` | Extended |
@@ -158,20 +159,23 @@ Add **Pick Lists** as a data type on both transfer pages. This replaces the page
 
 ## How we'll know it works
 
-Checked by automated tests:
+Checked by automated tests. The browser tests are in `tests/e2e/pick-lists.spec.ts`:
 
-- [ ] At 375 x 812, 1180 x 820 and 1440 x 900, all 8 alliances and the available teams show together
-      with no sideways scrolling, with 1-digit and 5-digit team numbers
-- [ ] A whole selection can be recorded in the right order, with a skip, a decline, a picked captain and
-      a correction
-- [ ] Reloading in the middle of round 2 brings back everything, including **Undo**
-- [ ] The page works with the network off
-- [ ] Lists sent by QR and by JSON arrive with their order, roles, notes and marks, never replace a list,
-      and aren't added twice
-- [ ] Scouting data, pit reports, profiles and schedules still upload as before
-- [ ] Match Strategy shows a pick that was corrected after round 1
-- [ ] Lists can be reordered with only a keyboard
-- [ ] A season with other stats needs no change to the screens
+- [x] At 375 x 812, 1180 x 820 and 1440 x 900, all 8 alliances and the available teams show together
+      with no sideways scrolling, with 1-digit and 5-digit team numbers (browser)
+- [x] A whole selection can be recorded in the right order, with a skip, a decline, a picked captain and
+      a correction (browser, and `allianceSelection.test.ts`)
+- [x] Reloading in the middle of round 2 brings back everything, including **Undo** (browser, and
+      `usePickLists.test.ts`)
+- [x] The page works with the network off (browser). The built app was also opened by hand with no
+      network at all
+- [x] Lists sent by QR and by JSON arrive with their order, roles, notes and marks, never replace a list,
+      and aren't added twice (browser, `pickListTransferFlow.test.tsx` and `pickListTransfer.test.ts`)
+- [x] Scouting data, pit reports, profiles and schedules still upload as before
+      (`JSONUploader.test.tsx`)
+- [x] Match Strategy shows a pick that was corrected after round 1 (`MatchStrategyPage.test.tsx`)
+- [x] Lists can be reordered with only a keyboard (browser, and `PickListPage.test.tsx`)
+- [x] A season with other stats needs no change to the screens (`pickListOtherSeason.test.tsx`)
 
 Checked by people, which tests can't replace:
 

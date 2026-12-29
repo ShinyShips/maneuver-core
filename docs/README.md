@@ -42,7 +42,7 @@
 | [STRATEGY_OVERVIEW.md](STRATEGY_OVERVIEW.md) | Strategy table configuration and usage               |
 | [MATCH_STRATEGY.md](MATCH_STRATEGY.md)       | Match-specific strategy workflow                     |
 | [MATCH_VALIDATION.md](MATCH_VALIDATION.md)   | TBA comparison flow and validation responsibilities  |
-| [PICK_LISTS.md](PICK_LISTS.md)               | Pick list behavior and sorting hooks                 |
+| [PICK_LISTS.md](PICK_LISTS.md)               | Pick lists, alliance selection, and season setup     |
 | [PIT_ASSIGNMENTS.md](PIT_ASSIGNMENTS.md)     | Pit assignment workflow                              |
 | [PIT_SCOUTING.md](PIT_SCOUTING.md)           | Pit scouting shell plus game-owned questions         |
 | [SCOUT_MANAGEMENT.md](SCOUT_MANAGEMENT.md)   | Scout profiles, dashboards, and leaderboards         |
