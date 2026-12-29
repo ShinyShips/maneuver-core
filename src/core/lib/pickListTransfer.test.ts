@@ -72,7 +72,7 @@ describe('sending', () => {
 
 describe('receiving', () => {
   it('fills an empty device, main list and all', () => {
-    expect(receivePickLists(payload)).toBe(`Added Primary Pick List, Defense for ${EVENT}.`);
+    expect(receivePickLists(payload)).toMatch(`Added Primary Pick List, Defense for ${EVENT}.`);
     expect(summary()).toEqual([
       ['Primary Pick List', [1, 2, 3]],
       ['Defense', [4, 5]],
@@ -97,6 +97,7 @@ describe('receiving', () => {
 
   it('adds nothing twice, but keeps a newer version as well', () => {
     save({ lists: [main([3, 2])] });
+    localStorage.setItem('eventKey', EVENT);
     receivePickLists(payload);
     const before = JSON.stringify(loadPickLists(EVENT));
     expect(receivePickLists(payload)).toBe(`You already have these pick lists for ${EVENT}.`);
@@ -126,10 +127,19 @@ describe('receiving', () => {
     });
   });
 
-  it('says so if the lists are for another event', () => {
+  it('selects the event of the lists, even if they were here already', () => {
+    const changed = 'Your event was changed to match.';
     localStorage.setItem('eventKey', '2027other');
-    expect(receivePickLists(payload)).toMatch(/That isn’t your selected event/);
-    expect(localStorage.getItem('eventKey')).toBe('2027other');
+    expect(receivePickLists(payload)).toBe(
+      `Added Primary Pick List, Defense for ${EVENT}. ${changed}`
+    );
+    expect(localStorage.getItem('eventKey')).toBe(EVENT);
+
+    localStorage.setItem('eventKey', '2027other');
+    expect(receivePickLists(payload)).toBe(
+      `You already have these pick lists for ${EVENT}. ${changed}`
+    );
+    expect(localStorage.getItem('eventKey')).toBe(EVENT);
     expect(pickListEvents()).toEqual([EVENT]);
   });
 

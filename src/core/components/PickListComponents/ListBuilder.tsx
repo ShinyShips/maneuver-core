@@ -12,6 +12,7 @@ import { renderTeamPanel } from '@/core/components/PickListComponents/renderTeam
 import type { PanelAction } from '@/core/components/PickListComponents/TeamPanels';
 import { TeamsColumn } from '@/core/components/PickListComponents/TeamsColumn';
 import { Button } from '@/core/components/ui/button';
+import { GenericSelector } from '@/core/components/ui/generic-selector';
 import { usePanels } from '@/core/hooks/usePanels';
 import type { usePickLists } from '@/core/hooks/usePickLists';
 import { useTeamInfo } from '@/core/hooks/useTeamInfo';
@@ -207,9 +208,6 @@ export function ListBuilder(props: ListBuilderProps) {
               onFilters={setFilters}
               hidesTaken={hidesTaken}
               onHidesTaken={setHidesTaken}
-              eventKey={eventKey}
-              eventKeys={eventKeys}
-              onEvent={props.onEvent}
             />
           </PanelFrame>
         );
@@ -338,6 +336,21 @@ export function ListBuilder(props: ListBuilderProps) {
 
   return (
     <div ref={pageRef} className="flex min-h-0 flex-1 flex-col gap-3 cramped:gap-2">
+      {eventKeys.length > 1 && (
+        <div className="flex shrink-0 items-center gap-2 pl-1.5">
+          <label htmlFor="pick-list-event" className="text-sm text-muted-foreground">
+            Event
+          </label>
+          <GenericSelector
+            id="pick-list-event"
+            label="Event"
+            className="min-h-11 max-w-60 font-semibold"
+            value={eventKey}
+            availableOptions={eventKeys}
+            onValueChange={props.onEvent}
+          />
+        </div>
+      )}
       {isDocked ? (
         // A panel takes the place of what this tab isn't about.
         <div className="grid min-h-0 flex-1 grid-cols-2 gap-6">

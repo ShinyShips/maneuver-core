@@ -97,7 +97,8 @@ it('opens its own QR code, and arrives on another device that chose nothing', as
   }
   sender.unmount();
 
-  const receiver = await open('/qr-transfer');
+  // It has another event selected.
+  const receiver = await open('/qr-transfer', { eventKey: '2027other', myTeamNumber: '2' });
   expect(lists()).toEqual([['Primary Pick List', []]]);
   await user.click(await button('Scan'));
   await screen.findByTestId('camera');
@@ -105,8 +106,10 @@ it('opens its own QR code, and arrives on another device that chose nothing', as
     if (!screen.queryByTestId('camera')) break;
     await act(() => qr.onScan!([{ rawValue }]));
   }
-  expect(await screen.findByText('Received')).toBeInTheDocument();
-  expect(screen.getByText('2 lists, 1 note')).toBeInTheDocument();
+  // They show right away, without choosing the event first.
+  expect(await button('Move team 1000, 1st of 2')).toBeInTheDocument();
+  expect(await button(/^Defense/)).toBeInTheDocument();
+  expect(receiver.router.state.location.pathname).toBe('/pick-list');
   expect(lists()).toEqual([
     ['Primary Pick List', [1000, 2001]],
     ['Defense', [3006]],
@@ -142,7 +145,7 @@ it('goes through a file, is only ever added, and can be undone', async () => {
     ])
   );
 
-  await act(() => receiver.router.navigate('/pick-list'));
+  await waitFor(() => expect(receiver.router.state.location.pathname).toBe('/pick-list'));
   await user.click(await button(/^Undo\s*received lists/));
   expect(lists()).toEqual([['Primary Pick List', [7]]]);
   expect(loadPickLists(EVENT).record.notes).toEqual({});

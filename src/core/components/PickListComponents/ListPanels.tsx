@@ -1,6 +1,5 @@
 import { Button } from '@/core/components/ui/button';
 import { Checkbox } from '@/core/components/ui/checkbox';
-import { GenericSelector } from '@/core/components/ui/generic-selector';
 import { Input } from '@/core/components/ui/input';
 import { findStat } from '@/core/lib/pickListStats';
 import { groupOf, toggleFilter } from '@/core/lib/teamFilters';
@@ -37,11 +36,8 @@ export function SortPanel(props: {
   onFilters: (filters: string[]) => void;
   hidesTaken: boolean;
   onHidesTaken: (hides: boolean) => void;
-  eventKey: string;
-  eventKeys: string[];
-  onEvent: (eventKey: string) => void;
 }) {
-  const { sortBy, filters, hidesTaken, eventKey, eventKeys } = props;
+  const { sortBy, filters, hidesTaken } = props;
   const groups = [...new Set(filterOptions.map(groupOf))];
   return (
     <>
@@ -68,21 +64,6 @@ export function SortPanel(props: {
             ))}
         </div>
       ))}
-      {eventKeys.length > 1 && (
-        <div className="grid gap-1.5">
-          <label htmlFor="pick-list-event" className={HEADING}>
-            Event
-          </label>
-          <GenericSelector
-            id="pick-list-event"
-            label="Event"
-            className="min-h-11"
-            value={eventKey}
-            availableOptions={eventKeys}
-            onValueChange={props.onEvent}
-          />
-        </div>
-      )}
       <h3 className={HEADING}>Sort by</h3>
       <div role="group" aria-label="Sort by" className="grid grid-cols-2 gap-2">
         {sortOptions.map(({ value, label }) => (

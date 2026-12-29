@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Button } from "@/core/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/core/components/ui/card";
 import { Separator } from "@/core/components/ui/separator";
@@ -33,6 +34,7 @@ type JSONUploaderProps = {
 };
 
 const JSONUploader: React.FC<JSONUploaderProps> = ({ onBack }) => {
+  const navigate = useNavigate();
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [detectedDataType, setDetectedDataType] = useState<ReturnType<typeof detectDataType>>(null);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -138,6 +140,8 @@ const JSONUploader: React.FC<JSONUploaderProps> = ({ onBack }) => {
         await handleMatchScheduleUpload(jsonData, mode);
       } else if (detectedDataType === 'pickLists' && isPickListsPayload(jsonData)) {
         toast.success(receivePickLists(jsonData));
+        navigate('/pick-list?tab=lists');
+        return;
       }
 
       setSelectedFile(null);

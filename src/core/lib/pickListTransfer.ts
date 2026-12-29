@@ -1,4 +1,5 @@
 import { count } from '@/core/lib/allianceBoard';
+import { adoptEvent } from '@/core/lib/matchScheduleStorage';
 import {
   addToHistory,
   isMainList,
@@ -139,22 +140,24 @@ export function mergePickLists(
   return { record: isChanged ? { ...record, lists, notes, doNotPick } : record, added };
 }
 
-/** Saves what was received, with one Undo on Pick Lists. Throws if the storage is full. */
+/**
+ * Saves what was received, with one Undo on Pick Lists, and selects its event so that it shows.
+ * Returns what to tell the user. Throws if the storage is full.
+ */
 export function receivePickLists(payload: PickListsPayload): string {
   const eventKey = payload.eventKey.trim();
   const saved = loadPickLists(eventKey);
   const { record, added } = mergePickLists(saved.record, payload);
-  if (record === saved.record) return `You already have these pick lists for ${eventKey}.`;
-  savePickLists(eventKey, {
-    record,
-    history: addToHistory(saved.history, 'received lists', saved.record, record),
-  });
-
-  const selected = (localStorage.getItem('eventKey') ?? '').trim();
-  if (!selected) localStorage.setItem('eventKey', eventKey);
-  const isElsewhere = selected !== '' && selected.toLowerCase() !== eventKey.toLowerCase();
+  const isNew = record !== saved.record;
+  if (isNew) {
+    savePickLists(eventKey, {
+      record,
+      history: addToHistory(saved.history, 'received lists', saved.record, record),
+    });
+  }
   const what = added.length > 0 ? added.join(', ') : 'notes and Do not pick marks';
-  return `Added ${what} for ${eventKey}.${
-    isElsewhere ? ' That isn’t your selected event. Choose it under Sort on Pick Lists.' : ''
-  }`;
+  const message = isNew
+    ? `Added ${what} for ${eventKey}.`
+    : `You already have these pick lists for ${eventKey}.`;
+  return adoptEvent(eventKey) ? `${message} Your event was changed to match.` : message;
 }

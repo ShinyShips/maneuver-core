@@ -137,6 +137,11 @@ has no space, so teams are chosen from the list instead.
 Left for later: choosing which needs show, "New since last night", likely captain labels, match video
 links, and pick lists in Remote Sync.
 
+A device that receives lists switches to their event and shows them, as a received schedule does. Trying
+it, lists for another event arrived out of sight and looked lost. Lists are saved by event so that last
+week's don't show up this week. Nobody needs to go back to older ones, so the event choice only shows
+when there is more than one.
+
 A list that is still empty is filled by a received one with the same name, so a device without lists
 gets the primary list as its primary list. **Swap with Primary Pick List** in List options lets a team
 use a received list instead of its own.

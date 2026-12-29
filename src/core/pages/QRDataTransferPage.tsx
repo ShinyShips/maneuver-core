@@ -61,7 +61,7 @@ type DataType = 'scouting' | 'match' | 'scout' | 'combined' | 'pit-scouting' | '
 /** Pages that link here with their event, which opens that event's QR code. */
 const LINKED_FROM: Partial<Record<DataType, string>> = {
     'pit-assignments': '/pit-assignments',
-    'pick-lists': '/pick-list'
+    'pick-lists': '/pick-list?tab=lists'
 };
 
 interface DataTypeConfig extends ReceivableData {
@@ -365,7 +365,10 @@ const QRDataTransferPage = () => {
         'pick-lists': {
             loadData: async () => createPickListsPayload(pickListEventKey),
             saveData: (data: unknown) => {
-                if (isPickListsPayload(data)) toast.success(receivePickLists(data));
+                if (!isPickListsPayload(data)) return;
+                toast.success(receivePickLists(data));
+                // Show them, instead of a screen that says they arrived.
+                navigate('/pick-list?tab=lists');
             },
             validateData: isPickListsPayload,
             getDataSummary: (data: unknown) => (isPickListsPayload(data) ? describePayload(data) : ''),
@@ -376,7 +379,7 @@ const QRDataTransferPage = () => {
             noDataMessage: pickListEventKey
                 ? `No pick lists found for ${pickListEventKey}. Create them on the Pick Lists page first!`
                 : 'Select an event first.',
-            completionMessage: 'Your own lists were not changed. Undo on Pick Lists takes these back out.',
+            completionMessage: 'Pick lists received!',
             packetType: 'pick-lists_fountain_packet'
         },
         'match': {

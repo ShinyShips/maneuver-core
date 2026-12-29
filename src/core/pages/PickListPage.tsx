@@ -7,6 +7,7 @@ import { loadSchedule } from '@/core/lib/matchScheduleStorage';
 import { getStoredEventTeams } from '@/core/lib/tba';
 import { MAIN_LIST_ID, pickListEvents } from '@/core/lib/pickListStorage';
 import { useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 
 const TABS = { teams: 'Available Teams', alliances: 'Alliances', lists: 'Pick Lists' } as const;
 type Tab = keyof typeof TABS;
@@ -16,7 +17,8 @@ const currentEvent = () => (localStorage.getItem('eventKey') ?? '').trim();
 
 /** Ranks the teams at an event, and then follows alliance selection. */
 const PickListPage = () => {
-  const [tab, setTab] = useState<Tab>('teams');
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState<Tab>(searchParams.get('tab') === 'lists' ? 'lists' : 'teams');
   const [chosenEvent, setChosenEvent] = useState<string | null>(null);
   const [listId, setListId] = useState(MAIN_LIST_ID);
   const { teamStats } = useAllTeamStats();

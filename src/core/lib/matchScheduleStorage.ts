@@ -60,16 +60,21 @@ function addToEventsList(eventKey: string): void {
   }
 }
 
+/** Selects the event of something that was just received. Returns whether that was a change. */
+export function adoptEvent(eventKey: string): boolean {
+  const event = eventKey.trim();
+  const isChange = !isSameEvent(localStorage.getItem('eventKey') ?? '', event);
+  if (isChange) localStorage.setItem('eventKey', event);
+  setCurrentEvent(event);
+  addToEventsList(event);
+  return isChange;
+}
+
 /** Saves a schedule that was just loaded or received, and selects its event. */
 export function adoptSchedule(
   matches: unknown,
   eventKey: string
 ): { schedule: MatchScheduleTransferEntry[]; changedEvent: boolean } {
-  const event = eventKey.trim();
-  const changedEvent = !isSameEvent(localStorage.getItem('eventKey') ?? '', event);
-  const schedule = saveSchedule(matches, event);
-  if (changedEvent) localStorage.setItem('eventKey', event);
-  setCurrentEvent(event);
-  addToEventsList(event);
-  return { schedule, changedEvent };
+  const schedule = saveSchedule(matches, eventKey);
+  return { schedule, changedEvent: adoptEvent(eventKey) };
 }
