@@ -1,0 +1,94 @@
+# Pick Lists: decisions since the design handoff
+
+The handoff from the design session is the starting point. Where this file differs from it, this file
+wins. The steps to build it are in [PICK_LISTS_PLAN.md](PICK_LISTS_PLAN.md).
+
+## Settled
+
+### Skipped alliances
+
+An alliance that runs out of time is skipped and picks later in the round (rule T605 in the 2026
+manual). This very rarely happens, so it gets no button of its own.
+
+- Tapping the open spot of an alliance later in the current round means that alliance is choosing
+  now. After its pick, the turn carries on from there.
+- The skipped alliance keeps its open spot. Tapping that spot lets it pick when it is ready, and the
+  turn then goes back to whoever was next.
+- At the end of the round, the turn returns to any alliance that still has an open spot.
+- Undo reverses each step.
+
+In the mockup, the turn stays on the skipped alliance, so the next one-tap pick goes to the wrong one.
+
+### Which alliance is "You"
+
+The team is usually a high captain or a first pick, so "You" can't be fixed to one alliance.
+
+- The app asks for the team's number once and remembers it on that device.
+- "You" marks the alliance the team is in, and moves if captains move up.
+- Until the team is in an alliance, it doesn't show and there is no countdown. Tapping teams works as
+  usual.
+- A team that was picked gets the same countdown, amber bar and "Pick 3010" button as a captain,
+  because the next pick becomes an alliance discussion. The wording stays "Your turn" for both.
+
+### Captains are set as selection happens
+
+Last season the list holder filled in each captain by hand during selection. That stays. The page
+doesn't need rankings, so it works the same with no connection.
+
+- When an alliance's turn comes in round 1 and it has no captain, the first tap sets the captain and
+  the next tap sets its pick.
+- Captains can also be filled in ahead of time by tapping their spots. If one of them is then picked,
+  the captains below move up and the last spot is left open.
+- There is no "Fill in top 8", and the app never works out who the next captain is.
+
+### Correcting a wrong pick
+
+- Tap the spot, then the right team. If that team was in another spot, it leaves that one, so a team
+  is never in two alliances. In the mockup it can be.
+- Correcting a pick to a declined team clears the mark.
+- One Undo reverses a correction.
+
+### Teams that aren't playing
+
+Some teams pull out of the playoffs, for example because they don't compete on a Saturday. They get no
+mark of their own. **Do not pick** already moves a team to the bottom and keeps it from being
+suggested, and a note can say why.
+
+### Team filters
+
+Each season's filters stay as they are, inside **Sort**. The mockup left them out.
+
+### Picking for the whole playoffs
+
+A pick should help win the whole playoffs, not only the first match. So nothing on the page centers on
+the first opponent.
+
+- No "Vs you" mark, and no comparison with the first opponent.
+
+### Looking up defense
+
+Who to defend is a judgment for the people on the field. The best scorer may be impossible to block, so
+the right target might be the lowest scorer or the other alliance's own defender.
+
+- The app never chooses a target, and never boils defense down to one score.
+- Looking up a defender lists each team it has defended and how each time went, such as "3011: 2 times,
+  very effective" and "4006: once, not effective". This replaces the "Defended 3011" row.
+- "Who has defended this team?" works for any team in any alliance, whatever its role.
+- With a defense need, the available teams follow the team's own defense list, not a calculated order.
+
+### What the first version includes
+
+- Teams and all 8 alliances on one screen
+- One tap to add a team, with Undo and Declined
+- Whose turn it is, with the user's turn highlighted
+- Automatic saving, which Match Strategy also reads
+- The main list and role lists, with notes and Do not pick
+- Comparing two teams side by side while building
+- Looking up teams, including who has defended a team
+- Sending pick lists by QR code and JSON file
+
+Left for later: choosing which needs show, "New since last night", likely captain labels, match video
+links, and pick lists in Remote Sync.
+
+QR and JSON transfer replace the page's own import and export buttons. Received lists are added beside
+existing ones and never replace them.
