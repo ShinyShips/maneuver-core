@@ -71,10 +71,6 @@ export const EventSwitchConfirmDialog: React.FC<EventSwitchConfirmDialogProps> =
                 </AlertDescription>
               </Alert>
             )}
-
-            <div className="text-sm text-muted-foreground">
-              <strong>Recommendation:</strong> Consider clearing stored data for "{currentEvent}" before switching to avoid data mixing.
-            </div>
             </div>
           </DialogDescription>
         </DialogHeader>
