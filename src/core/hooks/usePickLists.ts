@@ -1,4 +1,5 @@
 import {
+  addToHistory,
   loadPickLists,
   pickListKey,
   savePickLists,
@@ -7,19 +8,11 @@ import {
 } from '@/core/lib/pickListStorage';
 import { useEffect, useRef, useState } from 'react';
 
-const MAX_UNDO = 20;
-
 interface EventPickLists extends SavedPickLists {
   eventKey: string;
 }
 
 const load = (eventKey: string): EventPickLists => ({ eventKey, ...loadPickLists(eventKey) });
-
-/** The parts of the record that differ, as they were before. */
-const changedParts = (before: PickListRecord, after: PickListRecord): Partial<PickListRecord> =>
-  Object.fromEntries(
-    Object.entries(before).filter(([part, value]) => after[part as keyof PickListRecord] !== value)
-  );
 
 /** Holds one event's pick lists and alliances, saves every change on the device, and undoes them. */
 export function usePickLists(eventKey: string) {
@@ -65,21 +58,28 @@ export function usePickLists(eventKey: string) {
     change: (label: string, update: (record: PickListRecord) => PickListRecord) =>
       setState(current => {
         const record = update(current.record);
-        const before = changedParts(current.record, record);
-        if (Object.keys(before).length === 0) return current;
-        return {
-          ...current,
-          record,
-          history: [...current.history, { label, before }].slice(-MAX_UNDO),
-        };
+        const history = addToHistory(current.history, label, current.record, record);
+        return history === current.history ? current : { ...current, record, history };
       }),
     /** Undo skips notes, because they are saved with every letter. */
     setNote: (team: number, note: string) =>
       setState(current => {
-        const notes = { ...current.record.notes };
-        if (note.trim()) notes[team] = note;
-        else delete notes[team];
-        return { ...current, record: { ...current.record, notes } };
+        const write = (before: PickListRecord['notes']) => {
+          const notes = { ...before };
+          if (note.trim()) notes[team] = note;
+          else delete notes[team];
+          return notes;
+        };
+        return {
+          ...current,
+          record: { ...current.record, notes: write(current.record.notes) },
+          // Taking back received notes must not take back what was written since.
+          history: current.history.map(change =>
+            change.before.notes
+              ? { ...change, before: { ...change.before, notes: write(change.before.notes) } }
+              : change
+          ),
+        };
       }),
     /** Null if there is nothing to undo. */
     undoLabel: state.history.at(-1)?.label ?? null,

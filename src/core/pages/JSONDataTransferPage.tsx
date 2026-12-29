@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/core/components/ui/button';
 import JSONUploader from '@/core/components/data-transfer/JSONUploader';
 import {
@@ -25,6 +26,7 @@ import {
 } from '@/core/components/ui/select';
 import { createMatchSchedulePayload } from '@/core/lib/matchScheduleTransfer';
 import { loadSchedule } from '@/core/lib/matchScheduleStorage';
+import { createPickListsPayload } from '@/core/lib/pickListTransfer';
 import { useQueuedMatchCount } from '@/core/hooks/useRemoteSyncQueueHealth';
 import { downloadTextFile } from '@/core/lib/downloadUtils';
 import { Loader2 } from 'lucide-react';
@@ -56,11 +58,25 @@ const waitForUiPaint = async (): Promise<void> => {
   });
 };
 
+type ExportType =
+  | 'scouting'
+  | 'scoutProfiles'
+  | 'pitScouting'
+  | 'pitScoutingImagesOnly'
+  | 'matchSchedule'
+  | 'pickLists';
+
+const TYPES_WITHOUT_CSV: ExportType[] = ['pitScoutingImagesOnly', 'pickLists'];
+
 const JSONDataTransferPage = () => {
   const [mode, setMode] = useState<'select' | 'upload'>('select');
-  const [dataType, setDataType] = useState<
-    'scouting' | 'scoutProfiles' | 'pitScouting' | 'pitScoutingImagesOnly' | 'matchSchedule'
-  >('scouting');
+  const [searchParams] = useSearchParams();
+  // The Pick Lists page links here with its event.
+  const linkedPickListEvent =
+    searchParams.get('type') === 'pick-lists' ? searchParams.get('event') : null;
+  const [dataType, setDataType] = useState<ExportType>(
+    linkedPickListEvent ? 'pickLists' : 'scouting'
+  );
   const [activeDownload, setActiveDownload] = useState<'json' | 'csv' | null>(null);
   const remoteConnection = loadRemoteSyncConnection();
   const queuedMatchCount = useQueuedMatchCount();
@@ -422,6 +438,19 @@ const JSONDataTransferPage = () => {
           filename = `ManeuverMatchSchedule-${new Date().toLocaleTimeString()}.json`;
           break;
         }
+        case 'pickLists': {
+          const eventKey = linkedPickListEvent ?? localStorage.getItem('eventKey') ?? '';
+          const payload = createPickListsPayload(eventKey);
+
+          if (!payload) {
+            alert(eventKey ? `No pick lists found for ${eventKey}.` : 'Select an event first.');
+            return;
+          }
+
+          dataToExport = payload;
+          filename = `ManeuverPickLists-${payload.eventKey}-${new Date().toLocaleTimeString()}.json`;
+          break;
+        }
         case 'scoutProfiles': {
           const scoutsData = await gameDB.scouts.toArray();
           const predictionsData = await gameDB.predictions.toArray();
@@ -496,17 +525,7 @@ const JSONDataTransferPage = () => {
         <div className="flex flex-col gap-4 w-full">
           <div className="flex flex-col gap-2">
             <label className="text-sm font-medium">Data Type to Export:</label>
-            <Select
-              value={dataType}
-              onValueChange={(
-                value:
-                  | 'scouting'
-                  | 'scoutProfiles'
-                  | 'pitScouting'
-                  | 'pitScoutingImagesOnly'
-                  | 'matchSchedule'
-              ) => setDataType(value)}
-            >
+            <Select value={dataType} onValueChange={(value: ExportType) => setDataType(value)}>
               <SelectTrigger className="w-full">
                 <SelectValue placeholder="Select data type" />
               </SelectTrigger>
@@ -516,6 +535,7 @@ const JSONDataTransferPage = () => {
                 <SelectItem value="pitScouting">Pit Scouting Data</SelectItem>
                 <SelectItem value="pitScoutingImagesOnly">Pit Scouting Images Only</SelectItem>
                 <SelectItem value="matchSchedule">Match Schedule</SelectItem>
+                <SelectItem value="pickLists">Pick Lists</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -562,7 +582,9 @@ const JSONDataTransferPage = () => {
                       ? 'Pit Scouting Images'
                       : dataType === 'matchSchedule'
                         ? 'Match Schedule'
-                        : 'Scout Profiles'
+                        : dataType === 'pickLists'
+                          ? 'Pick Lists'
+                          : 'Scout Profiles'
               } as JSON`
             )}
           </Button>
@@ -577,7 +599,7 @@ const JSONDataTransferPage = () => {
             <Button
               onClick={handleDownloadCSV}
               variant="secondary"
-              disabled={dataType === 'pitScoutingImagesOnly' || activeDownload !== null}
+              disabled={TYPES_WITHOUT_CSV.includes(dataType) || activeDownload !== null}
               className="w-full h-16 text-xl"
             >
               {activeDownload === 'csv' ? (
@@ -587,6 +609,8 @@ const JSONDataTransferPage = () => {
                 </span>
               ) : dataType === 'pitScoutingImagesOnly' ? (
                 'Images Cannot Be Downloaded as CSV'
+              ) : dataType === 'pickLists' ? (
+                'Pick Lists Have No CSV'
               ) : (
                 `Download ${dataType === 'scouting' ? SCOUTING_EXPORT_SCOPE_LABELS['device-local'].toLowerCase() : dataType === 'pitScouting' ? 'Pit Scouting Data' : dataType === 'matchSchedule' ? 'Match Schedule' : 'Scout Profiles'} as CSV`
               )}
@@ -635,6 +659,10 @@ const JSONDataTransferPage = () => {
             data first)
           </p>
           <p>• Match Schedule: Qualification match lineups loaded from TBA</p>
+          <p>
+            • Pick Lists: Every list, note and Do not pick mark for the event. Uploading them only
+            adds to your own
+          </p>
         </div>
       </div>
     </div>

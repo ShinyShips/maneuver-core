@@ -71,6 +71,23 @@ const withoutAnimations = document.createElement('style');
 withoutAnimations.textContent = '[data-vaul-drawer], [data-vaul-overlay] { animation-name: none; }';
 beforeEach(() => document.head.append(withoutAnimations));
 
+// jsdom leaves these out. Bottom sheets use the first two to follow a finger.
+HTMLElement.prototype.setPointerCapture ??= () => {};
+const getComputedStyle = window.getComputedStyle.bind(window);
+window.getComputedStyle = (...args) => {
+  const style = getComputedStyle(...args);
+  style.transform ||= 'none';
+  return style;
+};
+File.prototype.text ??= function (this: File) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error('The file could not be read'));
+    reader.readAsText(this);
+  });
+};
+
 class ResizeObserverMock {
   observe() {}
   unobserve() {}

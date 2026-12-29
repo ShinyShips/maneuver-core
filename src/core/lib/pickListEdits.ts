@@ -35,6 +35,17 @@ export const neighborOf = (teams: number[], team: number): number | undefined =>
 export const reorderList = (lists: Lists, id: string, teams: number[]): Lists =>
   editList(lists, id, () => teams);
 
+/** Trades places with the main list, such as when a better one was received. */
+export function swapWithMain(lists: Lists, id: string): Lists {
+  const main = lists.find(isMainList);
+  const other = lists.find(list => list.id === id);
+  if (!main || !other) return lists;
+  return lists.map(list => {
+    if (list === main) return { ...list, teams: other.teams };
+    return list === other ? { ...list, teams: main.teams } : list;
+  });
+}
+
 /** Two lists with one name couldn't be told apart. */
 export const isNameTaken = (lists: Lists, name: string, exceptId?: string): boolean =>
   lists.some(list => list.id !== exceptId && list.name.toLowerCase() === name.trim().toLowerCase());

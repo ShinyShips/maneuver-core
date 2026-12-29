@@ -137,5 +137,9 @@ has no space, so teams are chosen from the list instead.
 Left for later: choosing which needs show, "New since last night", likely captain labels, match video
 links, and pick lists in Remote Sync.
 
+A list that is still empty is filled by a received one with the same name, so a device without lists
+gets the primary list as its primary list. **Swap with Primary Pick List** in List options lets a team
+use a received list instead of its own.
+
 QR and JSON transfer replace the page's own import and export buttons. Received lists are added beside
 existing ones and never replace them.

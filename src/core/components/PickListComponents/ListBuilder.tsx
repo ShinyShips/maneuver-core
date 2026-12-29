@@ -25,6 +25,7 @@ import {
   isNameTaken,
   moveAbove,
   reorderList,
+  swapWithMain,
   takeOffList,
 } from '@/core/lib/pickListEdits';
 import { pickListStats } from '@/core/lib/pickListStats';
@@ -33,6 +34,7 @@ import { passesFilters } from '@/core/lib/teamFilters';
 import { DEFAULT_SORT, isSort, sortTeams, type EventTeam } from '@/core/lib/teamSort';
 import { Search } from 'lucide-react';
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 
 const SORT_KEY = 'pickListSort';
 
@@ -57,6 +59,7 @@ export function ListBuilder(props: ListBuilderProps) {
   const { lists, selection, doNotPick } = record;
   const list = lists.find(({ id }) => id === props.listId) ?? lists[0]!;
 
+  const navigate = useNavigate();
   const [myTeam] = useState(() => loadMyTeam() ?? null);
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState(() => {
@@ -231,6 +234,14 @@ export function ListBuilder(props: ListBuilderProps) {
                 )
               }
               onNew={() => show({ kind: 'newList', back: shown })}
+              onSwap={() => {
+                changeLists(`swapped ${list.name}`, current => swapWithMain(current, list.id));
+                setPanel(null);
+              }}
+              onShare={as => {
+                const params = new URLSearchParams({ type: 'pick-lists', event: eventKey });
+                navigate(`/${as === 'qr' ? 'qr' : 'json'}-transfer?${params}`);
+              }}
               onEmpty={() => {
                 changeLists(`emptied ${list.name}`, current => reorderList(current, list.id, []));
                 setPanel(null);

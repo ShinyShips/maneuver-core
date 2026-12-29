@@ -1,10 +1,14 @@
 import { isMatchSchedulePayload } from "@/core/lib/matchScheduleTransfer";
+import { isPickListsPayload } from "@/core/lib/pickListTransfer";
 
 // Function to detect data type from JSON content
-export const detectDataType = (jsonData: unknown): 'scouting' | 'scoutProfiles' | 'pitScouting' | 'pitScoutingImagesOnly' | 'matchSchedule' | null => {
+export const detectDataType = (jsonData: unknown): 'scouting' | 'scoutProfiles' | 'pitScouting' | 'pitScoutingImagesOnly' | 'matchSchedule' | 'pickLists' | null => {
   if (!jsonData || typeof jsonData !== 'object') return null;
 
   const data = jsonData as Record<string, unknown>;
+
+  // First, because a pick list file must never be taken for anything else.
+  if (data.type === 'pick-lists') return isPickListsPayload(jsonData) ? 'pickLists' : null;
 
   // Check for scout profiles format
   if ('scouts' in data && 'predictions' in data) {

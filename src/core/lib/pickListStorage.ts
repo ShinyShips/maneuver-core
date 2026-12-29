@@ -44,7 +44,34 @@ const createRecord = (): PickListRecord => ({
   backups: [],
 });
 
-export const pickListKey = (eventKey: string) => `pickList_${eventKey.trim().toLowerCase()}`;
+const KEY_PREFIX = 'pickList_';
+export const pickListKey = (eventKey: string) => `${KEY_PREFIX}${eventKey.trim().toLowerCase()}`;
+
+/** The events with something saved, such as lists from another device. */
+export const pickListEvents = (): string[] =>
+  Object.keys(localStorage)
+    .filter(key => key.startsWith(KEY_PREFIX))
+    .map(key => key.slice(KEY_PREFIX.length));
+
+const MAX_UNDO = 20;
+
+/** The parts of the record that differ, as they were before. */
+const changedParts = (before: PickListRecord, after: PickListRecord): Partial<PickListRecord> =>
+  Object.fromEntries(
+    Object.entries(before).filter(([part, value]) => after[part as keyof PickListRecord] !== value)
+  );
+
+/** Remembers a change for Undo. The history is the same one if nothing changed. */
+export function addToHistory(
+  history: PickListChange[],
+  label: string,
+  before: PickListRecord,
+  after: PickListRecord
+): PickListChange[] {
+  const changed = changedParts(before, after);
+  if (Object.keys(changed).length === 0) return history;
+  return [...history, { label, before: changed }].slice(-MAX_UNDO);
+}
 
 export function loadPickLists(eventKey: string): SavedPickLists {
   const empty = createRecord();

@@ -7,6 +7,7 @@ import {
   moveAbove,
   moveTo,
   neighborOf,
+  swapWithMain,
   takeOffList,
 } from './pickListEdits';
 
@@ -43,6 +44,15 @@ it('compares with the team above first', () => {
   expect(neighborOf(teams, 1)).toBe(2);
   expect(neighborOf([1], 1)).toBeUndefined();
   expect(neighborOf(teams, 9)).toBeUndefined();
+});
+
+it('swaps a list with the main one', () => {
+  const swapped = swapWithMain(lists, 'd');
+  expect(swapped.map(({ name, teams: ranked }) => [name, ranked])).toEqual([
+    ['Primary Pick List', [4, 1]],
+    ['Defense', [1, 2, 3]],
+  ]);
+  expect(swapWithMain(lists, 'main')).toEqual(lists);
 });
 
 it('keeps the main list, and list names apart', () => {

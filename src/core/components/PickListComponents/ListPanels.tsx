@@ -5,6 +5,7 @@ import { Input } from '@/core/components/ui/input';
 import { findStat } from '@/core/lib/pickListStats';
 import { groupOf, toggleFilter } from '@/core/lib/teamFilters';
 import { filterOptions, pickListConfig, sortOptions } from '@/game-template/pick-list-config';
+import { FileJson, QrCode } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 
 const TALL = 'h-12 text-base font-semibold';
@@ -195,6 +196,10 @@ export function ListOptionsPanel(props: {
   onRename: (name: string) => void;
   onRole: (role: string | null) => void;
   onNew: () => void;
+  /** Trades places with the main list. */
+  onSwap: () => void;
+  /** Sends every list for the event. */
+  onShare: (as: 'qr' | 'file') => void;
   onEmpty: () => void;
   onDelete: () => void;
 }) {
@@ -233,9 +238,23 @@ export function ListOptionsPanel(props: {
           <RolePicker role={props.role} onRole={props.onRole} />
         </>
       )}
+      {!isMain && (
+        <Button variant="secondary" className={TALL} onClick={props.onSwap}>
+          Swap with Primary Pick List
+        </Button>
+      )}
       <Button variant="secondary" className={TALL} onClick={props.onNew}>
         New list
       </Button>
+      <h3 className={HEADING}>Send every list, note and Do not pick mark to another device</h3>
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="secondary" className={TALL} onClick={() => props.onShare('qr')}>
+          <QrCode aria-hidden /> Share by QR
+        </Button>
+        <Button variant="secondary" className={TALL} onClick={() => props.onShare('file')}>
+          <FileJson aria-hidden /> Share as file
+        </Button>
+      </div>
       <Button
         variant="ghost"
         className={`${TALL} text-destructive`}

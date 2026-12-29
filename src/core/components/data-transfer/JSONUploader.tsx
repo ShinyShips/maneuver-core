@@ -12,11 +12,21 @@ import { handleScoutProfilesUpload } from "@/core/lib/uploadHandlers/scoutProfil
 import { handlePitScoutingUpload } from "@/core/lib/uploadHandlers/pitScoutingUploadHandler";
 import { handlePitScoutingImagesUpload } from "@/core/lib/uploadHandlers/pitScoutingImagesUploadHandler";
 import { handleMatchScheduleUpload } from "@/core/lib/uploadHandlers/matchScheduleUploadHandler";
+import { isPickListsPayload, receivePickLists } from "@/core/lib/pickListTransfer";
 import ConflictResolutionDialog from "./ConflictResolutionDialog";
 import { BatchConflictDialog } from "./BatchConflictDialog";
 import type { ConflictInfo } from "@/core/lib/scoutingDataUtils";
 import type { ScoutingEntryBase } from "@/types/scouting-entry";
 import { useConflictResolution } from "@/core/hooks/useConflictResolution";
+
+const DATA_TYPE_NAMES: Record<NonNullable<ReturnType<typeof detectDataType>>, string> = {
+  scouting: 'Scouting Data',
+  scoutProfiles: 'Scout Profiles',
+  pitScouting: 'Pit Scouting Data',
+  pitScoutingImagesOnly: 'Pit Scouting Images Only',
+  matchSchedule: 'Match Schedule',
+  pickLists: 'Pick Lists'
+};
 
 type JSONUploaderProps = {
   onBack: () => void;
@@ -24,7 +34,7 @@ type JSONUploaderProps = {
 
 const JSONUploader: React.FC<JSONUploaderProps> = ({ onBack }) => {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [detectedDataType, setDetectedDataType] = useState<'scouting' | 'scoutProfiles' | 'pitScouting' | 'pitScoutingImagesOnly' | 'matchSchedule' | null>(null);
+  const [detectedDataType, setDetectedDataType] = useState<ReturnType<typeof detectDataType>>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   
   // Batch review state
@@ -72,15 +82,7 @@ const JSONUploader: React.FC<JSONUploaderProps> = ({ onBack }) => {
       setSelectedFile(file);
       setDetectedDataType(dataType);
       
-      const dataTypeNames = {
-        scouting: 'Scouting Data',
-        scoutProfiles: 'Scout Profiles',
-        pitScouting: 'Pit Scouting Data',
-        pitScoutingImagesOnly: 'Pit Scouting Images Only',
-        matchSchedule: 'Match Schedule'
-      };
-      
-      toast.info(`Selected: ${file.name} (${dataTypeNames[dataType]})`);
+      toast.info(`Selected: ${file.name} (${DATA_TYPE_NAMES[dataType]})`);
     } catch (error) {
       setIsProcessing(false);
       toast.error("Invalid JSON file");
@@ -134,6 +136,8 @@ const JSONUploader: React.FC<JSONUploaderProps> = ({ onBack }) => {
         await handlePitScoutingImagesUpload(jsonData);
       } else if (detectedDataType === 'matchSchedule') {
         await handleMatchScheduleUpload(jsonData, mode);
+      } else if (detectedDataType === 'pickLists' && isPickListsPayload(jsonData)) {
+        toast.success(receivePickLists(jsonData));
       }
 
       setSelectedFile(null);
@@ -213,7 +217,7 @@ const JSONUploader: React.FC<JSONUploaderProps> = ({ onBack }) => {
           <CardHeader>
             <CardTitle className="text-center">Upload JSON Data</CardTitle>
             <CardDescription className="text-center">
-              Upload JSON data files to import scouting data, scout profiles, or pit scouting data. The system will automatically detect the data type.
+              Upload JSON data files to import scouting data, scout profiles, pit scouting data, or pick lists. The system will automatically detect the data type.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -232,10 +236,10 @@ const JSONUploader: React.FC<JSONUploaderProps> = ({ onBack }) => {
                 if (input) input.click();
               }}
               variant="outline"
-              className="w-full min-h-16 text-xl whitespace-normal text-wrap py-3 px-4"
+              className="w-full h-auto min-h-16 text-xl whitespace-normal text-wrap wrap-anywhere py-3 px-4"
             >
               {selectedFile 
-                ? `Selected: ${selectedFile.name}${detectedDataType ? ` (${detectedDataType === 'scouting' ? 'Scouting Data' : detectedDataType === 'scoutProfiles' ? 'Scout Profiles' : detectedDataType === 'pitScouting' ? 'Pit Scouting Data' : detectedDataType === 'pitScoutingImagesOnly' ? 'Pit Scouting Images Only' : 'Match Schedule'})` : ''}`
+                ? `Selected: ${selectedFile.name}${detectedDataType ? ` (${DATA_TYPE_NAMES[detectedDataType]})` : ''}`
                 : "Select JSON Data File"
               }
             </Button>
@@ -257,6 +261,17 @@ const JSONUploader: React.FC<JSONUploaderProps> = ({ onBack }) => {
                     <div className="text-sm text-amber-600 bg-amber-50 p-3 rounded border">
                       <strong>Note:</strong> Images can only be added to teams that already have pit scouting entries. Import pit scouting text data first via QR codes or JSON, then add images.
                     </div>
+                  </div>
+                ) : detectedDataType === 'pickLists' ? (
+                  <div className="space-y-3">
+                    <Button
+                      onClick={() => handleUpload("append")}
+                      disabled={isProcessing}
+                      className="w-full h-16 text-xl"
+                    >
+                      Add Pick Lists
+                    </Button>
+                    <p>These are added beside your own lists, which don't change. Undo on Pick Lists takes them back out.</p>
                   </div>
                 ) : detectedDataType === 'matchSchedule' ? (
                   <div className="space-y-3">

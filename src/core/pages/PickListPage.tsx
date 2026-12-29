@@ -5,7 +5,7 @@ import { useAllTeamStats } from '@/core/hooks/useAllTeamStats';
 import { usePickLists } from '@/core/hooks/usePickLists';
 import { loadSchedule } from '@/core/lib/matchScheduleStorage';
 import { getStoredEventTeams } from '@/core/lib/tba';
-import { MAIN_LIST_ID } from '@/core/lib/pickListStorage';
+import { MAIN_LIST_ID, pickListEvents } from '@/core/lib/pickListStorage';
 import { useMemo, useState } from 'react';
 
 const TABS = { teams: 'Available Teams', alliances: 'Alliances', lists: 'Pick Lists' } as const;
@@ -21,13 +21,15 @@ const PickListPage = () => {
   const [listId, setListId] = useState(MAIN_LIST_ID);
   const { teamStats } = useAllTeamStats();
 
-  const eventKeys = useMemo(
-    () =>
-      [...new Set(teamStats.map(({ eventKey }) => eventKey).filter(Boolean))].sort((a, b) =>
-        a.localeCompare(b)
-      ),
-    [teamStats]
-  );
+  // Lists can arrive for an event that nobody has scouted here.
+  const eventKeys = useMemo(() => {
+    const byKey = new Map(
+      [...pickListEvents(), currentEvent(), ...teamStats.map(team => team.eventKey)]
+        .filter(Boolean)
+        .map(key => [normalize(key), key])
+    );
+    return [...byKey.values()].sort((a, b) => a.localeCompare(b));
+  }, [teamStats]);
   const wanted = chosenEvent ?? currentEvent();
   const eventKey =
     eventKeys.find(key => normalize(key) === normalize(wanted)) ?? (wanted || eventKeys[0] || '');

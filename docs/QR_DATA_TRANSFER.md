@@ -49,6 +49,7 @@ The QR Data Transfer page can send and receive:
 | Scouting Data | match scouting entries |
 | Pit Scouting Data | pit reports without photos |
 | Pit Assignments | one event's pit assignments, from the lead to scouts |
+| Pick Lists | one event's lists, notes and Do not pick marks, but not its alliances |
 | Match Schedule | the selected event's schedule. The other device switches to that event |
 | Scout Profiles | profiles, predictions and achievements |
 
@@ -67,6 +68,19 @@ The QR Data Transfer page can send and receive:
 **Share by QR** on the Pit Assignments page opens the code for that event directly, using the link `/qr-transfer?type=pit-assignments&event={eventKey}`. When Pit Assignments is chosen on the QR page instead, it sends the active event's assignments.
 
 After scanning, the app may ask who is scouting, or whether to replace or merge existing assignments. The scanned data is kept until the scout answers or cancels. See [PIT_ASSIGNMENTS.md](./PIT_ASSIGNMENTS.md) for the steps.
+
+### Pick lists
+
+**Share by QR** in **List options** on the Pick Lists page opens the code for that event directly, using the link `/qr-transfer?type=pick-lists&event={eventKey}`. When Pick Lists is chosen on the QR page instead, it sends the selected event's lists.
+
+Received lists are only ever added:
+
+- A list with the same name gets "(received)" after it. If this device's list is still empty, it is filled instead.
+- An identical list isn't added twice.
+- If both devices have a note on a team, both notes are kept.
+- **Undo** on Pick Lists takes everything back out.
+
+The rules are in `src/core/lib/pickListTransfer.ts`, and JSON files follow them too.
 
 ## Scanning with no internet
 

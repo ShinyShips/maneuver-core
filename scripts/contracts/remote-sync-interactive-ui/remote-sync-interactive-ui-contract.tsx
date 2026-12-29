@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { act } from 'react';
 import { saveSkippedScoutProfiles } from '@/core/sync/skippedScoutProfiles';
 import { RemoteSyncRuntimeProvider } from '@/core/contexts/RemoteSyncRuntimeContext';
+import { MemoryRouter } from 'react-router-dom';
 import RemoteSyncPage from '@/core/pages/RemoteSyncPage';
 import JSONDataTransferPage from '@/core/pages/JSONDataTransferPage';
 import {
@@ -285,7 +286,7 @@ __setInteractiveScoutingEntries([
 ]);
 __setRejectOnlineReads(true);
 
-render(<JSONDataTransferPage />);
+render(<JSONDataTransferPage />, { wrapper: MemoryRouter });
 await user.click(screen.getByRole('radio', { name: /Full Team dataset/i }));
 await user.click(screen.getByRole('button', { name: /Download full team dataset as JSON/i }));
 await screen.findByText('Online dataset export failed');
