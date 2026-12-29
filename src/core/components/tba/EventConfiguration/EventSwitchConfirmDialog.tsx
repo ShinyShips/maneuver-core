@@ -38,11 +38,12 @@ export const EventSwitchConfirmDialog: React.FC<EventSwitchConfirmDialogProps> =
             <AlertTriangle className="h-5 w-5 text-amber-500" />
             Switch Event?
           </DialogTitle>
-          <DialogDescription className="space-y-4">
+          <DialogDescription asChild>
+            <div className="space-y-4">
             <div className="space-y-2">
               <p>You're about to switch from one event to another:</p>
               
-              <div className="grid grid-cols-1 gap-3">
+              <div className="grid grid-cols-1 gap-3 text-left">
                 <div className="flex items-center gap-2 p-3 bg-muted rounded-lg">
                   <Calendar className="h-4 w-4 text-muted-foreground" />
                   <div>
@@ -73,6 +74,7 @@ export const EventSwitchConfirmDialog: React.FC<EventSwitchConfirmDialogProps> =
 
             <div className="text-sm text-muted-foreground">
               <strong>Recommendation:</strong> Consider clearing stored data for "{currentEvent}" before switching to avoid data mixing.
+            </div>
             </div>
           </DialogDescription>
         </DialogHeader>

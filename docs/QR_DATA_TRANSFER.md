@@ -69,11 +69,15 @@ The QR Data Transfer page can send and receive:
 
 After scanning, the app may ask who is scouting, or whether to replace or merge existing assignments. The scanned data is kept until the scout answers or cancels. See [PIT_ASSIGNMENTS.md](./PIT_ASSIGNMENTS.md) for the steps.
 
+### Changing the event
+
+Match schedules, pit assignments and pick lists belong to one event, and the receiving device switches to it. If another event is selected there, it shows the same **Switch Event?** warning as the API Data page. Nothing is saved until the switch is confirmed, and **Cancel** saves nothing. JSON uploads of schedules and pick lists ask too. `useEventSwitch` holds this.
+
 ### Pick lists
 
 **Share by QR** in **List options** on the Pick Lists page opens the code for that event directly, using the link `/qr-transfer?type=pick-lists&event={eventKey}`. When Pick Lists is chosen on the QR page instead, it sends the selected event's lists.
 
-The other device switches to the lists' event, even if it already had them, so they are there when Pick Lists is opened. The scan ends on the same **Received** screen as any other. The lists are only ever added:
+The other device switches to the lists' event, even if it already had them, so they are there when Pick Lists is opened. If it has another event selected, it [asks first](#changing-the-event). The scan ends on the same **Received** screen as any other. The lists are only ever added:
 
 - A list with the same name gets "(received)" after it. If this device's list is still empty, it is filled instead.
 - An identical list isn't added twice.

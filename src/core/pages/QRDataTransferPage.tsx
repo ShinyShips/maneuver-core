@@ -36,6 +36,7 @@ import {
     type ScoutingDataCollection
 } from "@/core/lib/dataFiltering";
 import { useConflictResolution } from "@/core/hooks/useConflictResolution";
+import { useEventSwitch } from "@/core/hooks/useEventSwitch";
 import ConflictResolutionDialog from "@/core/components/data-transfer/ConflictResolutionDialog";
 import { BatchConflictDialog } from "@/core/components/data-transfer/BatchConflictDialog";
 import type { ScoutingEntryBase } from "@/core/types/scouting-entry";
@@ -92,6 +93,8 @@ const QRDataTransferPage = () => {
         startImport: startPitAssignmentImport,
         finishImport: finishPitAssignmentImport
     } = usePitAssignmentImport({ onImported: () => navigate('/pit-scouting') });
+
+    const { confirmEvent, eventSwitchDialog } = useEventSwitch();
 
     // Use conflict resolution hook
     const {
@@ -344,10 +347,11 @@ const QRDataTransferPage = () => {
                 return payload.assignments.length > 0 ? payload : null;
             },
             saveData: async (data: unknown) => {
-                if (!isPitAssignmentTransferPayload(data)) return;
+                if (!isPitAssignmentTransferPayload(data) || !(await confirmEvent(data.eventKey))) return false;
                 // Leave the scanner first: its completion screen would say the import is done.
                 setMode('select');
                 startPitAssignmentImport(data);
+                return true;
             },
             validateData: isPitAssignmentTransferPayload,
             getDataSummary: (data: unknown) =>
@@ -364,8 +368,10 @@ const QRDataTransferPage = () => {
         },
         'pick-lists': {
             loadData: async () => createPickListsPayload(pickListEventKey),
-            saveData: (data: unknown) => {
-                if (isPickListsPayload(data)) toast.success(receivePickLists(data));
+            saveData: async (data: unknown) => {
+                if (!isPickListsPayload(data) || !(await confirmEvent(data.eventKey))) return false;
+                toast.success(receivePickLists(data));
+                return true;
             },
             validateData: isPickListsPayload,
             getDataSummary: (data: unknown) => (isPickListsPayload(data) ? describePayload(data) : ''),
@@ -389,16 +395,18 @@ const QRDataTransferPage = () => {
                 // Earlier versions didn't send the event, so it's taken to be the one selected here.
                 const eventKey = (typeof sentEvent === 'string' && sentEvent.trim())
                     || (localStorage.getItem('eventKey') ?? '').trim();
-                if (!Array.isArray(matches)) return;
+                if (!Array.isArray(matches)) return false;
                 if (!eventKey) {
                     // Not saved, so it must not say Received.
                     toast.error('Select an event first, then scan the schedule again.');
                     throw new Error('The schedule does not say which event it is for.');
                 }
+                if (!(await confirmEvent(eventKey))) return false;
                 const { schedule, changedEvent } = adoptSchedule(matches, eventKey);
                 toast.success(
                     `Imported ${schedule.length} matches for ${eventKey}${changedEvent ? '. Your event was changed to match.' : ''}`
                 );
+                return true;
             },
             validateData: (data: unknown): boolean => {
                 const matchData = data as { matches?: unknown[] };
@@ -599,6 +607,8 @@ const QRDataTransferPage = () => {
                     onSwitchToGenerator={() => setMode('generate')}
                     accepts={Object.values(dataTypeConfigs)}
                 />
+
+                {eventSwitchDialog}
 
                 {/* Conflict Resolution Dialogs */}
                 <BatchConflictDialog

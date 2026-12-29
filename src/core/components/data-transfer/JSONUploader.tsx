@@ -18,6 +18,8 @@ import { BatchConflictDialog } from "./BatchConflictDialog";
 import type { ConflictInfo } from "@/core/lib/scoutingDataUtils";
 import type { ScoutingEntryBase } from "@/types/scouting-entry";
 import { useConflictResolution } from "@/core/hooks/useConflictResolution";
+import { useEventSwitch } from "@/core/hooks/useEventSwitch";
+import { isMatchSchedulePayload } from "@/core/lib/matchScheduleTransfer";
 
 const DATA_TYPE_NAMES: Record<NonNullable<ReturnType<typeof detectDataType>>, string> = {
   scouting: 'Scouting Data',
@@ -36,6 +38,7 @@ const JSONUploader: React.FC<JSONUploaderProps> = ({ onBack }) => {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [detectedDataType, setDetectedDataType] = useState<ReturnType<typeof detectDataType>>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const { confirmEvent, eventSwitchDialog } = useEventSwitch();
   
   // Batch review state
   const [showBatchDialog, setShowBatchDialog] = useState(false);
@@ -105,6 +108,12 @@ const JSONUploader: React.FC<JSONUploaderProps> = ({ onBack }) => {
     try {
       const text = await selectedFile.text();
       const jsonData: unknown = JSON.parse(text);
+
+      const changesEvent = isPickListsPayload(jsonData) || isMatchSchedulePayload(jsonData);
+      if (changesEvent && !(await confirmEvent(jsonData.eventKey))) {
+        setIsProcessing(false);
+        return;
+      }
 
       if (detectedDataType === 'scouting') {
         const result = await handleScoutingDataUpload(jsonData, mode);
@@ -325,6 +334,8 @@ const JSONUploader: React.FC<JSONUploaderProps> = ({ onBack }) => {
         </Card>
       </div>
       
+      {eventSwitchDialog}
+
       <BatchConflictDialog
         isOpen={showBatchDialog}
         entries={batchReviewEntries}

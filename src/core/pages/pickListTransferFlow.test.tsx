@@ -104,8 +104,17 @@ it('opens its own QR code, and arrives on another device that chose nothing', as
   await screen.findByTestId('camera');
   for (const rawValue of codes) {
     if (!screen.queryByTestId('camera')) break;
-    await act(() => qr.onScan!([{ rawValue }]));
+    // Not awaited, because the last one waits for an answer.
+    await act(async () => void qr.onScan!([{ rawValue }]));
+    if (screen.queryByRole('dialog')) break;
   }
+  // It asks before it changes the event, and saves nothing until then.
+  const dialog = within(await screen.findByRole('dialog', { name: 'Switch Event?' }));
+  expect(dialog.getByText('2027other')).toBeInTheDocument();
+  expect(screen.queryByText('Received')).toBeNull();
+  expect(lists()).toEqual([['Primary Pick List', []]]);
+  await user.click(dialog.getByRole('button', { name: `Switch to ${EVENT}` }));
+
   // It ends like every other scan.
   expect(await screen.findByText('Pick lists received!')).toBeInTheDocument();
   expect(screen.getByText('2 lists, 1 note')).toBeInTheDocument();
@@ -143,7 +152,16 @@ it('goes through a file, is only ever added, and can be undone', async () => {
   await user.upload(input, new File([text], 'lists.json', { type: 'application/json' }));
   expect(await button(/Selected: lists.json \(Pick Lists\)/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Replace|Overwrite|Append/ })).toBeNull();
+
+  // Turning down the switch saves nothing and keeps the file.
+  localStorage.setItem('eventKey', '2027other');
   await user.click(await button('Add Pick Lists'));
+  await screen.findByRole('dialog', { name: 'Switch Event?' });
+  await user.click(await button('Cancel'));
+  expect(lists()).toEqual([['Primary Pick List', [7]]]);
+  expect(localStorage.getItem('eventKey')).toBe('2027other');
+  await user.click(await button('Add Pick Lists'));
+  await user.click(await button(`Switch to ${EVENT}`));
   await waitFor(() =>
     expect(lists()).toEqual([
       ['Primary Pick List', [7]],

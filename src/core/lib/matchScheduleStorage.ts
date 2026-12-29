@@ -64,6 +64,12 @@ function addToEventsList(eventKey: string): void {
   }
 }
 
+/** The selected event, if this is a different one. Null if none is selected. */
+export function eventToLeave(eventKey: string): string | null {
+  const selected = (localStorage.getItem('eventKey') ?? '').trim();
+  return selected && eventKey.trim() && !isSameEvent(selected, eventKey) ? selected : null;
+}
+
 /** Selects the event of something that was just received. Returns whether that was a change. */
 export function adoptEvent(eventKey: string): boolean {
   const event = eventKey.trim();
