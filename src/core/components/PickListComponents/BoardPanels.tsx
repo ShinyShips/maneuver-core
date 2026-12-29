@@ -145,46 +145,45 @@ export function MyTeamPanel({
   );
 }
 
-export function BackupsPanel({
+/** The backups so far, in order. It goes above the teams that could be added. */
+export function BackupTeams({
   backups,
   describe,
-  onChange,
+  onOpen,
+  onRemove,
 }: {
   backups: number[];
   describe: (team: number) => string;
-  onChange: (label: string, backups: number[]) => void;
+  onOpen: (team: number) => void;
+  onRemove: (team: number) => void;
 }) {
+  if (backups.length === 0) return null;
   return (
     <>
-      <NumberForm
-        label="Team number"
-        button="Add"
-        onSubmit={team => backups.includes(team) || onChange(`backup ${team}`, [...backups, team])}
-      />
-      <ol className="grid gap-2">
+      <ol aria-label="Backup Teams" className="grid gap-2">
         {backups.map((team, index) => (
-          <li key={team} className="flex items-center gap-3 rounded-lg bg-secondary pl-3">
-            <span className="text-sm text-muted-foreground">{index + 1}</span>
-            <span className="text-lg font-bold">{team}</span>
-            <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
-              {describe(team)}
-            </span>
+          <li key={team} className="flex items-center rounded-lg bg-secondary pl-3">
+            <span className="w-6 text-sm text-muted-foreground">{index + 1}</span>
+            <button
+              type="button"
+              className="min-h-14 min-w-0 flex-1 rounded-lg text-left leading-tight focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset"
+              onClick={() => onOpen(team)}
+            >
+              <span className="block text-xl leading-tight font-bold">{team}</span>
+              <span className="block text-sm text-muted-foreground">{describe(team)}</span>
+            </button>
             <Button
               variant="ghost"
-              className="size-11"
+              className="size-12"
               aria-label={`Remove backup team ${team}`}
-              onClick={() =>
-                onChange(
-                  `backup ${team}`,
-                  backups.filter(other => other !== team)
-                )
-              }
+              onClick={() => onRemove(team)}
             >
               <X />
             </Button>
           </li>
         ))}
       </ol>
+      <h3 className="text-sm text-muted-foreground">Available teams</h3>
     </>
   );
 }

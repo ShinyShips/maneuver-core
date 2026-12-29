@@ -1,7 +1,7 @@
 import { AllianceTable } from '@/core/components/PickListComponents/AllianceTable';
 import { AvailableColumn } from '@/core/components/PickListComponents/AvailableColumn';
 import {
-  BackupsPanel,
+  BackupTeams,
   ListsLeft,
   MyTeamPanel,
   NeedPanel,
@@ -59,8 +59,8 @@ const DOCKED_WIDTH = 1024;
 const DOUBLE_TAP_MS = 350;
 
 type Panel =
-  | { kind: 'need' | 'options' | 'backups' | 'myTeam' }
-  | { kind: 'look'; text: string; scrollTop?: number; back?: Panel }
+  | { kind: 'need' | 'options' | 'myTeam' }
+  | { kind: 'look' | 'backups'; text: string; scrollTop?: number; back?: Panel }
   /** One team, or two or three to compare. */
   | { kind: 'teams'; teams: number[]; back?: Panel }
   | { kind: 'defenders'; target: number; back: Panel };
@@ -270,6 +270,7 @@ export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps
       if (!isDoubleTap(event)) place(team);
     },
   };
+  const everyone = teams.map(({ team }) => team);
   const listed = available
     .filter(({ team, group }) => group !== 'declined' || adding.canAdd(team))
     .map(({ team }) => team)
@@ -388,7 +389,7 @@ export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps
                 setFilling(null);
               }}
               onMyTeam={() => setPanel({ kind: 'myTeam' })}
-              onBackups={() => setPanel({ kind: 'backups' })}
+              onBackups={() => show({ kind: 'backups', text: '', back: shown })}
               onClear={() => {
                 update('the clear', createSelection(selection.alliances.length));
                 finish();
@@ -396,22 +397,61 @@ export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps
             />
           </PanelFrame>
         );
-      case 'backups':
+      case 'backups': {
+        const { text, scrollTop, back } = shown;
+        const setBackups = (team: number, next: number[]) => {
+          lastTap.current = Date.now();
+          change(`backup ${team}`, current => ({ ...current, backups: next }));
+        };
         return (
           <PanelFrame
             {...frame}
-            contentKey="backups"
             isTall
             title="Backup Teams"
             detail="In case a robot can’t play"
+            contentKey="backups"
+            onBack={back && (() => show(back))}
           >
-            <BackupsPanel
-              backups={backups}
-              describe={describeTeam}
-              onChange={(label, next) => change(label, current => ({ ...current, backups: next }))}
-            />
+            <LookUpPanel
+              text={text}
+              onType={typed => setPanel({ kind: 'backups', text: typed, back })}
+              teams={everyone}
+              listed={available
+                .filter(({ team, group }) => group !== 'declined' && !backups.includes(team))
+                .map(({ team }) => team)
+                .sort((a, b) => a - b)}
+              scrollTop={scrollTop}
+              describe={team => (backups.includes(team) ? 'Already a backup' : describeTeam(team))}
+              addLabel="Add"
+              canAdd={team => !backups.includes(team)}
+              onAdd={(team, event) => {
+                if (isDoubleTap(event)) return;
+                setBackups(team, [...backups, team]);
+                if (text) setPanel({ kind: 'backups', text: '', back });
+              }}
+              onOpen={(opened, listTop) =>
+                show({
+                  kind: 'teams',
+                  teams: opened,
+                  back: { kind: 'backups', text, scrollTop: listTop, back },
+                })
+              }
+            >
+              <BackupTeams
+                backups={backups}
+                describe={describeTeam}
+                onOpen={team => openTeam(team, shown)}
+                onRemove={team =>
+                  setBackups(
+                    team,
+                    backups.filter(other => other !== team)
+                  )
+                }
+              />
+            </LookUpPanel>
           </PanelFrame>
         );
+      }
       case 'myTeam': {
         const save = (team: number | null) => {
           saveMyTeam(team);
@@ -450,7 +490,7 @@ export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps
               {...adding}
               text={text}
               onType={typed => setPanel({ kind: 'look', text: typed, back })}
-              teams={teams.map(({ team }) => team)}
+              teams={everyone}
               listed={shown ? listed : undefined}
               scrollTop={scrollTop}
               describe={describeTeam}

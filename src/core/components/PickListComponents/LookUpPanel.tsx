@@ -2,7 +2,7 @@ import { Button } from '@/core/components/ui/button';
 import { Input } from '@/core/components/ui/input';
 import { cleanSearch, readSearch } from '@/core/lib/teamSearch';
 import { cn } from '@/core/lib/utils';
-import { useEffect, useLayoutEffect, useRef, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 
 interface LookUpPanelProps {
   /** Up to three team numbers with a space between them. */
@@ -20,13 +20,15 @@ interface LookUpPanelProps {
   canAdd: (team: number) => boolean;
   onAdd: (team: number, event: MouseEvent) => void;
   onOpen: (teams: number[], scrollTop: number) => void;
+  /** Above the list, until a number is typed. */
+  children?: ReactNode;
 }
 
 /** Finds a team by its number, or in a list. With a whole number before it, the two are compared. */
 export function LookUpPanel(props: LookUpPanelProps) {
   const { text, teams, listed, scrollTop = 0, describe, addLabel, canAdd } = props;
   const input = useRef<HTMLInputElement>(null);
-  const list = useRef<HTMLUListElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const { chosen, typed } = readSearch(text);
 
   const exact = Number(typed);
@@ -69,34 +71,36 @@ export function LookUpPanel(props: LookUpPanelProps) {
         onChange={event => props.onType(cleanSearch(event.target.value))}
         onKeyDown={event => event.key === 'Enter' && openTyped()}
       />
-      <ul
+      <div
         ref={list}
-        aria-label={typed ? 'Matching teams' : 'Available teams'}
-        className={cn('grid content-start gap-2', isListed && 'min-h-0 flex-1 overflow-y-auto')}
+        className={cn('grid content-start gap-3', isListed && 'min-h-0 flex-1 overflow-y-auto')}
       >
-        {rows.map(team => (
-          <li key={team} className="flex items-center gap-3">
-            <button
-              type="button"
-              className="min-h-12 min-w-0 flex-1 rounded-lg text-left leading-tight focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset"
-              onClick={() => open(team)}
-            >
-              <span className="block text-xl leading-tight font-bold">{team}</span>
-              <span className="block text-sm text-muted-foreground">{describe(team)}</span>
-            </button>
-            {/* While comparing, a tap should only choose who to compare. */}
-            {addLabel && chosen.length === 0 && canAdd(team) && (
-              <Button
-                variant="secondary"
-                className="h-12 min-w-24 text-base font-bold"
-                onClick={event => props.onAdd(team, event)}
+        {!text && props.children}
+        <ul aria-label={typed ? 'Matching teams' : 'Available teams'} className="grid gap-2">
+          {rows.map(team => (
+            <li key={team} className="flex items-center gap-3">
+              <button
+                type="button"
+                className="min-h-12 min-w-0 flex-1 rounded-lg text-left leading-tight focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset"
+                onClick={() => open(team)}
               >
-                {addLabel}
-              </Button>
-            )}
-          </li>
-        ))}
-      </ul>
+                <span className="block text-xl leading-tight font-bold">{team}</span>
+                <span className="block text-sm text-muted-foreground">{describe(team)}</span>
+              </button>
+              {/* While comparing, a tap should only choose who to compare. */}
+              {addLabel && chosen.length === 0 && canAdd(team) && (
+                <Button
+                  variant="secondary"
+                  className="h-12 min-w-24 text-base font-bold"
+                  onClick={event => props.onAdd(team, event)}
+                >
+                  {addLabel}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
     </>
   );
 }

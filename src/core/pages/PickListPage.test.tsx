@@ -322,11 +322,37 @@ describe('less usual changes', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Fewer alliances' }));
     expect(saved().selection.alliances).toHaveLength(7);
     press('Backup Teams');
-    fireEvent.change(await screen.findByLabelText('Team number'), { target: { value: '4003' } });
-    press('Add');
-    expect(saved().backups).toEqual([4003]);
-    press('Remove backup team 4003');
-    expect(saved().backups).toEqual([]);
+    expect(await screen.findByRole('dialog', { name: 'Backup Teams' })).toBeTruthy();
+    press('Back');
+    expect(await screen.findByRole('dialog', { name: 'Alliance options' })).toBeTruthy();
+  });
+
+  it('chooses backup teams the way Look up finds teams', async () => {
+    setUp();
+    await open();
+    press('Alliance options');
+    fireEvent.click(await screen.findByRole('button', { name: 'Backup Teams' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Backup Teams' });
+    const listed = (name: string) =>
+      within(within(sheet).getByRole('list', { name }))
+        .getAllByRole('button', { name: /^\d+/ })
+        .map(button => Number.parseInt(button.textContent!));
+    expect(listed('Available teams')).toEqual([3004, 3006, 4000, 4001, 4002, 4003, 4004]);
+
+    fireEvent.click(within(sheet).getAllByRole('button', { name: 'Add' })[3]!);
+    fireEvent.change(within(sheet).getByLabelText('Team number'), { target: { value: '3004' } });
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Add' }));
+    expect(saved().backups).toEqual([4001, 3004]);
+    expect(listed('Backup Teams')).toEqual([4001, 3004]);
+    expect(listed('Available teams')).toEqual([3006, 4000, 4002, 4003, 4004]);
+
+    fireEvent.click(within(sheet).getByRole('button', { name: /^4001/ }));
+    expect(await screen.findByRole('dialog', { name: 'Team 4001' })).toBeTruthy();
+    press('Back');
+    await screen.findByRole('dialog', { name: 'Backup Teams' });
+    press('Remove backup team 4001');
+    expect(saved().backups).toEqual([3004]);
+    expect(saved().selection.alliances).toEqual(TAKEN);
   });
 
   it('says so when a pick could not be saved', async () => {

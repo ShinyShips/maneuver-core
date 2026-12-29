@@ -106,6 +106,8 @@ has no space, so teams are chosen from the list instead.
 - The better number is bold. Defense, notes and comments are never marked as better.
 - Three scout comments show at first, with the latest on top.
 
+**Backup Teams** works the same way: the backups in order, then every available team with **Add**.
+
 ### What the first version includes
 
 - Teams and all 8 alliances on one screen
