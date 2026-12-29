@@ -199,6 +199,8 @@ export interface StrategyColumnConfig {
   visible: boolean;
   numeric: boolean;
   percentage?: boolean;
+  /** For numbers such as cycle time. Pick Lists then puts the lowest first. */
+  lowerIsBetter?: boolean;
   /**
    * Optional custom calculation for this column.
    * If not provided, it assumes the key exists directly on the scouting entry's gameData (or root).

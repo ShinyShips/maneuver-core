@@ -1,6 +1,6 @@
 # Pick Lists: build plan
 
-Status: approved on 2026-12-28. Steps 1 and 2 are done.
+Status: approved on 2026-12-28. Steps 1 to 3 are done.
 
 maneuver-core is the base for the 2027 app, so nothing here has to work with last season's saved lists,
 exported files or season setup.

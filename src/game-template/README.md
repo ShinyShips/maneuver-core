@@ -137,9 +137,21 @@ export const strategyConfig = {
 
 ### 5. Pick List Configuration (`pick-list-config.ts`)
 
-Configures pick list sorting and display:
+Configures what the Pick Lists page shows, and how it sorts:
 
 ```typescript
+export const pickListConfig: PickListConfig = {
+    // By strategy column key. The main scoring stat comes first.
+    stats: ["totalPoints", "endgame.option1Rate"],
+    // What a role list can be for, and what Look up shows first for that role
+    roles: [
+        { key: "defense", label: "Defense", first: "defense" },
+        { key: "scoring", label: "Scoring", first: "totalPoints" },
+    ],
+    // Optional: who each robot defended and how it went
+    getDefenseRecords: (teams) => [...],
+};
+
 // Sort options (auto-derived from strategy columns)
 export const sortOptions = [
     { value: "teamNumber", label: "Team Number" },
