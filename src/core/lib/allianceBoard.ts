@@ -131,7 +131,7 @@ export function describeTurn(
 ): TurnMessage {
   if (filling) {
     return {
-      title: 'Tap the right team',
+      title: 'Choose the right team',
       detail: `For Alliance ${filling.alliance}, ${PICK_NAMES[filling.pick]}`,
       tone: 'filling',
       call: null,
@@ -144,7 +144,7 @@ export function describeTurn(
   }
   if (next.pick === 0) {
     const title = `Who is captain of Alliance ${next.alliance}?`;
-    return { title, detail: 'Tap the captain, then its pick', tone: 'theirs', call: null };
+    return { title, detail: 'Add the captain, then its pick', tone: 'theirs', call: null };
   }
   const mine = myTeam === null ? null : (findTeam(selection, myTeam)?.alliance ?? null);
   if (mine === next.alliance) {

@@ -18,7 +18,7 @@ These came up while planning, and were approved with it.
    ask, and the list shows how far down you are. This drops a familiar question.
 2. **Lists and alliances belong to an event.** Today they are shared by every event, so last week's
    alliances show up this week.
-3. **"View Stats" stays**, inside the "..." panel. It opens the season's own stats window, so nothing a
+3. **"View Stats" stays**, where a tapped team opens. It opens the season's own stats window, so nothing a
    season built is lost.
 4. **Sending lists sends the lists, notes and "Do not pick" marks, but not the alliances.** Picks change
    every minute during selection, so a copy would soon be out of date.
@@ -53,7 +53,8 @@ Your team number and the current need are saved separately on the device.
 
 - **Order:** round 1 goes up, round 2 goes down, and an optional round 3 goes up. This matches the 2026
   manual (sections 10.6.1 and 13.2).
-- **Tap a team:** it goes in the spot whose turn it is. In round 1, an alliance with no captain gets its
+- **Tap + beside a team:** it goes in the spot whose turn it is. Tapping the team itself
+  shows it. In round 1, an alliance with no captain gets its
   captain first, and then its pick.
 - **Tap the highlighted spot:** it opens **Look up**, with every available team in number order.
 - **Tap an open pick spot later in this round:** that alliance is choosing now.
@@ -120,7 +121,7 @@ phone layout is used until all three columns fit.
 ### 5. Look up
 
 - Tap the highlighted spot, such as "Who?", or **Look up**, to see every available team in number order
-- Tap a team in that list, "..." beside a team, or any team in the table, to see what is known about it
+- Tap a team in that list, beside the alliances or in the table, to see what is known about it
 - **Compare** picks a second and third team from the same list. With a real keyboard, typing one to three
   numbers does it too
 - The need's stat first, then breakdowns and no-shows, notes, scout comments and the other stats
@@ -184,8 +185,7 @@ Checked by people, which tests can't replace:
 - **About 50 teams are available early in round 1**, but a phone shows about 8. Your main list comes
   first, and **Look up** finds the rest. If that proves slow in the run-through, add a number search
   above the teams.
-- **The "..." button on a phone is only 34 px wide**, beside a card that picks a team with one tap. Watch
-  for wrong taps. Undo is the safety net.
+- **The + button on a phone is only 36 px wide.** Missing it opens the team instead, which does no harm.
 - **The mockup shows the page's name in the app's top bar**, but the real bar has no page names. The
   heading will be there for screen readers only, so it doesn't push the teams down.
 

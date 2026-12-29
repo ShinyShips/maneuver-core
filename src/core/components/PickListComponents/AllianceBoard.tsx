@@ -150,12 +150,6 @@ export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps
     finish();
   };
 
-  const handlePick = (team: number, event: MouseEvent) => {
-    if (isDoubleTap(event)) return;
-    if (filling || canTakeNextSpot(selection, team)) place(team);
-    else show({ kind: 'teams', teams: [team] });
-  };
-
   const handleSpot = (tapped: Spot, team: number | null) => {
     if (spot?.alliance === tapped.alliance && spot.pick === tapped.pick) {
       // It's already waiting for a team, so help find one.
@@ -502,7 +496,8 @@ export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps
           destination={
             spot ? `to Alliance ${spot.alliance}, ${PICK_NAMES[spot.pick]}` : 'to an alliance'
           }
-          onPick={handlePick}
+          canAdd={team => spot !== null && adding.canAdd(team)}
+          onAdd={adding.onAdd}
           onOpen={team => openTeam(team)}
           onChooseNeed={() => setPanel({ kind: 'need' })}
           onOptions={() => setPanel({ kind: 'options' })}

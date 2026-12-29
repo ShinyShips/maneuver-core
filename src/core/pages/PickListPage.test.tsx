@@ -74,7 +74,7 @@ const spot = (alliance: number, pick: string) =>
 const press = (name: RegExp | string) => fireEvent.click(screen.getByRole('button', { name }));
 const order = () =>
   within(screen.getByRole('region', { name: 'Available Teams' }))
-    .getAllByRole('button', { name: /^(Add team|Team \d+, declined)/ })
+    .getAllByRole('button', { name: /^Team \d+/ })
     .map(button => Number(/\d+/.exec(button.getAttribute('aria-label')!)![0]));
 
 beforeEach(async () => {
@@ -158,6 +158,18 @@ describe('following alliance selection', () => {
       [2000, 2001, null, null],
       [2006, 3010, null, null],
     ]);
+  });
+
+  it('shows a team when its card is tapped, without picking it', async () => {
+    setUp();
+    await open();
+    press('Team 4001');
+    const sheet = await screen.findByRole('dialog', { name: 'Team 4001' });
+    expect(saved().selection.alliances).toEqual(TAKEN);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Add to Alliance 2' }));
+    expect(spot(2, 'Pick 2').textContent).toBe('4001');
+    // Declined, so there is nothing to add it with.
+    expect(screen.queryByRole('button', { name: /^Add team 3007 / })).toBeNull();
   });
 
   it('ignores the second half of a double tap', async () => {
@@ -407,7 +419,7 @@ describe('looking up teams', () => {
     await scout();
     setUp();
     await open();
-    press('Everything else for team 3006');
+    press('Team 3006');
     await sheet('Team 3006');
     await screen.findByText('Qual 4: comment 4');
     expect(screen.queryByText('Qual 1: comment 1')).toBeNull();

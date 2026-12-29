@@ -1,7 +1,7 @@
 import { count, ordinal, type AvailableTeam, type Need } from '@/core/lib/allianceBoard';
 import { statText, type PickListStat } from '@/core/lib/pickListStats';
 import { cn } from '@/core/lib/utils';
-import { ChevronDown, Ellipsis } from 'lucide-react';
+import { ChevronDown, Plus } from 'lucide-react';
 import type { MouseEvent } from 'react';
 
 interface AvailableColumnProps {
@@ -14,13 +14,15 @@ interface AvailableColumnProps {
   isMyTurn: boolean;
   /** Such as "to Alliance 2", for screen readers. */
   destination: string;
-  onPick: (team: number, event: MouseEvent) => void;
+  /** Whether the spot that is waiting can take this team. */
+  canAdd: (team: number) => boolean;
+  onAdd: (team: number, event: MouseEvent) => void;
   onOpen: (team: number) => void;
   onChooseNeed: () => void;
   onOptions: () => void;
 }
 
-/** The teams still available, in the order that suits the need. One tap picks one. */
+/** The teams still available, in the order that suits the need. A tap shows one, and + adds it. */
 export function AvailableColumn(props: AvailableColumnProps) {
   const { teams, need, mainStat, notes, myTeam, isMyTurn, destination } = props;
   const stat = need.stat ?? mainStat;
@@ -68,25 +70,21 @@ export function AvailableColumn(props: AvailableColumnProps) {
           const breakdowns = stats?.brokeDownCount ?? 0;
           const isHot = group === 'main' && isMyTurn;
           return (
-            <li key={team} className="flex h-11 shrink-0 items-center">
+            <li key={team} className="flex h-11 shrink-0 items-center gap-0.5 @2xl:gap-1">
               <button
                 type="button"
-                aria-label={
-                  group === 'declined'
-                    ? `Team ${team}, declined`
-                    : `Add team ${team} ${destination}`
-                }
+                aria-label={`Team ${team}${group === 'declined' ? ', declined' : ''}`}
                 className={cn(
-                  'flex h-full min-w-0 flex-1 items-center rounded-lg bg-card pl-1.5 text-left whitespace-nowrap focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset @2xl:pl-3.5',
+                  'flex h-full min-w-0 flex-1 items-center rounded-lg bg-card pl-1 text-left whitespace-nowrap focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset @2xl:pl-3.5',
                   'not-dark:bg-muted',
                   isHot && 'bg-amber-400 text-zinc-900 not-dark:bg-amber-400',
                   group === 'declined' && 'text-muted-foreground'
                 )}
-                onClick={event => props.onPick(team, event)}
+                onClick={() => props.onOpen(team)}
               >
                 <span
                   className={cn(
-                    'w-3.5 shrink-0 text-[13px] @2xl:w-5.5',
+                    'w-3 shrink-0 text-[13px] @2xl:w-5.5',
                     !isHot && 'text-muted-foreground'
                   )}
                 >
@@ -103,7 +101,7 @@ export function AvailableColumn(props: AvailableColumnProps) {
                   </span>
                   <span
                     className={cn(
-                      'block truncate text-[13px] leading-tight',
+                      'block truncate text-[13px] leading-tight tracking-tight @2xl:tracking-normal',
                       group === 'main' && !isHot && 'text-amber-800 dark:text-amber-400',
                       group === 'rest' || group === 'need' ? 'text-muted-foreground' : undefined
                     )}
@@ -130,14 +128,19 @@ export function AvailableColumn(props: AvailableColumnProps) {
                   {stat && statText(stats, stat)}
                 </span>
               </button>
-              <button
-                type="button"
-                aria-label={`Everything else for team ${team}`}
-                className="grid h-11 w-[34px] shrink-0 place-items-center rounded-lg text-muted-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset @2xl:w-11"
-                onClick={() => props.onOpen(team)}
-              >
-                <Ellipsis aria-hidden className="size-5" />
-              </button>
+              {/* Keeps its room when a team can't be added, so the cards stay the same width. */}
+              <span className="h-full w-9 shrink-0 @2xl:w-11">
+                {props.canAdd(team) && (
+                  <button
+                    type="button"
+                    aria-label={`Add team ${team} ${destination}`}
+                    className="grid size-full place-items-center rounded-lg bg-secondary text-secondary-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset"
+                    onClick={event => props.onAdd(team, event)}
+                  >
+                    <Plus aria-hidden className="size-5" />
+                  </button>
+                )}
+              </span>
             </li>
           );
         })}

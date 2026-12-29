@@ -30,17 +30,26 @@ The team is usually a high captain or a first pick, so "You" can't be fixed to o
 - A team that was picked gets the same countdown, amber bar and "Pick 3010" button as a captain,
   because the next pick becomes an alliance discussion. The wording stays "Your turn" for both.
 
+### A tap shows a team, and + adds it
+
+In the design, a tap on a team picked it, and "..." showed its stats. Trying it, people would tap a team
+to see its stats and pick it by mistake.
+
+- Tapping a team shows it, everywhere on the page.
+- The **+** beside it adds it, still with one tap. Missing it only opens the team.
+- A team that can't be added, such as a declined one, has no **+**.
+
 ### Captains are set as selection happens
 
 Last season the list holder filled in each captain by hand during selection. That stays. The page
 doesn't need rankings, so it works the same with no connection.
 
-- When an alliance's turn comes in round 1 and it has no captain, the first tap sets the captain and
+- When an alliance's turn comes in round 1 and it has no captain, the first team added is the captain and
   the next tap sets its pick.
 - Captains can also be filled in ahead of time by tapping their spots. If one of them is then picked,
   the captains below move up and the last spot is left open.
 - Tapping "Who?", or any other highlighted spot, opens **Look up** with every available team. This came
-  from trying the page. One tap on a team in the main list still works too.
+  from trying the page. The **+** beside a team works too.
 - There is no "Fill in top 8", and the app never works out who the next captain is.
 
 ### Bottom sheets
