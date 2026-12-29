@@ -9,6 +9,7 @@ import { clearAllTBACache, clearEventCache, clearEventValidationResults } from "
 import { canonicalDocumentQueue } from "@/core/sync/canonicalDocumentQueue";
 import { loadRemoteSyncConnection } from "@/core/sync/remoteSyncConnection";
 import { createScoutRemoteSyncClientForConnection } from "@/core/sync/remoteSyncClientFactory";
+import { pickListKey } from "@/core/lib/pickListStorage";
 import { clearStoredEventTeams, clearStoredNexusData } from "@/core/lib/tba";
 
 export const useDataCleaning = (
@@ -65,6 +66,7 @@ export const useDataCleaning = (
       `tba_match_data_${normalizedEventKey}`,
       `matchResults_${normalizedEventKey}`,
       `stakesAwarded_${normalizedEventKey}`,
+      pickListKey(normalizedEventKey),
     ];
 
     directKeys.forEach(key => localStorage.removeItem(key));

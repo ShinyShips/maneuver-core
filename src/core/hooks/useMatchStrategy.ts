@@ -5,9 +5,9 @@ import {
 } from '@/core/db/database';
 import { useAllTeamStats } from '@/core/hooks/useAllTeamStats';
 import { useMatchPlan } from '@/core/hooks/useMatchPlan';
-import type { Alliance } from '@/core/lib/allianceTypes';
 import { loadSchedule } from '@/core/lib/matchScheduleStorage';
 import { pickedAuto, SLOTS } from '@/core/lib/matchPlan';
+import { loadFormedAlliances, type FormedAlliance } from '@/core/lib/pickListStorage';
 import { loadScoutingData } from '@/core/lib/scoutingDataUtils';
 import { collectTeamAutos, type TeamAuto } from '@/core/lib/teamAutos';
 import type { TeamStats } from '@/core/types/team-stats';
@@ -19,15 +19,6 @@ const LOOKUP_DELAY_MS = 500;
 
 const normalize = (eventKey: string | null | undefined) => (eventKey ?? '').trim().toLowerCase();
 const currentEvent = () => (localStorage.getItem('eventKey') ?? '').trim();
-
-function loadAlliances(): Alliance[] {
-  try {
-    const alliances = JSON.parse(localStorage.getItem('confirmedAlliances') || '[]');
-    return Array.isArray(alliances) ? alliances : [];
-  } catch {
-    return [];
-  }
-}
 
 /** Red's three teams and then Blue's, with null for the ones that are missing. */
 const toSlots = (red: (string | number)[], blue: (string | number)[]) =>
@@ -66,13 +57,13 @@ export const useMatchStrategy = () => {
   );
   const [availableEvents, setAvailableEvents] = useState<string[]>([]);
   const [availableTeams, setAvailableTeams] = useState<number[]>([]);
-  const [alliances, setAlliances] = useState<Alliance[]>([]);
+  const [alliances, setAlliances] = useState<FormedAlliance[]>([]);
   const [autos, setAutos] = useState<TeamAuto[]>([]);
   const [lookup, setLookup] = useState<MatchLookup>('idle');
   const { teamStats } = useAllTeamStats(selectedEvent || undefined);
 
   const loadEventData = useCallback(async () => {
-    setAlliances(loadAlliances());
+    setAlliances(loadFormedAlliances(selectedEvent));
     try {
       const [entries, pitReports] = await Promise.all([
         loadScoutingData(),
@@ -180,9 +171,9 @@ export const useMatchStrategy = () => {
     matchPlan.setTeam(slot, team);
   };
 
-  const applyAlliance = (side: 'red' | 'blue', { captain, pick1, pick2 }: Alliance) => {
+  const applyAlliance = (side: 'red' | 'blue', { teams }: FormedAlliance) => {
     cancelLookup();
-    const picks = [captain, pick1, pick2].map(team => team || null);
+    const picks = [0, 1, 2].map(position => teams[position] ?? null);
     setTeams(
       side === 'red' ? [...picks, ...plan.teams.slice(3)] : [...plan.teams.slice(0, 3), ...picks]
     );

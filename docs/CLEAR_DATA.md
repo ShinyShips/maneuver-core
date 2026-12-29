@@ -24,6 +24,7 @@ Clear specific data types independently:
 ### 3. Event-Specific Clearing
 - Option to clear data for specific events only
 - Preserves data from other competitions
+- Includes the event's pick lists and alliances
 
 ## Architecture
 

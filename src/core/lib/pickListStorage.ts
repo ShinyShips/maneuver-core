@@ -1,0 +1,85 @@
+import { createSelection, type AllianceSelection } from '@/core/lib/allianceSelection';
+
+export interface PickList {
+  id: string;
+  name: string;
+  /** The season's key for what the list is for. Null for the main list, or for something else. */
+  role: string | null;
+  /** The best comes first. Teams stay here when they're picked. */
+  teams: number[];
+}
+
+/** Everything the Pick Lists page knows about one event. */
+export interface PickListRecord {
+  /** The main list is always here, and comes first. */
+  lists: PickList[];
+  selection: AllianceSelection;
+  /** By team number. */
+  notes: Record<number, string>;
+  doNotPick: number[];
+  backups: number[];
+}
+
+/** One change that can be undone. It holds only the parts that changed, as they were before. */
+export interface PickListChange {
+  /** What Undo says it takes back, such as "2007 to 3". */
+  label: string;
+  before: Partial<PickListRecord>;
+}
+
+export interface SavedPickLists {
+  record: PickListRecord;
+  /** The latest comes last. */
+  history: PickListChange[];
+}
+
+export const MAIN_LIST_ID = 'main';
+
+const createRecord = (): PickListRecord => ({
+  lists: [{ id: MAIN_LIST_ID, name: 'Primary Pick List', role: null, teams: [] }],
+  selection: createSelection(),
+  notes: {},
+  doNotPick: [],
+  backups: [],
+});
+
+export const pickListKey = (eventKey: string) => `pickList_${eventKey.trim().toLowerCase()}`;
+
+export function loadPickLists(eventKey: string): SavedPickLists {
+  const empty = createRecord();
+  try {
+    const saved = JSON.parse(localStorage.getItem(pickListKey(eventKey)) ?? '{}');
+    const { lists, selection } = saved.record ?? {};
+    return {
+      record: {
+        ...empty,
+        ...saved.record,
+        lists: lists?.[0]?.id === MAIN_LIST_ID ? lists : empty.lists,
+        selection: Array.isArray(selection?.alliances) ? selection : empty.selection,
+      },
+      history: Array.isArray(saved.history) ? saved.history : [],
+    };
+  } catch {
+    // Damaged data.
+    return { record: empty, history: [] };
+  }
+}
+
+/** Throws if the browser's storage is full. */
+export function savePickLists(eventKey: string, saved: SavedPickLists): void {
+  localStorage.setItem(pickListKey(eventKey), JSON.stringify(saved));
+}
+
+export interface FormedAlliance {
+  number: number;
+  /** The captain and then the picks. */
+  teams: number[];
+}
+
+/** The event's alliances that have a captain and at least one pick. */
+export const loadFormedAlliances = (eventKey: string): FormedAlliance[] =>
+  loadPickLists(eventKey).record.selection.alliances.flatMap((teams, index) =>
+    teams[0] && teams[1]
+      ? [{ number: index + 1, teams: teams.filter(team => team !== null) as number[] }]
+      : []
+  );

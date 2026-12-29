@@ -1,7 +1,8 @@
 import { Toaster } from '@/core/components/ui/sonner';
 import { saveReportedAuto, saveScoutingEntries } from '@/core/db/database';
 import { SidebarProvider } from '@/core/components/ui/sidebar';
-import type { Alliance } from '@/core/lib/allianceTypes';
+import { createSelection, placeTeam } from '@/core/lib/allianceSelection';
+import { loadPickLists, savePickLists } from '@/core/lib/pickListStorage';
 import { saveSchedule } from '@/core/lib/matchScheduleStorage';
 import { forgetAttempts, statSourceDB } from '@/core/lib/statSourceData';
 import { useMatchStrategy } from '@/core/hooks/useMatchStrategy';
@@ -171,22 +172,21 @@ describe('getting teams in', () => {
     expect(screen.queryByLabelText('Alliance comparison')).toBeNull();
   });
 
-  it('fills an alliance from the confirmed alliances', async () => {
-    const alliance: Alliance = {
-      id: 1,
-      allianceNumber: 1,
-      captain: 254,
-      pick1: 1678,
-      pick2: 971,
-      pick3: null,
-    };
-    localStorage.setItem('confirmedAlliances', JSON.stringify([alliance]));
+  it('fills an alliance from the ones on the Pick Lists page, as last corrected', async () => {
+    let selection = [254, 1678, 971].reduce(
+      (current, team, pick) => placeTeam(current, team, { alliance: 1, pick: pick as 0 | 1 | 2 }),
+      createSelection()
+    );
+    // Round 1 is over, and then the pick is corrected.
+    selection = placeTeam(selection, 1114, { alliance: 1, pick: 1 });
+    const saved = loadPickLists('2027test');
+    savePickLists('2027test', { ...saved, record: { ...saved.record, selection } });
     savePlan({ teams: [1, 2, 3, 4, 5, 6] });
     open();
     const trigger = await slot(/Choose an alliance for Blue/);
     fireEvent.keyDown(trigger, { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem', { name: /Alliance 1/ }));
-    expect(savedPlan().teams).toEqual([1, 2, 3, 254, 1678, 971]);
+    expect(savedPlan().teams).toEqual([1, 2, 3, 254, 1114, 971]);
   });
 });
 
