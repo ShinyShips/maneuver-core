@@ -4,9 +4,10 @@ import { saveScoutingEntries } from '@/core/db/database';
 import { createSelection, type AllianceTeams } from '@/core/lib/allianceSelection';
 import { saveSchedule } from '@/core/lib/matchScheduleStorage';
 import { loadPickLists, savePickLists, type PickListRecord } from '@/core/lib/pickListStorage';
+import { pickListConfig } from '@/game-template/pick-list-config';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import PickListPage from './PickListPage';
 
 vi.setConfig({ testTimeout: 20_000 });
@@ -327,6 +328,130 @@ describe('less usual changes', () => {
     expect(screen.getByText('Not saved')).toBeTruthy();
     expect(spot(2, 'Pick 2').textContent).toBe('4001');
     setItem.mockRestore();
+  });
+});
+
+describe('looking up teams', () => {
+  const entry = (teamNumber: number, match: number, comments: string, brokenDownCount = 0) => ({
+    id: `${EVENT}::qm${match}::${teamNumber}::red`,
+    scoutName: 'Casey',
+    teamNumber,
+    matchNumber: match,
+    matchKey: `qm${match}`,
+    eventKey: EVENT,
+    allianceColor: 'red' as const,
+    timestamp: match,
+    comments,
+    gameData: { auto: {}, teleop: { brokenDownCount }, endgame: {} },
+  });
+  const scout = () =>
+    saveScoutingEntries([
+      ...[1, 2, 3, 4].map(match => entry(3006, match, `comment ${match}`, 1)),
+      entry(4002, 2, 'slowed 3011'),
+    ]);
+  const sheet = (name: string) => screen.findByRole('dialog', { name });
+  const choose = (team: number) =>
+    fireEvent.click(
+      within(screen.getByRole('list', { name: 'Available teams' })).getByRole('button', {
+        name: new RegExp(`^${team}`),
+      })
+    );
+  const cells = (label: string) =>
+    within(screen.getByRole('rowheader', { name: label }).parentElement!)
+      .getAllByRole('cell')
+      .map(({ textContent }) => textContent);
+  afterEach(() => {
+    delete pickListConfig.getDefenseRecords;
+  });
+
+  it('compares two teams from the list, and goes back step by step', async () => {
+    await scout();
+    setUp();
+    await open();
+    press('Look up');
+    await sheet('Look up a team');
+    choose(3006);
+    await sheet('Team 3006');
+    press('Compare');
+    await sheet('Compare with 3006');
+    // A tap here should only choose who to compare.
+    expect(screen.queryByRole('button', { name: 'Add to 2' })).toBeNull();
+    choose(4002);
+    await sheet('Compare teams');
+    await screen.findByText('Qual 2: slowed 3011');
+    expect(cells('Breakdowns')).toEqual(['4', '0']);
+
+    press('Back');
+    await sheet('Compare with 3006');
+    press('Back');
+    await sheet('Team 3006');
+    press('Back');
+    await sheet('Look up a team');
+    expect(saved().selection.alliances).toEqual(TAKEN);
+  });
+
+  it('compares typed numbers, and adds one of them', async () => {
+    setUp();
+    await open();
+    press('Look up');
+    const input = await screen.findByLabelText('Team number');
+    fireEvent.change(input, { target: { value: '3006, 4002 4000' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await sheet('Compare teams');
+    press('Add to 2: 4002');
+    expect(saved().selection.alliances[1]).toEqual([1001, 2001, 4002, null]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('shows the latest comments first, and the rest on request', async () => {
+    await scout();
+    setUp();
+    await open();
+    press('Everything else for team 3006');
+    await sheet('Team 3006');
+    await screen.findByText('Qual 4: comment 4');
+    expect(screen.queryByText('Qual 1: comment 1')).toBeNull();
+    press('Show all comments');
+    expect(screen.getByText('Qual 1: comment 1')).toBeTruthy();
+  });
+
+  it('answers who has defended a team, and leaves the picks alone', async () => {
+    const seen = { times: 1, very: 0, somewhat: 0, not: 0 };
+    pickListConfig.getDefenseRecords = () => [
+      { ...seen, defender: 4002, target: 3011, somewhat: 1 },
+      { ...seen, defender: 3006, target: 3011, times: 2, very: 2 },
+      { ...seen, defender: 3001, target: 3011, very: 1 },
+    ];
+    setUp();
+    await open();
+    fireEvent.click(spot(8, 'Pick 1'));
+    await sheet('Team 3011');
+    press('Who has defended 3011?');
+    await sheet('Who has defended 3011?');
+    const found = (name: string) =>
+      within(screen.getByRole('region', { name }))
+        .getAllByRole('button', { name: /^\d+/ })
+        .map(({ textContent }) => textContent);
+    expect(found('Still available')).toEqual([
+      expect.stringMatching(/^30062 times, very effective/),
+      expect.stringMatching(/^4002once, somewhat effective/),
+    ]);
+    expect(found('Not available')).toEqual([
+      expect.stringMatching(/^3001once, very effectiveAlliance 7, Pick 2/),
+    ]);
+    press('Back');
+    await sheet('Team 3011');
+    press('Close');
+    expect(saved().selection.alliances).toEqual(TAKEN);
+  });
+
+  it('does not offer defense if the season has no records of it', async () => {
+    setUp();
+    await open();
+    fireEvent.click(spot(8, 'Pick 1'));
+    await sheet('Team 3011');
+    expect(screen.queryByRole('button', { name: /defended/ })).toBeNull();
+    expect(screen.queryByText('Has defended')).toBeNull();
   });
 });
 

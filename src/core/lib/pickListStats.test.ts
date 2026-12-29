@@ -57,10 +57,8 @@ describe('defense', () => {
   it('says how each time went', () => {
     expect(describeDefense(record(1, 2, 2))).toBe('2 times, very effective');
     expect(describeDefense(record(1, 2, 0, 0, 1))).toBe('once, not effective');
-    expect(describeDefense(record(1, 2, 2, 0, 1))).toBe(
-      '3 times: 2 very effective, 1 not effective'
-    );
-    expect(describeDefense(record(1, 2, 1, 0, 0, 1))).toBe('2 times: 1 very effective');
+    expect(describeDefense(record(1, 2, 2, 0, 1))).toBe('3 times (2 very, 1 not effective)');
+    expect(describeDefense(record(1, 2, 1, 0, 0, 1))).toBe('2 times (1 very effective)');
     expect(describeDefense(record(1, 2, 0, 0, 0, 1))).toBe('once');
   });
 

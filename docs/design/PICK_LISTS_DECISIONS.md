@@ -84,7 +84,18 @@ the right target might be the lowest scorer or the other alliance's own defender
 - Looking up a defender lists each team it has defended and how each time went, such as "3011: 2 times,
   very effective" and "4006: once, not effective". This replaces the "Defended 3011" row.
 - "Who has defended this team?" works for any team in any alliance, whatever its role.
+- The **Defenders** button on a team asks that question. It only shows if the season supplies records.
 - With a defense need, the available teams follow the team's own defense list, not a calculated order.
+
+### Comparing teams in Look up
+
+The mockup compares teams by typing their numbers with a space between them. A phone's number keyboard
+has no space, so teams are chosen from the list instead.
+
+- **Compare** on a team opens the list again, and a tap there adds the next team, up to three.
+- **Back** goes one step back, to the same place in the list. The X closes everything.
+- The better number is bold. Defense, notes and comments are never marked as better.
+- Three scout comments show at first, with the latest on top.
 
 ### What the first version includes
 

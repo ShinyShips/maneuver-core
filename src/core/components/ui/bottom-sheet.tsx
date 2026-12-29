@@ -1,6 +1,6 @@
 import { Button } from '@/core/components/ui/button';
 import { cn } from '@/core/lib/utils';
-import { XIcon } from 'lucide-react';
+import { ChevronLeft, XIcon } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 import { Drawer } from 'vaul';
 
@@ -21,6 +21,10 @@ interface BottomSheetContentProps {
   detail?: string;
   /** For long lists and typing: the same height whatever is in it. Others fit what's in them. */
   isTall?: boolean;
+  /** Changes when the sheet shows something else, so that it starts at the top. */
+  contentKey?: string;
+  /** Goes to what the sheet showed before. */
+  onBack?: () => void;
   /** Stays below the part that scrolls. */
   footer?: ReactNode;
   children: ReactNode;
@@ -30,6 +34,8 @@ export function BottomSheetContent({
   title,
   detail,
   isTall = false,
+  contentKey,
+  onBack,
   footer,
   children,
 }: BottomSheetContentProps) {
@@ -44,8 +50,18 @@ export function BottomSheetContent({
         {...(detail ? {} : { 'aria-describedby': undefined })}
       >
         <div aria-hidden className="mx-auto mt-3 h-1.5 w-12 shrink-0 rounded-full bg-muted" />
-        <div className="flex shrink-0 items-start justify-between gap-3 pt-1 pr-2 pb-2 pl-5">
-          <div className="min-w-0 pt-2">
+        <div
+          className={cn(
+            'flex shrink-0 items-start gap-1 pt-1 pr-2 pb-2',
+            onBack ? 'pl-1.5' : 'pl-5'
+          )}
+        >
+          {onBack && (
+            <Button variant="ghost" className="size-11 shrink-0" aria-label="Back" onClick={onBack}>
+              <ChevronLeft className="size-6" />
+            </Button>
+          )}
+          <div className="min-w-0 flex-1 pt-2">
             <Drawer.Title className="text-xl leading-tight font-bold tracking-tight">
               {title}
             </Drawer.Title>
@@ -61,7 +77,10 @@ export function BottomSheetContent({
             </Button>
           </Drawer.Close>
         </div>
-        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pt-1 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        <div
+          key={contentKey}
+          className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-inherit px-5 pt-1 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+        >
           {children}
         </div>
         {footer && (

@@ -77,7 +77,7 @@ const PickListPage = () => {
       </Tabs>
       {isBoard ? (
         // The screen starts over for another event.
-        <AllianceBoard key={eventKey} pickLists={pickLists} teams={teams} />
+        <AllianceBoard key={eventKey} eventKey={eventKey} pickLists={pickLists} teams={teams} />
       ) : (
         <div className="mx-auto w-full max-w-4xl">
           <ListBuilder

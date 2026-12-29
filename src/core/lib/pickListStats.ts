@@ -10,13 +10,18 @@ export interface PickListStat {
   lowerIsBetter: boolean;
 }
 
-/** The stats the season chose for Pick Lists. The main scoring stat comes first. */
-export const pickListStats: PickListStat[] = pickListConfig.stats.flatMap(key => {
+/** Any of the season's stats, by its key in the strategy columns. */
+export function findStat(key: string): PickListStat | undefined {
   const column = strategyConfig.columns.find(candidate => candidate.key === key);
-  if (!column) return [];
+  if (!column) return undefined;
   const { label, percentage = false, lowerIsBetter = false } = column;
-  return [{ key, label, isPercentage: percentage, lowerIsBetter }];
-});
+  return { key, label, isPercentage: percentage, lowerIsBetter };
+}
+
+/** The stats the season chose for Pick Lists. The main scoring stat comes first. */
+export const pickListStats: PickListStat[] = pickListConfig.stats.flatMap(
+  key => findStat(key) ?? []
+);
 
 const hasPlayed = (team: TeamStats | undefined): team is TeamStats => (team?.matchCount ?? 0) > 0;
 
@@ -41,20 +46,16 @@ export const byStat =
     return (stat.lowerIsBetter ? first - second : second - first) || a.teamNumber - b.teamNumber;
   };
 
-const RESULTS = [
-  ['very', 'very effective'],
-  ['somewhat', 'somewhat effective'],
-  ['not', 'not effective'],
-] as const;
+const RESULTS = ['very', 'somewhat', 'not'] as const;
 
-/** Such as "2 times, very effective" or "3 times: 2 very effective, 1 not effective". */
+/** Such as "2 times, very effective" or "3 times (2 very, 1 not effective)". */
 export function describeDefense(record: DefenseRecord): string {
   const times = record.times === 1 ? 'once' : `${record.times} times`;
-  const results = RESULTS.filter(([key]) => record[key] > 0);
+  const results = RESULTS.filter(key => record[key] > 0);
   const [only] = results;
   if (!only) return times;
-  if (record[only[0]] === record.times) return `${times}, ${only[1]}`;
-  return `${times}: ${results.map(([key, text]) => `${record[key]} ${text}`).join(', ')}`;
+  if (record[only] === record.times) return `${times}, ${only} effective`;
+  return `${times} (${results.map(key => `${record[key]} ${key}`).join(', ')} effective)`;
 }
 
 /** Everyone who has defended this team. The ones it worked for most often come first. */

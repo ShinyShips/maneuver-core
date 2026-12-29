@@ -1,6 +1,6 @@
 # Pick Lists: build plan
 
-Status: approved on 2026-12-28. Steps 1 to 4 are done.
+Status: approved on 2026-12-28. Steps 1 to 5 are done.
 
 maneuver-core is the base for the 2027 app, so nothing here has to work with last season's saved lists,
 exported files or season setup.
@@ -120,7 +120,9 @@ phone layout is used until all three columns fit.
 ### 5. Look up
 
 - Tap the highlighted spot, such as "Who?", or **Look up**, to see every available team in number order
-- Type one to three numbers, or tap "..." beside a team or any team in the table
+- Tap a team in that list, "..." beside a team, or any team in the table, to see what is known about it
+- **Compare** picks a second and third team from the same list. With a real keyboard, typing one to three
+  numbers does it too
 - The need's stat first, then breakdowns and no-shows, notes, scout comments and the other stats
 - What a defender has done against each team, and "Who has defended this team?"
 - Closing it returns to exactly where you were

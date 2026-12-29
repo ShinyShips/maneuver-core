@@ -2,13 +2,9 @@ import { Button } from '@/core/components/ui/button';
 import { Input } from '@/core/components/ui/input';
 import type { AvailableTeam, Need } from '@/core/lib/allianceBoard';
 import { MAX_ALLIANCES } from '@/core/lib/allianceSelection';
-import { statText, type PickListStat } from '@/core/lib/pickListStats';
 import type { PickList } from '@/core/lib/pickListStorage';
-import { cn } from '@/core/lib/utils';
-import type { TeamStats } from '@/core/types/team-stats';
-import { TeamStatsDialog } from '@/game-template/pick-list-config';
 import { X } from 'lucide-react';
-import { useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
+import { useState, type FormEvent } from 'react';
 
 const TALL = 'h-12 text-base font-semibold';
 
@@ -37,152 +33,6 @@ export function NeedPanel({
         </Button>
       ))}
     </div>
-  );
-}
-
-export interface PanelAction {
-  label: string;
-  onClick: () => void;
-  isMain?: boolean;
-  /** Below the button, for what else it does. */
-  explanation?: string;
-}
-
-export function TeamPanel({
-  team,
-  stats,
-  shownStats,
-  note,
-  actions,
-}: {
-  team: number;
-  stats: TeamStats | undefined;
-  shownStats: PickListStat[];
-  note: string | undefined;
-  actions: PanelAction[];
-}) {
-  const rows: [string, ReactNode][] = [
-    ...shownStats.map((stat): [string, ReactNode] => [stat.label, statText(stats, stat)]),
-    ['Breakdowns', stats ? (stats.brokeDownCount ?? 0) : '—'],
-    ['No-shows', stats ? (stats.noShowCount ?? 0) : '—'],
-    ['Matches scouted', stats?.matchCount ?? 0],
-    ...(note ? [['Note', note] as [string, ReactNode]] : []),
-  ];
-  const [main, others] = [actions.filter(a => a.isMain), actions.filter(a => !a.isMain)];
-  return (
-    <>
-      <dl className="grid grid-cols-[104px_1fr] items-baseline gap-x-2 gap-y-2">
-        {rows.map(([label, value]) => (
-          <div key={label} className="contents">
-            <dt className="text-sm leading-tight text-muted-foreground">{label}</dt>
-            <dd className="text-base font-semibold">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      <TeamStatsDialog
-        teamNumber={team}
-        teamStats={stats}
-        variant="outline"
-        className="h-12 text-base"
-      />
-      {main.map(({ label, explanation, onClick }) => (
-        <div key={label} className="grid gap-1">
-          <Button className={TALL} onClick={onClick}>
-            {label}
-          </Button>
-          {explanation && (
-            <p className="text-center text-sm text-muted-foreground">{explanation}</p>
-          )}
-        </div>
-      ))}
-      <div className="grid grid-cols-2 gap-2.5">
-        {others.map(({ label, onClick }) => (
-          <Button key={label} variant="secondary" className={TALL} onClick={onClick}>
-            {label}
-          </Button>
-        ))}
-      </div>
-    </>
-  );
-}
-
-export function LookUpPanel({
-  teams,
-  listed,
-  describe,
-  addLabel,
-  canAdd,
-  onAdd,
-  onOpen,
-}: {
-  /** Everyone at the event. A typed number searches all of them. */
-  teams: number[];
-  /** Shown until a number is typed. Leave it out beside other lists. */
-  listed?: number[];
-  describe: (team: number) => string;
-  /** Such as "Add to 2". Null if no spot is waiting for a team. */
-  addLabel: string | null;
-  canAdd: (team: number) => boolean;
-  onAdd: (team: number, event: MouseEvent) => void;
-  onOpen: (team: number) => void;
-}) {
-  const [typed, setTyped] = useState('');
-  const exact = Number(typed);
-  const matches = typed
-    ? teams.filter(team => String(team).startsWith(typed)).sort((a, b) => a - b)
-    : (listed ?? []);
-  // This device may have neither the schedule nor a scouted match for a team. Only offer it when
-  // nothing else matches, because the start of a number isn't a team.
-  const rows = exact && matches.length === 0 ? [exact] : matches;
-  return (
-    <>
-      <Input
-        aria-label="Team number"
-        inputMode="numeric"
-        autoComplete="off"
-        placeholder="Team number"
-        className="h-11 shrink-0 text-lg"
-        // On a touch screen, the keyboard would cover the list.
-        autoFocus={listed && window.matchMedia('(pointer: fine)').matches}
-        value={typed}
-        onChange={event => setTyped(toTeam(event.target.value))}
-        onKeyDown={event => {
-          if (event.key !== 'Enter' || !exact) return;
-          onOpen(exact);
-        }}
-      />
-      <ul
-        aria-label={typed ? 'Matching teams' : 'Available teams'}
-        className={cn('grid content-start gap-2', listed && 'min-h-0 flex-1 overflow-y-auto')}
-      >
-        {rows.map(team => (
-          <li key={team} className="flex items-center gap-3">
-            <button
-              type="button"
-              className="min-h-12 min-w-0 flex-1 rounded-lg text-left leading-tight focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
-              onClick={() => onOpen(team)}
-            >
-              <span className="block text-xl leading-tight font-bold">{team}</span>
-              <span className="block text-sm text-muted-foreground">
-                {teams.includes(team) ? describe(team) : 'Not in this event’s data'}
-              </span>
-            </button>
-            {addLabel && canAdd(team) && (
-              <Button
-                variant="secondary"
-                className="h-12 min-w-24 text-base font-bold"
-                onClick={event => {
-                  setTyped('');
-                  onAdd(team, event);
-                }}
-              >
-                {addLabel}
-              </Button>
-            )}
-          </li>
-        ))}
-      </ul>
-    </>
   );
 }
 
