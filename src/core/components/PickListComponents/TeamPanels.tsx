@@ -74,7 +74,8 @@ export function TeamsPanel(props: TeamsPanelProps) {
         className="grid gap-2.5 bg-inherit"
       >
         {!only && (
-          <div role="row" className={cn('sticky top-0 bg-inherit pb-1', columns)}>
+          // Reaches over the padding above it, where rows would show while they scroll past.
+          <div role="row" className={cn('sticky -top-1 -mt-1 bg-inherit py-1', columns)}>
             {!isWide && <span role="columnheader" />}
             {teams.map(team => (
               <div key={team} role="columnheader" className="flex min-w-0 flex-col gap-1.5">
