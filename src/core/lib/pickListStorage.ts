@@ -1,4 +1,6 @@
 import { createSelection, type AllianceSelection } from '@/core/lib/allianceSelection';
+import { isDemoEvent } from '@/core/lib/demoEvent';
+import { getEventHistory } from '@/core/lib/tba/eventDataUtils';
 
 export interface PickList {
   id: string;
@@ -47,11 +49,20 @@ const createRecord = (): PickListRecord => ({
 const KEY_PREFIX = 'pickList_';
 export const pickListKey = (eventKey: string) => `${KEY_PREFIX}${eventKey.trim().toLowerCase()}`;
 
-/** The events with something saved, such as lists from another device. */
-export const pickListEvents = (): string[] =>
-  Object.keys(localStorage)
-    .filter(key => key.startsWith(KEY_PREFIX))
-    .map(key => key.slice(KEY_PREFIX.length));
+/** Whether anyone has started on lists or alliances. */
+export const isStarted = ({ lists, selection }: PickListRecord): boolean =>
+  lists.some(({ teams }) => teams.length > 0) || selection.alliances.flat().some(Boolean);
+
+/** Another event with lists, for when the selected one has none. Practice lists don't count. */
+export function findOtherLists(eventKey: string): string | null {
+  const others = Object.keys(localStorage)
+    .filter(key => key.startsWith(KEY_PREFIX) && key !== pickListKey(eventKey))
+    .map(key => key.slice(KEY_PREFIX.length))
+    .filter(event => !isDemoEvent(event) && isStarted(loadPickLists(event).record));
+  // The event used last is the likeliest one.
+  const recent = getEventHistory().map(event => event.eventKey.trim().toLowerCase());
+  return recent.find(event => others.includes(event)) ?? others[0] ?? null;
+}
 
 const MAX_UNDO = 20;
 

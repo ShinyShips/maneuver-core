@@ -496,6 +496,51 @@ describe('looking up teams', () => {
   });
 });
 
+describe('lists for another event', () => {
+  const NOTICE = /You have pick lists for 2027test/;
+  const openAt = async (eventKey: string) => {
+    setUp();
+    localStorage.setItem('eventKey', eventKey);
+    render(
+      <MemoryRouter>
+        <SidebarProvider>
+          <PickListPage />
+        </SidebarProvider>
+      </MemoryRouter>
+    );
+    await screen.findByRole('button', { name: 'Look up' });
+  };
+
+  it('are offered, and showing them selects their event', async () => {
+    await openAt('2027other');
+    expect(screen.getByText(NOTICE)).toBeTruthy();
+    press('Show them');
+    expect(screen.queryByText(NOTICE)).toBeNull();
+    expect(localStorage.getItem('eventKey')).toBe(EVENT);
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Pick Lists' }), { button: 0 });
+    expect(screen.getByRole('button', { name: 'Move team 1000, 1st of 8' })).toBeTruthy();
+  });
+
+  it('are left alone once this event has its own', async () => {
+    await openAt('2027other');
+    savePickLists('2027other', {
+      history: [],
+      record: {
+        ...loadPickLists('2027other').record,
+        lists: [{ id: 'main', name: 'Primary Pick List', role: null, teams: [7] }],
+      },
+    });
+    fireEvent(window, new StorageEvent('storage', { key: 'pickList_2027other' }));
+    await waitFor(() => expect(screen.queryByText(NOTICE)).toBeNull());
+    expect(saved().lists[0]!.teams).toHaveLength(8);
+  });
+
+  it('are not mentioned for the selected event', async () => {
+    await openAt(EVENT.toUpperCase());
+    expect(screen.queryByText(NOTICE)).toBeNull();
+  });
+});
+
 describe('building lists', () => {
   const tab = (name: string) =>
     fireEvent.mouseDown(screen.getByRole('tab', { name }), { button: 0 });

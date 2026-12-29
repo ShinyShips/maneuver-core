@@ -1,6 +1,5 @@
 import {
   loadPickLists,
-  pickListEvents,
   savePickLists,
   type PickList,
   type PickListRecord,
@@ -140,7 +139,6 @@ describe('receiving', () => {
       `You already have these pick lists for ${EVENT}. ${changed}`
     );
     expect(localStorage.getItem('eventKey')).toBe(EVENT);
-    expect(pickListEvents()).toEqual([EVENT]);
   });
 
   it('refuses anything that is not a pick list file', () => {

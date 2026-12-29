@@ -12,7 +12,6 @@ import { renderTeamPanel } from '@/core/components/PickListComponents/renderTeam
 import type { PanelAction } from '@/core/components/PickListComponents/TeamPanels';
 import { TeamsColumn } from '@/core/components/PickListComponents/TeamsColumn';
 import { Button } from '@/core/components/ui/button';
-import { GenericSelector } from '@/core/components/ui/generic-selector';
 import { usePanels } from '@/core/hooks/usePanels';
 import type { usePickLists } from '@/core/hooks/usePickLists';
 import { useTeamInfo } from '@/core/hooks/useTeamInfo';
@@ -49,13 +48,11 @@ interface ListBuilderProps {
   listId: string;
   onList: (id: string) => void;
   eventKey: string;
-  eventKeys: string[];
-  onEvent: (eventKey: string) => void;
 }
 
 /** Building the lists, usually the night before: choosing teams, and putting them in order. */
 export function ListBuilder(props: ListBuilderProps) {
-  const { view, onView, teams, onList, eventKey, eventKeys } = props;
+  const { view, onView, teams, onList, eventKey } = props;
   const { record, change, undo, undoLabel, isSaved, setNote } = props.pickLists;
   const { lists, selection, doNotPick } = record;
   const list = lists.find(({ id }) => id === props.listId) ?? lists[0]!;
@@ -336,21 +333,6 @@ export function ListBuilder(props: ListBuilderProps) {
 
   return (
     <div ref={pageRef} className="flex min-h-0 flex-1 flex-col gap-3 cramped:gap-2">
-      {eventKeys.length > 1 && (
-        <div className="flex shrink-0 items-center gap-2 pl-1.5">
-          <label htmlFor="pick-list-event" className="text-sm text-muted-foreground">
-            Event
-          </label>
-          <GenericSelector
-            id="pick-list-event"
-            label="Event"
-            className="min-h-11 max-w-60 font-semibold"
-            value={eventKey}
-            availableOptions={eventKeys}
-            onValueChange={props.onEvent}
-          />
-        </div>
-      )}
       {isDocked ? (
         // A panel takes the place of what this tab isn't about.
         <div className="grid min-h-0 flex-1 grid-cols-2 gap-6">

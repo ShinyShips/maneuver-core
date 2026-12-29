@@ -1,11 +1,13 @@
 import { AllianceBoard } from '@/core/components/PickListComponents/AllianceBoard';
+import { OtherEventNotice } from '@/core/components/PickListComponents/OtherEventNotice';
 import { ListBuilder } from '@/core/components/PickListComponents/ListBuilder';
 import { Tabs, TabsList, TabsTrigger } from '@/core/components/animate-ui/radix/tabs';
 import { useAllTeamStats } from '@/core/hooks/useAllTeamStats';
 import { usePickLists } from '@/core/hooks/usePickLists';
-import { loadSchedule } from '@/core/lib/matchScheduleStorage';
+import { adoptEvent, loadSchedule } from '@/core/lib/matchScheduleStorage';
 import { getStoredEventTeams } from '@/core/lib/tba';
-import { MAIN_LIST_ID, pickListEvents } from '@/core/lib/pickListStorage';
+import { findOtherLists, isStarted, MAIN_LIST_ID } from '@/core/lib/pickListStorage';
+import { cn } from '@/core/lib/utils';
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
@@ -19,23 +21,14 @@ const currentEvent = () => (localStorage.getItem('eventKey') ?? '').trim();
 const PickListPage = () => {
   const [searchParams] = useSearchParams();
   const [tab, setTab] = useState<Tab>(searchParams.get('tab') === 'lists' ? 'lists' : 'teams');
-  const [chosenEvent, setChosenEvent] = useState<string | null>(null);
+  const [selectedEvent, setSelectedEvent] = useState(currentEvent);
   const [listId, setListId] = useState(MAIN_LIST_ID);
   const { teamStats } = useAllTeamStats();
 
-  // Lists can arrive for an event that nobody has scouted here.
-  const eventKeys = useMemo(() => {
-    const byKey = new Map(
-      [...pickListEvents(), currentEvent(), ...teamStats.map(team => team.eventKey)]
-        .filter(Boolean)
-        .map(key => [normalize(key), key])
-    );
-    return [...byKey.values()].sort((a, b) => a.localeCompare(b));
-  }, [teamStats]);
-  const wanted = chosenEvent ?? currentEvent();
-  const eventKey =
-    eventKeys.find(key => normalize(key) === normalize(wanted)) ?? (wanted || eventKeys[0] || '');
+  const eventKey = selectedEvent || teamStats.find(team => team.eventKey)?.eventKey || '';
   const pickLists = usePickLists(eventKey);
+  const isEmpty = !isStarted(pickLists.record);
+  const listEvent = useMemo(() => (isEmpty ? findOtherLists(eventKey) : null), [isEmpty, eventKey]);
 
   const stats = useMemo(
     () => teamStats.filter(team => normalize(team.eventKey) === normalize(eventKey)),
@@ -61,7 +54,13 @@ const PickListPage = () => {
 
   return (
     // Every tab fills the screen, and only scrolls if it's very short.
-    <div className="mb-(--bottom-nav-height) flex h-[calc(100dvh-var(--header-height)-var(--bottom-nav-height,0px))] min-h-[520px] w-full flex-col gap-3 px-3 pt-2 pb-2.5 md:px-6 2xl:h-[calc(100dvh-var(--header-height)-1rem)] cramped:gap-2 cramped:pt-1.5">
+    <div
+      className={cn(
+        'mb-(--bottom-nav-height) flex h-[calc(100dvh-var(--header-height)-var(--bottom-nav-height,0px))] w-full flex-col gap-3 px-3 pt-2 pb-2.5 md:px-6 2xl:h-[calc(100dvh-var(--header-height)-1rem)] cramped:gap-2 cramped:pt-1.5',
+        // The notice needs room of its own.
+        listEvent ? 'min-h-[600px]' : 'min-h-[520px]'
+      )}
+    >
       <h1 className="sr-only">Pick Lists</h1>
       <Tabs value={tab} onValueChange={value => setTab(value as Tab)} className="shrink-0">
         <TabsList className="grid h-12 w-full grid-cols-3 cramped:h-11">
@@ -72,6 +71,16 @@ const PickListPage = () => {
           ))}
         </TabsList>
       </Tabs>
+      {listEvent && (
+        <OtherEventNotice
+          listEvent={listEvent}
+          selectedEvent={eventKey}
+          onShow={() => {
+            adoptEvent(listEvent);
+            setSelectedEvent(listEvent);
+          }}
+        />
+      )}
       {tab === 'alliances' ? (
         // The screen starts over for another event.
         <AllianceBoard key={eventKey} eventKey={eventKey} pickLists={pickLists} teams={teams} />
@@ -84,8 +93,6 @@ const PickListPage = () => {
           listId={listId}
           onList={setListId}
           eventKey={eventKey}
-          eventKeys={eventKeys}
-          onEvent={setChosenEvent}
         />
       )}
     </div>
