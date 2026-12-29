@@ -80,7 +80,7 @@ export function TeamsPanel(props: TeamsPanelProps) {
               <div key={team} role="columnheader" className="flex min-w-0 flex-col gap-1.5">
                 <button
                   type="button"
-                  className="flex-1 rounded-lg text-left leading-tight focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+                  className="flex flex-1 flex-col justify-start rounded-lg text-left leading-tight focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
                   onClick={() => props.onOpen(team)}
                 >
                   <span className="block text-xl leading-tight font-bold">{team}</span>
