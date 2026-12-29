@@ -43,6 +43,11 @@ doesn't need rankings, so it works the same with no connection.
   from trying the page. One tap on a team in the main list still works too.
 - There is no "Fill in top 8", and the app never works out who the next captain is.
 
+### Bottom sheets
+
+The app has one kind of bottom sheet, `ui/bottom-sheet.tsx`. Pick Lists and the picker used on phones for
+sorting, teams and events both use it. It has a handle and an X, and closes with a swipe down.
+
 ### Correcting a wrong pick
 
 - Tap the spot, then the right team. If that team was in another spot, it leaves that one, so a team

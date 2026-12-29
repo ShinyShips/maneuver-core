@@ -252,6 +252,18 @@ describe('less usual changes', () => {
     expect(await screen.findAllByRole('button', { name: 'Add to 1' })).toHaveLength(29);
   });
 
+  it('closes a sheet without changing anything', async () => {
+    setUp();
+    await open();
+    press('Look up');
+    const sheet = await screen.findByRole('dialog', { name: 'Look up a team' });
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(saved().selection.alliances).toEqual(TAKEN);
+    press('Alliance options');
+    expect(await screen.findByRole('dialog', { name: 'Alliance options' })).toBeTruthy();
+  });
+
   it('leaves out picked and declined teams when looking up a pick', async () => {
     setUp();
     await open();

@@ -69,6 +69,9 @@ export function AllianceBoard({ pickLists, teams }: AllianceBoardProps) {
   const [panel, setPanel] = useState<Panel | null>(() =>
     myTeam === undefined ? { kind: 'myTeam' } : null
   );
+  // A sheet that was closed keeps its contents while it slides away.
+  const [lastPanel, setLastPanel] = useState(panel);
+  if (panel && panel !== lastPanel) setLastPanel(panel);
   const [filling, setFilling] = useState<Spot | null>(null);
   const [needKey, setNeedKey] = useState(() => localStorage.getItem(NEED_KEY));
   const needs = needsFor(lists, pickListStats);
@@ -255,8 +258,9 @@ export function AllianceBoard({ pickLists, teams }: AllianceBoardProps) {
   );
 
   const renderPanel = () => {
-    const frame = { isDocked, onClose: () => setPanel(null) };
-    switch (panel?.kind) {
+    const shown = panel ?? (isDocked ? null : lastPanel);
+    const frame = { isDocked, isOpen: panel !== null, onClose: () => setPanel(null) };
+    switch (shown?.kind) {
       case 'need':
         return (
           <PanelFrame
@@ -277,13 +281,13 @@ export function AllianceBoard({ pickLists, teams }: AllianceBoardProps) {
         );
       case 'team':
         return (
-          <PanelFrame {...frame} title={`Team ${panel.team}`} detail={describeTeam(panel.team)}>
+          <PanelFrame {...frame} title={`Team ${shown.team}`} detail={describeTeam(shown.team)}>
             <TeamPanel
-              team={panel.team}
-              stats={statsOf(panel.team)}
+              team={shown.team}
+              stats={statsOf(shown.team)}
               shownStats={pickListStats}
-              note={notes[panel.team]}
-              actions={teamActions(panel.team)}
+              note={notes[shown.team]}
+              actions={teamActions(shown.team)}
             />
           </PanelFrame>
         );
@@ -312,7 +316,7 @@ export function AllianceBoard({ pickLists, teams }: AllianceBoardProps) {
         );
       case 'backups':
         return (
-          <PanelFrame {...frame} hasInput title="Backup Teams" detail="In case a robot can’t play">
+          <PanelFrame {...frame} isTall title="Backup Teams" detail="In case a robot can’t play">
             <BackupsPanel
               backups={backups}
               describe={describeTeam}
@@ -328,8 +332,8 @@ export function AllianceBoard({ pickLists, teams }: AllianceBoardProps) {
         };
         return (
           <PanelFrame
-            isDocked={isDocked}
-            hasInput
+            {...frame}
+            isTall
             // Closing it counts as an answer, so that it only asks once.
             onClose={() => save(myTeam ?? null)}
             title="What’s your team number?"
@@ -341,7 +345,7 @@ export function AllianceBoard({ pickLists, teams }: AllianceBoardProps) {
       }
       case 'look':
         return (
-          <PanelFrame {...frame} hasInput title="Look up a team">
+          <PanelFrame {...frame} isTall title="Look up a team">
             {renderLookUp(
               available
                 .filter(({ team, group }) => group !== 'declined' || canAdd(team))
