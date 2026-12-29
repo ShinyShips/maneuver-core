@@ -173,6 +173,7 @@ export function OperatorDatasetAccessPanel({
               <Label htmlFor="cleanup-provisioning-target">Device to give permission to</Label>
               <OperatorSelect
                 id="cleanup-provisioning-target"
+                sheetTitle="Device to give permission to"
                 value={state.cleanupProvisioningTargetDeviceId}
                 placeholder="Select a joined device"
                 disabled={busy || !state.activeDataset || state.joinedDevices.length === 0}
@@ -398,6 +399,7 @@ function DevicePermissions({
         <Label htmlFor="permission-device">Device to manage</Label>
         <OperatorSelect
           id="permission-device"
+          sheetTitle="Device to manage"
           value={selected?.deviceId ?? ''}
           placeholder="Select a joined device"
           disabled={busy}

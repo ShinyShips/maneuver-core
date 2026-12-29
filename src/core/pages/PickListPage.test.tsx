@@ -160,6 +160,7 @@ describe('following alliance selection', () => {
   });
 
   it('ignores the second half of a double tap', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
     setUp();
     await open();
     fireEvent.click(card(4001), { detail: 1 });
@@ -230,6 +231,7 @@ describe('less usual changes', () => {
   });
 
   it('lists every available team when the highlighted spot is tapped', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
     await open();
     fireEvent.click(spot(1, 'Captain'), { detail: 1 });
     const sheet = await screen.findByRole('dialog', { name: 'Look up a team' });

@@ -50,6 +50,7 @@ export function OperatorRejoinRecoveryPanel({
             <Label htmlFor="operator-rejoin-batch">Work to review</Label>
             <OperatorSelect
               id="operator-rejoin-batch"
+              sheetTitle="Work to review"
               value={state.selectedRejoinBatchId}
               placeholder="Choose work to review"
               disabled={busy || !cleanupAuthorityReady}

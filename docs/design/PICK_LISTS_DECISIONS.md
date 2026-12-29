@@ -48,6 +48,9 @@ doesn't need rankings, so it works the same with no connection.
 The app has one kind of bottom sheet, `ui/bottom-sheet.tsx`. Pick Lists and the picker used on phones for
 sorting, teams and events both use it. It has a handle and an X, and closes with a swipe down.
 
+A list with more than 10 options opens in a sheet, because a long dropdown is hard to use on a phone.
+Shorter ones, and all lists on wide screens, open as a dropdown.
+
 ### Correcting a wrong pick
 
 - Tap the spot, then the right team. If that team was in another spot, it leaves that one, so a team

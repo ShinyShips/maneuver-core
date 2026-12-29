@@ -3,7 +3,7 @@ import { Button } from "@/core/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/core/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/core/components/ui/select";
 import { CheckIcon, ChevronDownIcon } from "lucide-react";
-import { useIsMobile } from "@/core/hooks/use-mobile";
+import { useOpensAsSheet } from "@/core/hooks/useOpensAsSheet";
 import { cn } from "@/core/lib/utils";
 
 interface GenericSelectorBaseProps {
@@ -13,6 +13,9 @@ interface GenericSelectorBaseProps {
   displayFormat?: (value: string) => string;
   buttonDisplayFormat?: (value: string) => string;
   className?: string;
+  /** For the button that opens it, so that a label can name it. */
+  id?: string;
+  disabled?: boolean;
 }
 
 interface GenericSingleSelectorProps extends GenericSelectorBaseProps {
@@ -47,6 +50,10 @@ function toggleMultiSelection(currentValues: string[], nextValue: string): strin
   return updatedValues.length === 0 ? ["all"] : updatedValues;
 }
 
+/**
+ * A dropdown for a few options, and a bottom sheet for more unless the screen is wide. Use it for lists
+ * that can get long, such as teams and events.
+ */
 export const GenericSelector = (props: GenericSelectorProps) => {
   const {
     label,
@@ -55,9 +62,11 @@ export const GenericSelector = (props: GenericSelectorProps) => {
     displayFormat = (val) => val,
     buttonDisplayFormat,
     className = "",
+    id,
+    disabled,
   } = props;
 
-  const isMobile = useIsMobile();
+  const opensAsSheet = useOpensAsSheet(availableOptions.length);
   const isMultiSelect = props.multiSelect === true;
   const selectedValues = isMultiSelect ? props.values : [props.value || ""];
 
@@ -80,11 +89,11 @@ export const GenericSelector = (props: GenericSelectorProps) => {
       props.onValuesChange(toggleMultiSelection(props.values, nextValue));
     };
 
-    if (isMobile) {
+    if (opensAsSheet) {
       return (
         <BottomSheet>
           <BottomSheetTrigger asChild>
-            <Button variant="outline" className={`w-full justify-between h-9 ${className}`}>
+            <Button id={id} disabled={disabled} variant="outline" className={`w-full justify-between h-9 ${className}`}>
               <span className="truncate">{getMultiDisplayText(selectedValues)}</span>
               <ChevronDownIcon className="h-4 w-4 opacity-50" />
             </Button>
@@ -129,7 +138,7 @@ export const GenericSelector = (props: GenericSelectorProps) => {
     return (
       <Popover>
         <PopoverTrigger asChild>
-          <Button variant="outline" className={`w-full justify-between h-9 ${className}`}>
+          <Button id={id} disabled={disabled} variant="outline" className={`w-full justify-between h-9 ${className}`}>
             <span className="truncate">{getMultiDisplayText(selectedValues)}</span>
             <ChevronDownIcon className="h-4 w-4 opacity-50" />
           </Button>
@@ -160,11 +169,11 @@ export const GenericSelector = (props: GenericSelectorProps) => {
 
   const singleValue = props.value;
 
-  if (isMobile) {
+  if (opensAsSheet) {
     return (
       <BottomSheet>
         <BottomSheetTrigger asChild>
-          <Button variant="outline" className={`w-full justify-between h-9 ${className}`}>
+          <Button id={id} disabled={disabled} variant="outline" className={`w-full justify-between h-9 ${className}`}>
             <span className="truncate">{getDisplayText(singleValue)}</span>
             <ChevronDownIcon className="h-4 w-4 opacity-50" />
           </Button>
@@ -176,7 +185,7 @@ export const GenericSelector = (props: GenericSelectorProps) => {
                 <Button
                   variant="outline"
                   className={cn(
-                    "w-full justify-start h-14 px-5 text-base font-medium rounded-xl border-border transition-all text-left",
+                    "w-full justify-start h-auto min-h-14 whitespace-normal [overflow-wrap:anywhere] px-5 text-base font-medium rounded-xl border-border transition-all text-left",
                     singleValue === "none"
                       ? "bg-primary text-primary-foreground dark:bg-primary dark:text-primary-foreground hover:opacity-90 active:scale-[0.98]"
                       : "bg-muted/30 text-muted-foreground hover:bg-muted/50 dark:bg-muted/10 dark:text-muted-foreground"
@@ -192,7 +201,7 @@ export const GenericSelector = (props: GenericSelectorProps) => {
                 <Button
                   variant="outline"
                   className={cn(
-                    "w-full justify-start h-14 px-5 text-base font-medium rounded-xl border-border transition-all text-left",
+                    "w-full justify-start h-auto min-h-14 whitespace-normal [overflow-wrap:anywhere] px-5 text-base font-medium rounded-xl border-border transition-all text-left",
                     singleValue === "all"
                       ? "bg-primary text-primary-foreground dark:bg-primary dark:text-primary-foreground hover:opacity-90 active:scale-[0.98]"
                       : "bg-muted/30 text-muted-foreground hover:bg-muted/50 dark:bg-muted/10 dark:text-muted-foreground"
@@ -208,7 +217,7 @@ export const GenericSelector = (props: GenericSelectorProps) => {
                 <Button
                   variant="outline"
                   className={cn(
-                    "w-full justify-start h-14 px-5 text-base font-medium rounded-xl border-border transition-all text-left",
+                    "w-full justify-start h-auto min-h-14 whitespace-normal [overflow-wrap:anywhere] px-5 text-base font-medium rounded-xl border-border transition-all text-left",
                     singleValue === option
                       ? "bg-primary text-primary-foreground dark:bg-primary dark:text-primary-foreground hover:opacity-90 active:scale-[0.98]"
                       : "bg-muted/30 text-muted-foreground hover:bg-muted/50 dark:bg-muted/10 dark:text-muted-foreground"
@@ -228,8 +237,8 @@ export const GenericSelector = (props: GenericSelectorProps) => {
   }
 
   return (
-    <Select value={singleValue || "none"} onValueChange={props.onValueChange}>
-      <SelectTrigger className={`h-9 w-full ${className}`}>
+    <Select value={singleValue || "none"} onValueChange={props.onValueChange} disabled={disabled}>
+      <SelectTrigger id={id} className={`h-9 w-full ${className}`}>
         <span className="truncate">{getDisplayText(singleValue)}</span>
       </SelectTrigger>
       <SelectContent>
