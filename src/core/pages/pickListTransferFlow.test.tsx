@@ -106,10 +106,17 @@ it('opens its own QR code, and arrives on another device that chose nothing', as
     if (!screen.queryByTestId('camera')) break;
     await act(() => qr.onScan!([{ rawValue }]));
   }
-  // They show right away, without choosing the event first.
+  // It ends like every other scan.
+  expect(await screen.findByText('Pick lists received!')).toBeInTheDocument();
+  expect(screen.getByText('2 lists, 1 note')).toBeInTheDocument();
+  expect(await button('Scan Another')).toBeInTheDocument();
+  await user.click(await button('Done'));
+  expect(receiver.router.state.location.pathname).toBe('/qr-transfer');
+
+  // They show on Pick Lists without choosing the event first.
+  await act(() => receiver.router.navigate('/pick-list?tab=lists'));
   expect(await button('Move team 1000, 1st of 2')).toBeInTheDocument();
   expect(await button(/^Defense/)).toBeInTheDocument();
-  expect(receiver.router.state.location.pathname).toBe('/pick-list');
   expect(lists()).toEqual([
     ['Primary Pick List', [1000, 2001]],
     ['Defense', [3006]],
@@ -145,7 +152,9 @@ it('goes through a file, is only ever added, and can be undone', async () => {
     ])
   );
 
-  await waitFor(() => expect(receiver.router.state.location.pathname).toBe('/pick-list'));
+  // It stays there, ready for another file.
+  expect(await button('Select JSON Data File')).toBeInTheDocument();
+  await act(() => receiver.router.navigate('/pick-list?tab=lists'));
   await user.click(await button(/^Undo\s*received lists/));
   expect(lists()).toEqual([['Primary Pick List', [7]]]);
   expect(loadPickLists(EVENT).record.notes).toEqual({});

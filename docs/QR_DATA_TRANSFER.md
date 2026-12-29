@@ -73,7 +73,7 @@ After scanning, the app may ask who is scouting, or whether to replace or merge 
 
 **Share by QR** in **List options** on the Pick Lists page opens the code for that event directly, using the link `/qr-transfer?type=pick-lists&event={eventKey}`. When Pick Lists is chosen on the QR page instead, it sends the selected event's lists.
 
-The other device switches to the lists' event and opens them, even if it already had them. The lists are only ever added:
+The other device switches to the lists' event, even if it already had them, so they are there when Pick Lists is opened. The scan ends on the same **Received** screen as any other. The lists are only ever added:
 
 - A list with the same name gets "(received)" after it. If this device's list is still empty, it is filled instead.
 - An identical list isn't added twice.

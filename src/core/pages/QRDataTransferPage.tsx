@@ -365,10 +365,7 @@ const QRDataTransferPage = () => {
         'pick-lists': {
             loadData: async () => createPickListsPayload(pickListEventKey),
             saveData: (data: unknown) => {
-                if (!isPickListsPayload(data)) return;
-                toast.success(receivePickLists(data));
-                // Show them, instead of a screen that says they arrived.
-                navigate('/pick-list?tab=lists');
+                if (isPickListsPayload(data)) toast.success(receivePickLists(data));
             },
             validateData: isPickListsPayload,
             getDataSummary: (data: unknown) => (isPickListsPayload(data) ? describePayload(data) : ''),
