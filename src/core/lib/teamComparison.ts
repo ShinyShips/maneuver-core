@@ -1,13 +1,7 @@
 import type { Need } from '@/core/lib/allianceBoard';
-import {
-  defendedBy,
-  describeDefense,
-  findStat,
-  statText,
-  statValue,
-  type PickListStat,
-} from '@/core/lib/pickListStats';
-import type { DefenseRecord, PickListRole } from '@/core/types/pick-list-config';
+import { defendedBy, describeDefense, type DefenseRecord } from '@/core/lib/defense';
+import { findStat, statText, statValue, type PickListStat } from '@/core/lib/pickListStats';
+import type { PickListRole } from '@/core/types/pick-list-config';
 import type { TeamStats } from '@/core/types/team-stats';
 
 export interface LookedUpTeam {
@@ -34,7 +28,7 @@ export interface ComparisonRow {
 export interface Season {
   stats: PickListStat[];
   roles: PickListRole[];
-  /** Null if this season's scouts don't record who a robot defended. */
+  /** Null if nobody recorded any defense. */
   defense: DefenseRecord[] | null;
 }
 

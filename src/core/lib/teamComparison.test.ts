@@ -1,7 +1,7 @@
 import { needsFor, type Need } from '@/core/lib/allianceBoard';
+import type { DefenseRecord } from '@/core/lib/defense';
 import type { PickListStat } from '@/core/lib/pickListStats';
 import type { PickList } from '@/core/lib/pickListStorage';
-import type { DefenseRecord } from '@/core/types/pick-list-config';
 import type { TeamStats } from '@/core/types/team-stats';
 import { describe, expect, it } from 'vitest';
 import { compareTeams, type LookedUpTeam, type Season } from './teamComparison';

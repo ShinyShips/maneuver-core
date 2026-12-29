@@ -3,6 +3,8 @@
  * This is the output of the centralized calculateTeamStats function.
  */
 
+import type { DefenseRecord } from "@/core/lib/defense";
+
 export interface TeamStats {
     // Basic info
     teamNumber: number;
@@ -13,6 +15,8 @@ export interface TeamStats {
     brokeDownCount?: number;
     /** Matches the robot never appeared for. */
     noShowCount?: number;
+    /** Who it defended, and how that went. Core adds this, so the season's code doesn't have to. */
+    defended?: DefenseRecord[];
 
     // Aggregate scores
     totalPoints: number;

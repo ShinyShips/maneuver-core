@@ -13,6 +13,7 @@ import {
   downloadPitScoutingImagesOnly,
 } from '@/core/lib/pitScoutingUtils';
 import { gamificationDB as gameDB } from '@/game-template/gamification';
+import { defenseText } from '@/core/lib/defense';
 import { csvExcludedFields, pitCsvExcludedFields } from '@/game-template/transformation';
 import { Separator } from '@/core/components/ui/separator';
 import {
@@ -149,6 +150,8 @@ const JSONDataTransferPage = () => {
               if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
                 // Recursively flatten nested objects
                 Object.assign(flattened, flattenObject(value, newKey));
+              } else if (newKey === 'teleop.defense') {
+                flattened[newKey] = defenseText(value);
               } else if (Array.isArray(value)) {
                 // Convert arrays to JSON strings to prevent [object Object] in CSV
                 flattened[newKey] = JSON.stringify(value);
@@ -250,9 +253,7 @@ const JSONDataTransferPage = () => {
           break;
         }
         case 'pitScoutingImagesOnly': {
-          alert(
-            'CSV export not available for images-only data. Use JSON download instead.'
-          );
+          alert('CSV export not available for images-only data. Use JSON download instead.');
           return;
         }
         case 'matchSchedule': {

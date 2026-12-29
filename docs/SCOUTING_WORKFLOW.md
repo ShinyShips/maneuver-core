@@ -77,9 +77,9 @@ Each season chooses how scouts record auto and teleop, with `scoringInput` in `g
 
 With the map in auto, the Auto Start page turns off, because the map asks for the start position.
 
-## Broken Down and No Show
+## Broken Down, Defense and No Show
 
-Both work the same in every game, so the shell owns them.
+These work the same in every game, so the shell owns them.
 
 - **Broken Down** means the robot is on the field but can't drive: dead, disconnected or tipped over. A
   broken mechanism goes in the comment instead. The button is on the Auto and Teleop pages (or press X).
@@ -87,10 +87,16 @@ Both work the same in every game, so the shell owns them.
 - Each match saves `brokenDownCount` and `brokenDownDuration` (milliseconds) in `gameData.auto` and
   `gameData.teleop`. Stats count the match once, however often the robot stopped. Use `didBreakDown()`
   from `src/core/lib/brokenDown.ts`.
+- **Defense** is on the Teleop page (or press Q). Each time the robot defends, the scout chooses the
+  opponent and whether it was very, somewhat or not effective. The three opponents come from the
+  schedule. Without one, the scout types the number.
+- Each time is saved in `gameData.teleop.defense` as `{ team, result }`. A match without defense leaves
+  it out. `src/core/lib/defense.ts` adds them up, and `TeamStats.defended` holds the totals.
+- "Defended by" is worked out from the scouts who watched the defenders. Nobody records it twice.
 - **No Show** means the robot never appeared. It has its own count and is left out of averages. The
   button is on Auto Start, or on the Auto page if a season turns Auto Start off.
-- `ScoringSections` receives `isBrokenDown` and `onBrokenDownToggle`. A full-screen version covers the
-  page's own button, so it needs to show one.
+- `ScoringSections` receives `isBrokenDown`, `onBrokenDownToggle`, `defenseCount` and `onDefense`. A full-screen version covers the
+  page's own buttons, so it needs to show them.
 
 ## Current responsibilities
 

@@ -1,4 +1,3 @@
-import type { DefenseRecord } from '@/core/types/pick-list-config';
 import type { TeamStats } from '@/core/types/team-stats';
 import { getSortValue, pickListConfig } from '@/game-template/pick-list-config';
 import { strategyConfig } from '@/game-template/strategy-config';
@@ -45,30 +44,3 @@ export const byStat =
       return Number(first === null) - Number(second === null) || a.teamNumber - b.teamNumber;
     return (stat.lowerIsBetter ? first - second : second - first) || a.teamNumber - b.teamNumber;
   };
-
-const RESULTS = ['very', 'somewhat', 'not'] as const;
-
-/** Such as "2 times, very effective" or "3 times (2 very, 1 not effective)". */
-export function describeDefense(record: DefenseRecord): string {
-  const times = record.times === 1 ? 'once' : `${record.times} times`;
-  const results = RESULTS.filter(key => record[key] > 0);
-  const [only] = results;
-  if (!only) return times;
-  if (record[only] === record.times) return `${times}, ${only} effective`;
-  return `${times} (${results.map(key => `${record[key]} ${key}`).join(', ')} effective)`;
-}
-
-/** Everyone who has defended this team. The ones it worked for most often come first. */
-export const defendersOf = (records: DefenseRecord[], target: number): DefenseRecord[] =>
-  records
-    .filter(record => record.target === target)
-    .sort(
-      (a, b) =>
-        b.very - a.very || b.somewhat - a.somewhat || a.not - b.not || a.defender - b.defender
-    );
-
-/** Everyone this team has defended, the most often first. It isn't a score. */
-export const defendedBy = (records: DefenseRecord[], defender: number): DefenseRecord[] =>
-  records
-    .filter(record => record.defender === defender)
-    .sort((a, b) => b.times - a.times || a.target - b.target);

@@ -127,7 +127,7 @@ export const toggles = {
     teleop: {
         teleopToggle: {
             label: "Teleop Toggle",
-            description: "Example: Played Defense",
+            description: "Example: Fed Another Robot",
         },
     },
     endgame: {

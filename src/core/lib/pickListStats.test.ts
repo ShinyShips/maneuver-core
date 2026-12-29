@@ -1,14 +1,6 @@
-import type { DefenseRecord } from '@/core/types/pick-list-config';
 import type { TeamStats } from '@/core/types/team-stats';
 import { describe, expect, it } from 'vitest';
-import {
-  byStat,
-  defendedBy,
-  defendersOf,
-  describeDefense,
-  statText,
-  type PickListStat,
-} from './pickListStats';
+import { byStat, statText, type PickListStat } from './pickListStats';
 
 const points: PickListStat = {
   key: 'totalPoints',
@@ -35,37 +27,5 @@ describe('stats', () => {
     expect(statText(teams[0], { ...points, isPercentage: true })).toBe('10%');
     expect(statText(teams[1], points)).toBe('—');
     expect(statText(undefined, points)).toBe('—');
-  });
-});
-
-describe('defense', () => {
-  const record = (defender: number, target: number, very = 0, somewhat = 0, not = 0, more = 0) => ({
-    defender,
-    target,
-    times: very + somewhat + not + more,
-    very,
-    somewhat,
-    not,
-  });
-  const records: DefenseRecord[] = [
-    record(4002, 3011, 0, 1),
-    record(3006, 4006, 0, 0, 1),
-    record(3006, 3011, 2),
-    record(3001, 3011, 1),
-  ];
-
-  it('says how each time went', () => {
-    expect(describeDefense(record(1, 2, 2))).toBe('2 times, very effective');
-    expect(describeDefense(record(1, 2, 0, 0, 1))).toBe('once, not effective');
-    expect(describeDefense(record(1, 2, 2, 0, 1))).toBe('3 times (2 very, 1 not effective)');
-    expect(describeDefense(record(1, 2, 1, 0, 0, 1))).toBe('2 times (1 very effective)');
-    expect(describeDefense(record(1, 2, 0, 0, 0, 1))).toBe('once');
-  });
-
-  it('answers for any target and any defender', () => {
-    expect(defendersOf(records, 3011).map(({ defender }) => defender)).toEqual([3006, 3001, 4002]);
-    expect(defendersOf(records, 4006).map(({ defender }) => defender)).toEqual([3006]);
-    expect(defendersOf(records, 1)).toEqual([]);
-    expect(defendedBy(records, 3006).map(({ target }) => target)).toEqual([3011, 4006]);
   });
 });

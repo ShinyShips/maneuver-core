@@ -111,7 +111,7 @@ These aren't bindings. The shell imports them from `src/game-template/`, so a ye
 | `game-schema.ts` | Actions, toggles, points and pages. `scoringInput` picks buttons or the field map for auto and for teleop. |
 | `field-map-config.ts` | The field map: its buttons, zones and start positions. Match Strategy and Pit Scouting use it for autos, even if scouts record with buttons. See [FIELD_MAP.md](FIELD_MAP.md). |
 | `match-strategy-config.ts` | The numbers each stat source shows, and where robots start on Match Strategy. `sources` is required. See [MATCH_STRATEGY.md](MATCH_STRATEGY.md). |
-| `pick-list-config.ts` | What Pick Lists shows and sorts by: the main stats, the roles for role lists, team filters and, if scouts record it, who each robot defended. |
+| `pick-list-config.ts` | What Pick Lists shows and sorts by: the main stats, the roles for role lists, and team filters. |
 | `assets/field.png` | The picture of the field. |
 
 It also imports `transformation.ts`, `scoring.ts` and `gamification/`.

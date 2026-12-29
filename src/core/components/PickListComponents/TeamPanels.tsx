@@ -1,9 +1,8 @@
 import { Button } from '@/core/components/ui/button';
 import { count } from '@/core/lib/allianceBoard';
-import { describeDefense } from '@/core/lib/pickListStats';
+import { describeDefense, type DefenseRecord } from '@/core/lib/defense';
 import type { ComparisonRow } from '@/core/lib/teamComparison';
 import { cn } from '@/core/lib/utils';
-import type { DefenseRecord } from '@/core/types/pick-list-config';
 import type { TeamStats } from '@/core/types/team-stats';
 import { TeamStatsDialog } from '@/game-template/pick-list-config';
 import { useState, type MouseEvent } from 'react';
@@ -37,7 +36,7 @@ interface TeamsPanelProps extends AddProps {
   describe: (team: number) => string;
   onOpen: (team: number) => void;
   onCompare: () => void;
-  /** Leave this out if this season doesn't record defense. */
+  /** Leave this out if nobody recorded any defense. */
   onDefenders?: (team: number) => void;
 }
 

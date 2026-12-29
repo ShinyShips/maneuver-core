@@ -22,8 +22,8 @@ These came up while planning, and were approved with it.
    season built is lost.
 4. **Sending lists sends the lists, notes and "Do not pick" marks, but not the alliances.** Picks change
    every minute during selection, so a copy would soon be out of date.
-5. **"Who has defended this team?" needs defense records from the season's app.** The core app has none,
-   so it won't show the question by itself.
+5. **"Who has defended this team?" uses defense that scouts record in core**, with a button on the
+   Teleop page. This was first left to each season's app. Without records, the question doesn't show.
 
 ## How it fits together
 
@@ -67,12 +67,11 @@ Your team number and the current need are saved separately on the device.
 
 ### What a season supplies
 
-The starter template has an example of each. Defense records are optional.
+The starter template has an example of each.
 
 - `lowerIsBetter` on a stat, for numbers such as cycle time
 - the few stats to show here, with the main scoring stat first. The default is total points
 - roles for role lists, and which stat Look up shows first for each
-- defense records: who defended whom, how many times, and how it went
 
 Filters, sorting and the season's stats window stay as they are.
 

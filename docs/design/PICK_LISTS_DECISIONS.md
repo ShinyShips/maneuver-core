@@ -93,7 +93,8 @@ the right target might be the lowest scorer or the other alliance's own defender
 - Looking up a defender lists each team it has defended and how each time went, such as "3011: 2 times,
   very effective" and "4006: once, not effective". This replaces the "Defended 3011" row.
 - "Who has defended this team?" works for any team in any alliance, whatever its role.
-- The **Defenders** button on a team asks that question. It only shows if the season supplies records.
+- The **Defenders** button on a team asks that question. It only shows if scouts
+  recorded any defense. Recording it is part of core, in every season.
 - With a defense need, the available teams follow the team's own defense list, not a calculated order.
 
 ### Comparing teams in Look up

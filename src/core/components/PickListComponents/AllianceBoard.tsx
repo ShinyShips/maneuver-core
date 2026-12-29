@@ -41,8 +41,9 @@ import {
   type AllianceSelection,
   type Spot,
 } from '@/core/lib/allianceSelection';
+import { defendersOf } from '@/core/lib/defense';
 import { loadMyTeam, saveMyTeam } from '@/core/lib/myTeam';
-import { defendersOf, pickListStats } from '@/core/lib/pickListStats';
+import { pickListStats } from '@/core/lib/pickListStats';
 import { MAIN_LIST_ID } from '@/core/lib/pickListStorage';
 import { compareTeams } from '@/core/lib/teamComparison';
 import { readSearch, searchAfter } from '@/core/lib/teamSearch';
@@ -98,12 +99,10 @@ export function AllianceBoard({ eventKey, pickLists, teams }: AllianceBoardProps
     [record, teams, need.key]
   );
   const comments = useScoutComments(eventKey);
-  const defense = useMemo(
-    () =>
-      pickListConfig.getDefenseRecords?.(teams.flatMap(({ stats }) => (stats ? [stats] : []))) ??
-      null,
-    [teams]
-  );
+  const defense = useMemo(() => {
+    const records = teams.flatMap(({ stats }) => stats?.defended ?? []);
+    return records.length > 0 ? records : null;
+  }, [teams]);
   const statsOf = (team: number) => teams.find(entry => entry.team === team)?.stats;
 
   const boardRef = useRef<HTMLDivElement>(null);

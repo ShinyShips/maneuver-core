@@ -65,7 +65,7 @@ export const actions: ActionDefinition[] = [
 
 export const toggles: ToggleDefinition[] = [
     { key: 'toggle1', label: 'Mobility', defaultValue: false },
-    { key: 'toggle2', label: 'Played Defense', defaultValue: false },
+    { key: 'toggle2', label: 'Fed Another Robot', defaultValue: false },
 ];
 
 export const endgameOptions: EndgameOption[] = [
@@ -148,8 +148,6 @@ export const pickListConfig: PickListConfig = {
         { key: "defense", label: "Defense", first: "defense" },
         { key: "scoring", label: "Scoring", first: "totalPoints" },
     ],
-    // Optional: who each robot defended and how it went
-    getDefenseRecords: (teams) => [...],
 };
 
 // Sort options (auto-derived from strategy columns)

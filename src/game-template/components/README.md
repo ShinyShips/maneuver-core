@@ -125,7 +125,7 @@ The field selector uses a **unified configuration** from `analysis.ts`:
 
 ### `StatusToggles.tsx`
 
-**Purpose:** Phase-specific toggle buttons for tracking robot status (auto bonuses, defense, climbing, issues)
+**Purpose:** Phase-specific toggle buttons for tracking robot status (auto bonuses, climbing, issues)
 
 **Current Component:** Placeholder with examples for each phase
 
@@ -134,7 +134,7 @@ The field selector uses a **unified configuration** from `analysis.ts`:
 2. Replace the placeholder with your status toggle UI
 3. Define phase-specific toggles:
    - **Auto:** Line crossing, taxi points, mobility bonuses
-   - **Teleop:** Defense played, positioning, special abilities
+   - **Teleop:** Positioning, special abilities. Core has its own Defense button
    - **Endgame:** Climbing attempts, parking, issues (climb failed, broke down)
 4. Group related toggles into sections (e.g., "Climbing" and "Issues" in 2025)
 5. Create toggle buttons for each status option

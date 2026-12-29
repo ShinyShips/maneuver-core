@@ -11,6 +11,7 @@ import { Badge } from "@/core/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/core/components/animate-ui/radix/tabs";
 import { GenericSelector } from "@/core/components/ui/generic-selector";
 import { DataAttribution } from "@/core/components/DataAttribution";
+import { DefenseHistory } from "@/core/components/team-stats/DefenseHistory";
 import { TeamStatsFieldSettingsSheet, type TeamStatsFieldOption } from "@/core/components/team-stats/TeamStatsFieldSettingsSheet";
 // PitDataDisplay import removed (will use one from game-template)
 import { useTeamStats } from "@/core/hooks/useTeamStats";
@@ -126,6 +127,11 @@ export function TeamStatsPage(props: TeamStatsPageProps) {
         }
         return selectedEvents;
     }, [selectedEvents]);
+
+    const selectedEventKeys = useMemo(
+        () => (selectedEventFilter === undefined ? undefined : [selectedEventFilter].flat()),
+        [selectedEventFilter]
+    );
 
     const selectedEventForChildren = useMemo<string | undefined>(() => {
         if (selectedEvents.length === 1) {
@@ -559,6 +565,18 @@ export function TeamStatsPage(props: TeamStatsPageProps) {
 
                             {/* Performance Tab */}
                             <TabsContent value="performance">
+                                <div className="space-y-6 not-empty:mb-6">
+                                    {[selectedTeam, compareTeam]
+                                        .filter(team => Number(team) > 0)
+                                        .map(team => (
+                                            // Changed matches are read again.
+                                            <DefenseHistory
+                                                key={`${team} ${statsRefreshKey}`}
+                                                teamNumber={Number(team)}
+                                                eventKeys={selectedEventKeys}
+                                            />
+                                        ))}
+                                </div>
                                 <PerformanceAnalysis
                                     teamStats={teamStats}
                                     compareStats={compareStats}

@@ -2,12 +2,12 @@ import { SidebarProvider } from '@/core/components/ui/sidebar';
 import { Toaster } from '@/core/components/ui/sonner';
 import { saveScoutingEntries } from '@/core/db/database';
 import { createSelection, type AllianceTeams } from '@/core/lib/allianceSelection';
+import type { DefensePlay } from '@/core/lib/defense';
 import { saveSchedule } from '@/core/lib/matchScheduleStorage';
 import { loadPickLists, savePickLists, type PickListRecord } from '@/core/lib/pickListStorage';
-import { pickListConfig } from '@/game-template/pick-list-config';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PickListPage from './PickListPage';
 
 vi.setConfig({ testTimeout: 20_000 });
@@ -370,7 +370,13 @@ describe('less usual changes', () => {
 });
 
 describe('looking up teams', () => {
-  const entry = (teamNumber: number, match: number, comments: string, brokenDownCount = 0) => ({
+  const entry = (
+    teamNumber: number,
+    match: number,
+    comments: string,
+    brokenDownCount = 0,
+    defense: DefensePlay[] = []
+  ) => ({
     id: `${EVENT}::qm${match}::${teamNumber}::red`,
     scoutName: 'Casey',
     teamNumber,
@@ -380,7 +386,7 @@ describe('looking up teams', () => {
     allianceColor: 'red' as const,
     timestamp: match,
     comments,
-    gameData: { auto: {}, teleop: { brokenDownCount }, endgame: {} },
+    gameData: { auto: {}, teleop: { brokenDownCount, defense }, endgame: {} },
   });
   const scout = () =>
     saveScoutingEntries([
@@ -398,9 +404,6 @@ describe('looking up teams', () => {
     within(screen.getByRole('rowheader', { name: label }).parentElement!)
       .getAllByRole('cell')
       .map(({ textContent }) => textContent);
-  afterEach(() => {
-    delete pickListConfig.getDefenseRecords;
-  });
 
   it('compares two teams from the list, and goes back step by step', async () => {
     await scout();
@@ -454,17 +457,17 @@ describe('looking up teams', () => {
   });
 
   it('answers who has defended a team, and leaves the picks alone', async () => {
-    const seen = { times: 1, very: 0, somewhat: 0, not: 0 };
-    pickListConfig.getDefenseRecords = () => [
-      { ...seen, defender: 4002, target: 3011, somewhat: 1 },
-      { ...seen, defender: 3006, target: 3011, times: 2, very: 2 },
-      { ...seen, defender: 3001, target: 3011, very: 1 },
-    ];
+    await saveScoutingEntries([
+      entry(4002, 1, '', 0, [{ team: 3011, result: 'somewhat' }]),
+      entry(3006, 1, '', 0, [{ team: 3011, result: 'very' }]),
+      entry(3006, 2, '', 0, [{ team: 3011, result: 'very' }]),
+      entry(3001, 1, '', 0, [{ team: 3011, result: 'very' }]),
+    ]);
     setUp();
     await open();
     fireEvent.click(spot(8, 'Pick 1'));
     await sheet('Team 3011');
-    press('Who has defended 3011?');
+    fireEvent.click(await screen.findByRole('button', { name: 'Who has defended 3011?' }));
     await sheet('Who has defended 3011?');
     const found = (name: string) =>
       within(screen.getByRole('region', { name }))
@@ -483,7 +486,7 @@ describe('looking up teams', () => {
     expect(saved().selection.alliances).toEqual(TAKEN);
   });
 
-  it('does not offer defense if the season has no records of it', async () => {
+  it('does not offer defense if nobody recorded any', async () => {
     setUp();
     await open();
     fireEvent.click(spot(8, 'Pick 1'));

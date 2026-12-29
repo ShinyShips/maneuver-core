@@ -9,6 +9,7 @@ import { db, saveScoutingEntry } from '@/core/db/database';
 import { captureRescout } from '@/core/sync/remoteSyncDocumentStatus';
 import { isSubstantiveComment } from '@/core/lib/commentValidation';
 import { downTotals, endMatch, loadDownPeriods } from '@/core/lib/brokenDown';
+import { loadDefense } from '@/core/lib/defense';
 import { buildMatchKey, type MatchType } from '@/core/lib/matchKeys';
 import { clearScoutingLocalStorage } from '@/core/lib/utils';
 import { toast } from 'sonner';
@@ -180,12 +181,19 @@ export async function submitMatchData({
       startPosition: inputs.startPosition,
     });
 
-    // Broken down time is the same in every game, so the season's code doesn't handle it.
+    // Broken down time and defense are the same in every game, so the season's code doesn't
+    // handle them.
     const downPeriods = endMatch(loadDownPeriods());
+    const defense = loadDefense();
     const gameData = {
       ...transformedGameData,
       auto: { ...(transformedGameData.auto as object), ...downTotals(downPeriods, 'auto') },
-      teleop: { ...(transformedGameData.teleop as object), ...downTotals(downPeriods, 'teleop') },
+      teleop: {
+        ...(transformedGameData.teleop as object),
+        ...downTotals(downPeriods, 'teleop'),
+        // Most robots never defend, and QR codes have little room.
+        ...(defense.length > 0 && { defense }),
+      },
     };
 
     // Create the scouting entry

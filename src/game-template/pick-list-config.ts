@@ -22,11 +22,6 @@ export const pickListConfig: PickListConfig = {
         { key: "scoring", label: "Scoring", first: "totalPoints" },
         { key: "endgame", label: "Endgame", first: "endgame.option1Rate" },
     ],
-
-    // Add this if scouts record who a robot defended. It answers "Who has defended this team?".
-    // getDefenseRecords: (teams) => [
-    //     { defender: 3006, target: 3011, times: 2, very: 2, somewhat: 0, not: 0 },
-    // ],
 };
 
 /**

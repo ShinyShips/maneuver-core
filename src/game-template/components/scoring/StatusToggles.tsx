@@ -24,7 +24,7 @@
  * HOW TO CUSTOMIZE FOR YOUR GAME YEAR:
  * ====================================
  * 
- * 1. Define phase-specific toggles (line crossing, defense, climbing, issues)
+ * 1. Define phase-specific toggles (line crossing, climbing, issues)
  * 2. Create toggle buttons for each status option
  * 3. Update status via onStatusUpdate callback with consistent field names
  * 4. UPDATE transformation.ts to initialize defaults for your field names
@@ -34,12 +34,12 @@
  * 
  * StatusToggles fields:
  *   - Auto: leftStartingZone
- *   - Teleop: playedDefense
+ *   - Teleop: fedAnotherRobot
  *   - Endgame: shallowClimbAttempted, deepClimbAttempted, parkAttempted, climbFailed
  * 
  * transformation.ts matching defaults:
  *   - auto: { leftStartingZone: false }
- *   - teleop: { playedDefense: false }
+ *   - teleop: { fedAnotherRobot: false }
  *   - endgame: { shallowClimbAttempted: false, deepClimbAttempted: false, ... }
  */
 
@@ -109,7 +109,7 @@ export function StatusToggles({
           <div>
             <h3 className="font-medium text-sm mb-1">Teleop Status</h3>
             <p className="text-xs text-muted-foreground mb-3">
-              Example: Defense, positioning, special abilities
+              Example: positioning, special abilities. Defense has its own button
             </p>
           </div>
           <div className="space-y-2">
@@ -120,7 +120,7 @@ export function StatusToggles({
               variant={status?.teleopToggle ? "default" : "outline"}
               className="w-full"
             >
-              {status?.teleopToggle ? "✓ " : ""}Teleop Toggle (e.g., Played Defense)
+              {status?.teleopToggle ? "✓ " : ""}Teleop Toggle (e.g., Fed Another Robot)
             </Button>
           </div>
         </div>

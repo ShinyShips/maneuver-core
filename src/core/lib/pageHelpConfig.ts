@@ -69,7 +69,7 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
       "1. Use the Reef Scoring section to track coral placement at different levels (L1, L2, L3, L4)",
       "2. Click pickup buttons when the robot collects coral or algae pieces",
       "3. Track algae processing and net scoring in the Algae section",
-      "4. Toggle 'Played Defense' when the robot actively defends against opponents",
+      "4. Press Defense (or Q) each time the robot defends an opponent. Choose the team, and then how well it worked",
       "5. Press Broken Down (or X) if the robot can't drive, and again if it starts driving",
       "6. Monitor the 'Recent Actions' sidebar to verify your entries",
       "7. Use 'Undo Last Change' to correct any recording errors",

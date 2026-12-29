@@ -1,4 +1,5 @@
 import { db } from "@/core/db/database";
+import { defenseRecords } from "@/core/lib/defense";
 import type { ScoutingEntryBase } from "@/core/types/scouting-entry";
 import type { TeamStats } from "@/core/types/team-stats";
 import {
@@ -70,6 +71,8 @@ const buildStrategySnapshot = (
 
     return {
         ...stats,
+        // Defense is the same in every game, so the season's code doesn't handle it.
+        defended: defenseRecords(entries),
         id: toSnapshotId(teamNumber, eventKey),
         teamNumber,
         eventKey,

@@ -42,6 +42,9 @@ export interface PathRecorderProps {
   scoutOptions?: Record<string, unknown>;
   isBrokenDown?: boolean;
   onBrokenDownToggle?: () => void;
+  /** How often the robot has defended in this match. */
+  defenseCount?: number;
+  onDefense?: () => void;
   onNoShow?: () => Promise<unknown>;
   onBack?: () => void;
   onProceed?: () => void;
@@ -71,6 +74,8 @@ export function PathRecorder({
   scoutOptions = {},
   isBrokenDown = false,
   onBrokenDownToggle,
+  defenseCount = 0,
+  onDefense,
   onNoShow,
   onBack,
   onProceed,
@@ -255,6 +260,8 @@ export function PathRecorder({
         actionSlot={actionSlot}
         isBrokenDown={isBrokenDown}
         onBrokenDownToggle={isMatch ? onBrokenDownToggle : undefined}
+        defenseCount={defenseCount}
+        onDefense={isMatch ? onDefense : undefined}
         onNoShow={isMatch && needsStart ? onNoShow : undefined}
         // The start of a reported auto was chosen elsewhere, so it can't be undone here.
         canUndo={canUndo && !(presetStart && actions.length <= 1)}
