@@ -11,17 +11,14 @@ import { GenericSelector } from "@/core/components/ui/generic-selector";
 import { TeamCardStats, TeamStatsDialog } from "@/game-template/pick-list-config";
 import type { TeamStats } from "@/core/types/team-stats";
 import type { PickList } from "@/core/types/pickListTypes";
-import type { Alliance } from "@/core/lib/allianceTypes";
 
 interface TeamCardProps {
     team: TeamStats;
     pickLists: PickList[];
-    alliances?: Alliance[];
     onAddTeamToList: (team: TeamStats, listId: number) => void;
-    onAddTeamToAlliance?: (teamNumber: number, allianceId: number) => void;
 }
 
-export const TeamCard = ({ team, pickLists, alliances, onAddTeamToList, onAddTeamToAlliance }: TeamCardProps) => {
+export const TeamCard = ({ team, pickLists, onAddTeamToList }: TeamCardProps) => {
     const [selectValue, setSelectValue] = useState("none");
 
     // Check if a team is in a specific list
@@ -37,31 +34,10 @@ export const TeamCard = ({ team, pickLists, alliances, onAddTeamToList, onAddTea
         );
     };
 
-    // Check if team is already in an alliance
-    const isTeamInAlliance = (allianceId: number) => {
-        if (!alliances) return false;
-        const alliance = alliances.find(a => a.id === allianceId);
-        if (!alliance) return false;
-        return alliance.captain === team.teamNumber ||
-            alliance.pick1 === team.teamNumber ||
-            alliance.pick2 === team.teamNumber ||
-            alliance.pick3 === team.teamNumber;
-    };
-
-    // Get available alliances (those that have open slots)
-    const getAvailableAlliances = () => {
-        if (!alliances) return [];
-        return alliances.filter(alliance => {
-            // Alliance has open slots if any position is empty
-            return !alliance.captain || !alliance.pick1 || !alliance.pick2 || !alliance.pick3;
-        });
-    };
-
     // Prepare options for GenericSelector
     const availableOptions = [
         "none",
-        ...pickLists.map(list => `list-${list.id}`),
-        ...(alliances ? getAvailableAlliances().map(alliance => `alliance-${alliance.id}`) : [])
+        ...pickLists.map(list => `list-${list.id}`)
     ];
 
     const displayFormat = (value: string) => {
@@ -77,16 +53,6 @@ export const TeamCard = ({ team, pickLists, alliances, onAddTeamToList, onAddTea
             return inList ? `✓ ${list.name}` : list.name;
         }
 
-        // Handle alliances
-        if (value.startsWith("alliance-")) {
-            const allianceId = value.replace("alliance-", "");
-            const alliance = alliances?.find(a => a.id === Number(allianceId));
-            if (!alliance) return value;
-
-            const inAlliance = isTeamInAlliance(Number(allianceId));
-            return inAlliance ? `✓ Alliance ${alliance.allianceNumber}` : `Alliance ${alliance.allianceNumber}`;
-        }
-
         return value;
     };
 
@@ -97,11 +63,6 @@ export const TeamCard = ({ team, pickLists, alliances, onAddTeamToList, onAddTea
         if (value.startsWith("list-")) {
             const listId = value.replace("list-", "");
             onAddTeamToList(team, Number(listId));
-        }
-        // Check if it's an alliance (format: "alliance-{id}")
-        else if (value.startsWith("alliance-") && onAddTeamToAlliance) {
-            const allianceId = value.replace("alliance-", "");
-            onAddTeamToAlliance(team.teamNumber, Number(allianceId));
         }
 
         setSelectValue("none"); // Reset selection

@@ -41,7 +41,7 @@ export { useScoutingSession } from '../core/hooks/useScoutingSession';
 export { usePitScoutingForm } from '../core/hooks/usePitScoutingForm';
 
 // Pick list hooks
-export { usePickList } from '../core/hooks/usePickList';
+export { usePickLists } from '../core/hooks/usePickLists';
 
 // Data management hooks
 export { useDataCleaning } from '../core/hooks/useDataCleaning';

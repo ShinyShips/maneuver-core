@@ -32,13 +32,11 @@ import type { TeamStats } from "@/core/types/team-stats";
 import type { PickList } from "@/core/types/pickListTypes";
 import type { PickListSortOption } from "@/game-template/pick-list-config";
 import { filterGroupSelectionModes, filterOptions } from "@/game-template/pick-list-config";
-import type { Alliance } from "@/core/lib/allianceTypes";
 
 interface AvailableTeamsPanelProps {
     teams: TeamStats[];
     totalTeams: number;
     pickLists: PickList[];
-    alliances?: Alliance[];
     searchFilter: string;
     sortBy: PickListSortOption;
     activeFilterIds: string[];
@@ -51,14 +49,12 @@ interface AvailableTeamsPanelProps {
     onToggleHideAllianceAssignedTeams: (hide: boolean) => void;
     onPickListEventChange: (eventKey: string) => void;
     onAddTeamToList: (team: TeamStats, listId: number) => void;
-    onAddTeamToAlliance?: (teamNumber: number, allianceId: number) => void;
 }
 
 export const AvailableTeamsPanel = ({
     teams,
     totalTeams,
     pickLists,
-    alliances,
     searchFilter,
     sortBy,
     activeFilterIds,
@@ -70,8 +66,7 @@ export const AvailableTeamsPanel = ({
     onFilterChange,
     onToggleHideAllianceAssignedTeams,
     onPickListEventChange,
-    onAddTeamToList,
-    onAddTeamToAlliance
+    onAddTeamToList
 }: AvailableTeamsPanelProps) => {
     const activeFilterCount = activeFilterIds.length;
 
@@ -273,9 +268,7 @@ export const AvailableTeamsPanel = ({
                         key={team.teamNumber}
                         team={team}
                         pickLists={pickLists}
-                        alliances={alliances}
                         onAddTeamToList={onAddTeamToList}
-                        onAddTeamToAlliance={onAddTeamToAlliance}
                     />
                 ))}
 

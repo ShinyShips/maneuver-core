@@ -9,31 +9,25 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/core/components/ui/c
 import { Button } from "@/core/components/ui/button";
 import { Badge } from "@/core/components/ui/badge";
 import { SortableList, SortableListItem } from "@/core/components/ui/sortable-list";
-import { GenericSelector } from "@/core/components/ui/generic-selector";
 import { TeamStatsDialog } from "@/game-template/pick-list-config";
 import { Trash2 } from "lucide-react";
 import type { PickList, PickListItem } from "@/core/types/pickListTypes";
 import type { TeamStats } from "@/core/types/team-stats";
-import type { Alliance } from "@/core/lib/allianceTypes";
 
 interface PickListCardProps {
     pickList: PickList;
     teamLookupTeams: TeamStats[];
-    alliances: Alliance[];
     canDelete: boolean;
     onDeleteList: (listId: number) => void;
     onUpdateTeams: (listId: number, newTeams: PickListItem[]) => void;
-    onAssignToAlliance: (teamNumber: number, allianceIndex: number) => void;
 }
 
 export const PickListCard = ({
     pickList,
     teamLookupTeams,
-    alliances,
     canDelete,
     onDeleteList,
-    onUpdateTeams,
-    onAssignToAlliance
+    onUpdateTeams
 }: PickListCardProps) => {
     return (
         <Card>
@@ -98,20 +92,6 @@ export const PickListCard = ({
                                     handleDrag={() => { }}
                                     renderExtra={() => (
                                         <div className="flex w-full items-center gap-1 sm:w-auto sm:flex-none">
-                                            <GenericSelector
-                                                label="Add to Alliance"
-                                                value=""
-                                                availableOptions={alliances.map((_, index) => `${index}`)}
-                                                onValueChange={(value: string) => {
-                                                    if (value) {
-                                                        onAssignToAlliance(teamNumber, parseInt(value));
-                                                    }
-                                                }}
-                                                placeholder="Add to..."
-                                                displayFormat={(value: string) => `Alliance ${parseInt(value) + 1}`}
-                                                buttonDisplayFormat={(value: string) => value ? `Alliance ${parseInt(value) + 1}` : "Add to..."}
-                                                className="h-8 min-w-0 flex-1 sm:w-fit sm:flex-none"
-                                            />
                                             <TeamStatsDialog
                                                 teamNumber={teamNumber}
                                                 teamStats={teamStats}
