@@ -22,7 +22,8 @@ import {
 // import { ValidationTesting } from '@/core/components/tba/ValidationTesting';
 import { DataAttribution } from '@/core/components/DataAttribution';
 import { getNexusPitData, storePitData, getStoredPitData, getNexusEvents, extractAndStoreTeamsFromPitAddresses, type NexusPitAddresses, type NexusPitMap } from '@/core/lib/tba';
-import { clearEventData, hasStoredEventData, setCurrentEvent } from '@/core/lib/tba';
+import { clearEventData, hasStoredEventData } from '@/core/lib/tba';
+import { adoptEvent } from '@/core/lib/matchScheduleStorage';
 import { processPredictionRewardsForMatches } from '@/core/lib/predictionRewards';
 import { toast } from 'sonner';
 
@@ -127,56 +128,43 @@ const APIDataPage: React.FC = () => {
     }
   };
 
-  const handleLoadMatchData = async () => {
+  /** Every load is for the event on this page. Another tab may have selected a different one since. */
+  const selectEvent = async (): Promise<boolean> => {
     if (!eventKey.trim()) {
       toast.error('Please enter an event key');
-      return;
+      return false;
     }
+    if (!(await confirmEvent(eventKey))) return false;
+    adoptEvent(eventKey);
+    return true;
+  };
 
-    // The event picker asked already, unless another tab has changed the event since.
-    if (!(await confirmEvent(eventKey))) return;
+  const handleLoadMatchData = async () => {
+    if (!(await selectEvent())) return;
 
     await fetchMatchDataFromTBA(apiKey, eventKey, false, () => { });
-
-    // Update current event in localStorage after successful load
-    setCurrentEvent(eventKey.trim());
   };
 
   const handleLoadMatchResults = async () => {
-    if (!eventKey.trim()) {
-      toast.error('Please enter an event key');
-      return;
-    }
+    if (!(await selectEvent())) return;
 
     await loadMatchResults(apiKey, eventKey, false, () => { });
   };
 
   const handleLoadValidationData = async () => {
-    if (!eventKey.trim()) {
-      toast.error('Please enter an event key');
-      return;
-    }
+    if (!(await selectEvent())) return;
 
     await fetchValidationMatches(eventKey, apiKey, false);
-
-    // Update current event in localStorage after successful load
-    setCurrentEvent(eventKey.trim());
   };
 
   const handleLoadEventTeams = async () => {
-    if (!eventKey.trim()) {
-      toast.error('Please enter an event key');
-      return;
-    }
+    if (!(await selectEvent())) return;
 
     await loadEventTeams(apiKey, eventKey, false, () => { });
   };
 
   const handleLoadPitData = async () => {
-    if (!eventKey.trim()) {
-      toast.error('Please enter an event key');
-      return;
-    }
+    if (!(await selectEvent())) return;
 
     setPitDataLoading(true);
     try {
@@ -185,9 +173,6 @@ const APIDataPage: React.FC = () => {
       if (storedData.addresses || storedData.map) {
         setPitData(storedData);
         toast.success('Loaded pit data from local storage');
-
-        // Update current event in localStorage after successful load
-        setCurrentEvent(eventKey.trim());
 
         setPitDataLoading(false);
         return;
@@ -199,9 +184,6 @@ const APIDataPage: React.FC = () => {
 
       // Store the data locally
       storePitData(eventKey, fetchedData.addresses, fetchedData.map);
-
-      // Update current event in localStorage after successful load
-      setCurrentEvent(eventKey.trim());
 
       // Extract and store teams from pit addresses for pit assignments
       let extractedTeamCount = 0;

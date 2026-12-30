@@ -141,7 +141,8 @@ A device that receives lists switches to their event and shows them, as a receiv
 it, lists for another event arrived out of sight and looked lost. Lists are saved by event so that last
 week's don't show up this week, and practicing with the demo event can't touch real ones. The page has no
 event choice. It follows the app's event, and if that has no lists but another event does, a notice
-offers to switch to it.
+offers to switch to it. Only when no event is selected does the page ask for one, because lists made
+without one would be lost from sight as soon as an event is selected.
 
 A list that is still empty is filled by a received one with the same name, so a device without lists
 gets the primary list as its primary list. **Swap with Primary Pick List** in List options lets a team

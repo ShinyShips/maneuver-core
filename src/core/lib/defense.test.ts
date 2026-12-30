@@ -76,7 +76,14 @@ describe('from scouted matches', () => {
   });
 
   it('ignores damaged plays from other devices', () => {
-    const damaged = [null, 'x', { team: 0, result: 'very' }, { team: 5, result: 'great' }, very];
+    const damaged = [
+      null,
+      'x',
+      { team: 0, result: 'very' },
+      { team: '3011', result: 'very' },
+      { team: 5, result: 'great' },
+      very,
+    ];
     expect(defenseIn(match(1, damaged))).toEqual([very]);
     expect(defenseIn(match(1, 'x'))).toEqual([]);
     expect(defenseIn({})).toEqual([]);

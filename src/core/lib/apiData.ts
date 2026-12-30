@@ -4,8 +4,9 @@ import { clearAllTBACache, tbaCacheDB } from '@/core/lib/tbaCache';
 
 /** Pit assignments are here too, because they are made from the downloaded teams. */
 const isApiKey = (key: string): boolean =>
-  ['tba_', 'nexus_', 'pit_assignments_'].some(part => key.includes(part)) ||
-  ['eventsList', 'eventKey', 'current_event', ...SCHEDULE_KEYS].includes(key);
+  ['tba_', 'nexus_', 'pit_assignments_', 'match_results_', 'matchResults_', 'stakesAwarded_'].some(
+    part => key.includes(part)
+  ) || ['eventsList', 'eventKey', 'current_event', ...SCHEDULE_KEYS].includes(key);
 
 /** Everything downloaded from the internet, wherever it is kept. */
 export async function loadApiData(): Promise<unknown[]> {

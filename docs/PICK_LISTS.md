@@ -25,7 +25,7 @@ Round 1 goes up, round 2 goes down, and an optional round 3 goes up. In round 1,
 
 ## The event
 
-The page follows the app's selected event. If that event has no lists but another one does, a notice offers to switch to it. Lists for the demo event are never offered.
+The page follows the app's selected event. If that event has no lists but another one does, a notice offers to switch to it. Lists for the demo event are never offered. If no event is selected, the page asks for one first and offers the events this device has lists or scouting data for. It never picks one by itself.
 
 ## What is saved
 

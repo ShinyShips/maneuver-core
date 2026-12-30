@@ -26,7 +26,10 @@ export const DEFENSE_STORAGE_KEY = 'defensePlays';
 /** Leaves out anything damaged, because matches also arrive from other devices. */
 const readPlays = (value: unknown): DefensePlay[] =>
   Array.isArray(value)
-    ? value.filter(play => Number(play?.team) > 0 && DEFENSE_RESULTS.includes(play?.result))
+    ? value.filter(
+        play =>
+          Number.isInteger(play?.team) && play.team > 0 && DEFENSE_RESULTS.includes(play.result)
+      )
     : [];
 
 /** The match being scouted, so that a reload changes nothing. */

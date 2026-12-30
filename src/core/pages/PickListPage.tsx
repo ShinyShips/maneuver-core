@@ -1,4 +1,5 @@
 import { AllianceBoard } from '@/core/components/PickListComponents/AllianceBoard';
+import { ChooseEvent } from '@/core/components/PickListComponents/ChooseEvent';
 import { OtherEventNotice } from '@/core/components/PickListComponents/OtherEventNotice';
 import { ListBuilder } from '@/core/components/PickListComponents/ListBuilder';
 import { Tabs, TabsList, TabsTrigger } from '@/core/components/animate-ui/radix/tabs';
@@ -22,12 +23,11 @@ const currentEvent = () => (localStorage.getItem('eventKey') ?? '').trim();
 const PickListPage = () => {
   const [searchParams] = useSearchParams();
   const [tab, setTab] = useState<Tab>(searchParams.get('tab') === 'lists' ? 'lists' : 'teams');
-  const [selectedEvent, setSelectedEvent] = useState(currentEvent);
+  const [eventKey, setEventKey] = useState(currentEvent);
   const [listId, setListId] = useState(MAIN_LIST_ID);
   const { confirmEvent, eventSwitchDialog } = useEventSwitch();
   const { teamStats } = useAllTeamStats();
 
-  const eventKey = selectedEvent || teamStats.find(team => team.eventKey)?.eventKey || '';
   const pickLists = usePickLists(eventKey);
   const isEmpty = !isStarted(pickLists.record);
   const listEvent = useMemo(() => (isEmpty ? findOtherLists(eventKey) : null), [isEmpty, eventKey]);
@@ -54,6 +54,27 @@ const PickListPage = () => {
       .map(team => ({ team, stats: byNumber.get(team) }));
   }, [stats, eventKey, pickLists.record.lists]);
 
+  const showEvent = async (event: string) => {
+    if (!(await confirmEvent(event))) return;
+    adoptEvent(event);
+    setEventKey(event);
+  };
+
+  // Lists are saved by event, so without one they would be out of sight later.
+  if (!eventKey) {
+    return (
+      <>
+        {eventSwitchDialog}
+        <ChooseEvent
+          listEvent={listEvent}
+          scoutedEvents={teamStats.map(team => team.eventKey)}
+          onShow={showEvent}
+          onChoose={setEventKey}
+        />
+      </>
+    );
+  }
+
   return (
     // Every tab fills the screen, and only scrolls if it's very short.
     <div
@@ -78,11 +99,7 @@ const PickListPage = () => {
         <OtherEventNotice
           listEvent={listEvent}
           selectedEvent={eventKey}
-          onShow={async () => {
-            if (!(await confirmEvent(listEvent))) return;
-            adoptEvent(listEvent);
-            setSelectedEvent(listEvent);
-          }}
+          onShow={() => showEvent(listEvent)}
         />
       )}
       {tab === 'alliances' ? (

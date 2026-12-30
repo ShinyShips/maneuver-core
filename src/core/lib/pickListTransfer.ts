@@ -48,7 +48,7 @@ const areTeams = (value: unknown): value is number[] =>
   Array.isArray(value) && value.every(team => Number.isInteger(team) && team > 0);
 
 export function isPickListsPayload(data: unknown): data is PickListsPayload {
-  if (!isRecord(data) || data.type !== TYPE) return false;
+  if (!isRecord(data) || data.type !== TYPE || data.version !== 1) return false;
   const { eventKey, lists, notes, doNotPick } = data;
   return (
     typeof eventKey === 'string' &&
@@ -60,6 +60,7 @@ export function isPickListsPayload(data: unknown): data is PickListsPayload {
         typeof list.name === 'string' &&
         list.name.trim() !== '' &&
         (list.role === null || typeof list.role === 'string') &&
+        typeof list.isMain === 'boolean' &&
         areTeams(list.teams)
     ) &&
     isRecord(notes) &&

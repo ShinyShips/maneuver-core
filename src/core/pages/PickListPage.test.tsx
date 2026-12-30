@@ -527,6 +527,38 @@ describe('lists for another event', () => {
     expect(screen.getByRole('button', { name: 'Move team 1000, 1st of 8' })).toBeTruthy();
   });
 
+  it('are never chosen without asking when no event is selected', async () => {
+    setUp();
+    localStorage.removeItem('eventKey');
+    await saveScoutingEntries([
+      {
+        id: 'a',
+        scoutName: 'Sam',
+        teamNumber: 3011,
+        matchNumber: 1,
+        matchKey: 'qm1',
+        allianceColor: 'red',
+        eventKey: '2026old',
+        timestamp: 1,
+        gameData: {},
+      },
+    ]);
+    render(
+      <MemoryRouter>
+        <SidebarProvider>
+          <PickListPage />
+        </SidebarProvider>
+      </MemoryRouter>
+    );
+    await screen.findByRole('button', { name: /2026old.*Has scouting data/ });
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(localStorage.getItem('eventKey')).toBeNull();
+
+    press(/2027test.*Has pick lists/);
+    await screen.findByRole('tab', { name: 'Pick Lists' });
+    expect(localStorage.getItem('eventKey')).toBe(EVENT);
+  });
+
   it('are left alone once this event has its own', async () => {
     await openAt('2027other');
     savePickLists('2027other', {

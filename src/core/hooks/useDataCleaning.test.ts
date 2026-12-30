@@ -106,6 +106,15 @@ it('counts and clears downloaded data that is only in the databases', async () =
   expect(pickListEvents()).toEqual(['2027one']);
 });
 
+it('clears downloaded match results and rewards', async () => {
+  const keys = ['match_results_2027one', 'matchResults_2027one', 'stakesAwarded_2027one'];
+  for (const key of keys) localStorage.setItem(key, '[]');
+  const page = await openPage();
+  await waitFor(() => expect(page.current.stats.apiDataCount).toBe(3));
+  await act(() => page.current.handleClearApiData());
+  expect(keys.map(key => localStorage.getItem(key))).toEqual([null, null, null]);
+});
+
 it("clears one event's stats, ratings and selection, and keeps the other's", async () => {
   await saveScoutingEntries([createEntry('2027one'), createEntry('2027two')]);
   await saveRatings('match13Event:2027one', 'statbotics:2027two', 'match13Season:2027');
