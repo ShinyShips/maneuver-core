@@ -29,12 +29,13 @@ const CAPTAINS = TAKEN.map(
   ([captain, pick], index): AllianceTeams => [captain, index === 0 ? pick : null, null, null]
 );
 
-const saved = () => loadPickLists(EVENT).record;
+const saved = () => loadPickLists().record;
 const setUp = (selection: Partial<PickListRecord['selection']> = {}) =>
-  savePickLists(EVENT, {
+  savePickLists({
     history: [],
     record: {
       ...saved(),
+      eventKey: EVENT,
       lists: [
         {
           id: 'main',
@@ -497,7 +498,7 @@ describe('looking up teams', () => {
 });
 
 describe('lists for another event', () => {
-  const NOTICE = /You have pick lists for 2027test/;
+  const NOTICE = /These pick lists are for 2027test/;
   const openAt = async (eventKey: string) => {
     setUp();
     localStorage.setItem('eventKey', eventKey);
@@ -511,20 +512,24 @@ describe('lists for another event', () => {
     await screen.findByRole('button', { name: 'Look up' });
   };
 
-  it('are offered, and showing them selects their event after asking', async () => {
+  it('say so, and make way for new ones, which can be undone', async () => {
     await openAt('2027other');
     expect(screen.getByText(NOTICE)).toBeTruthy();
-    press('Show them');
-    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(localStorage.getItem('eventKey')).toBe('2027other');
-
-    press('Show them');
-    fireEvent.click(await screen.findByRole('button', { name: `Switch to ${EVENT}` }));
+    press('Start new');
     await waitFor(() => expect(screen.queryByText(NOTICE)).toBeNull());
-    expect(localStorage.getItem('eventKey')).toBe(EVENT);
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Pick Lists' }), { button: 0 });
-    expect(screen.getByRole('button', { name: 'Move team 1000, 1st of 8' })).toBeTruthy();
+    expect(saved()).toMatchObject({ eventKey: '2027other', lists: [{ teams: [] }], doNotPick: [] });
+
+    press(/^Undo\s*new lists/);
+    expect(await screen.findByText(NOTICE)).toBeTruthy();
+    expect(saved().lists[0]!.teams).toHaveLength(8);
+  });
+
+  it('can be kept for this event', async () => {
+    await openAt('2027other');
+    press('Keep them');
+    await waitFor(() => expect(screen.queryByText(NOTICE)).toBeNull());
+    expect(saved().eventKey).toBe('2027other');
+    expect(saved().lists[0]!.teams).toHaveLength(8);
   });
 
   it('are never chosen without asking when no event is selected', async () => {
@@ -557,20 +562,6 @@ describe('lists for another event', () => {
     press(/2027test.*Has pick lists/);
     await screen.findByRole('tab', { name: 'Pick Lists' });
     expect(localStorage.getItem('eventKey')).toBe(EVENT);
-  });
-
-  it('are left alone once this event has its own', async () => {
-    await openAt('2027other');
-    savePickLists('2027other', {
-      history: [],
-      record: {
-        ...loadPickLists('2027other').record,
-        lists: [{ id: 'main', name: 'Primary Pick List', role: null, teams: [7] }],
-      },
-    });
-    fireEvent(window, new StorageEvent('storage', { key: 'pickList_2027other' }));
-    await waitFor(() => expect(screen.queryByText(NOTICE)).toBeNull());
-    expect(saved().lists[0]!.teams).toHaveLength(8);
   });
 
   it('are not mentioned for the selected event', async () => {

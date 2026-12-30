@@ -16,6 +16,7 @@ import {
 } from '@/core/lib/demoEvent';
 import { buildMatchKey, type MatchType } from '@/core/lib/matchKeys';
 import type { Alliance } from '@/core/lib/matchLineup';
+import { clearPickLists, loadPickLists } from '@/core/lib/pickListStorage';
 import { adoptSchedule, clearSchedule, loadSchedule } from '@/core/lib/matchScheduleStorage';
 import {
   clearCurrentEvent,
@@ -497,6 +498,7 @@ export async function loadDemoSchedule(): Promise<void> {
 export async function clearDemoData(): Promise<void> {
   await removeDemoRecords();
   if (DEMO_EVENT_KEYS.some(eventKey => loadSchedule(eventKey).length > 0)) clearSchedule();
+  if (isDemoEvent(loadPickLists().record.eventKey)) clearPickLists();
 
   const withoutDemoEvents = (events: string[]) => events.filter(event => !isDemoEvent(event));
   changeStoredList('eventsList', withoutDemoEvents);

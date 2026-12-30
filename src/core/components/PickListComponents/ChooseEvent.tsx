@@ -2,7 +2,7 @@ import { EventNameSelector } from '@/core/components/GameStartComponents/EventNa
 import { Button } from '@/core/components/ui/button';
 
 interface ChooseEventProps {
-  /** An event with lists. */
+  /** The event the lists are for. */
   listEvent: string | null;
   /** The events of the scouted teams, in any order. */
   scoutedEvents: string[];
@@ -28,7 +28,7 @@ export function ChooseEvent({ listEvent, scoutedEvents, onShow, onChoose }: Choo
       <div>
         <h1 className="text-2xl font-bold">Pick Lists</h1>
         <p className="text-muted-foreground">
-          No event is selected. Choose one, because each event has its own pick lists.
+          No event is selected. Choose one to see its teams and stats.
         </p>
       </div>
       {offers.map(({ event, has }) => (

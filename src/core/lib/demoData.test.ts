@@ -8,6 +8,7 @@ import {
 } from '@/core/db/database';
 import { defenseIn } from '@/core/lib/defense';
 import { clearDemoData, hasDemoData, loadDemoData, loadDemoSchedule } from '@/core/lib/demoData';
+import { createRecord, loadPickLists, savePickLists } from '@/core/lib/pickListStorage';
 import { DEMO_EVENT_KEY, DEMO_SCOUTS, isDemoRecord, isDemoScout } from '@/core/lib/demoEvent';
 import { loadSchedule, saveSchedule } from '@/core/lib/matchScheduleStorage';
 import { getCachedTBAEventMatches } from '@/core/lib/tbaCache';
@@ -309,4 +310,15 @@ it('has robots that defended an opponent from their own match', async () => {
     if (defender.eventKey !== DEMO_EVENT_KEY) continue;
     for (const { team } of defenseIn(defender)) expect(opponents).toContain(team);
   }
+});
+
+it('clears practice pick lists, but not real ones', async () => {
+  const save = (eventKey: string) =>
+    savePickLists({ record: { ...createRecord(), eventKey, doNotPick: [9] }, history: [] });
+  save('demo');
+  await clearDemoData();
+  expect(loadPickLists().record.doNotPick).toEqual([]);
+  save('2027test');
+  await clearDemoData();
+  expect(loadPickLists().record.doNotPick).toEqual([9]);
 });

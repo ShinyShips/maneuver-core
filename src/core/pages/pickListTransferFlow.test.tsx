@@ -46,7 +46,7 @@ const list = (id: string, name: string, role: string | null, teams: number[]) =>
   role,
   teams,
 });
-const lists = () => loadPickLists(EVENT).record.lists.map(({ name, teams }) => [name, teams]);
+const lists = () => loadPickLists().record.lists.map(({ name, teams }) => [name, teams]);
 const button = (name: string | RegExp) => screen.findByRole('button', { name });
 const open = (path: string, localStorage: Record<string, string> = {}) =>
   renderFrameworkShell({ fixture: { localStorage }, initialEntries: [path], online: false });
@@ -55,7 +55,7 @@ const open = (path: string, localStorage: Record<string, string> = {}) =>
 const savedLists = (record: object) => ({
   eventKey: EVENT,
   myTeamNumber: '1',
-  [`pickList_${EVENT}`]: JSON.stringify({ record, history: [] }),
+  pickLists: JSON.stringify({ record: { eventKey: EVENT, ...record }, history: [] }),
 });
 
 /** The sending device, up to choosing how to share its lists. */
@@ -175,7 +175,7 @@ it('goes through a file, is only ever added, and can be undone', async () => {
   await act(() => receiver.router.navigate('/pick-list?tab=lists'));
   await user.click(await button(/^Undo\s*received lists/));
   expect(lists()).toEqual([['Primary Pick List', [7]]]);
-  expect(loadPickLists(EVENT).record.notes).toEqual({});
+  expect(loadPickLists().record.notes).toEqual({});
 });
 
 it('swaps a received list with the primary one', async () => {

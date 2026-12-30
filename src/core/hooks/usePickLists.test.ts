@@ -1,5 +1,9 @@
 import { placeTeam } from '@/core/lib/allianceSelection';
-import { loadFormedAlliances, pickListKey, type PickListRecord } from '@/core/lib/pickListStorage';
+import {
+  loadFormedAlliances,
+  PICK_LISTS_KEY,
+  type PickListRecord,
+} from '@/core/lib/pickListStorage';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { usePickLists } from './usePickLists';
@@ -72,14 +76,21 @@ describe('pick lists on this device', () => {
     expect(result.current.undoLabel).toBeNull();
   });
 
-  it('keeps each event apart', () => {
+  it('is for the event it was started at, until it is empty again', () => {
     const { result, rerender } = open('2027one');
+    expect(result.current.record.eventKey).toBe('');
     act(() => result.current.change('list', rank(1)));
     rerender({ event: '2027two' });
-    expect(result.current.record.lists[0]!.teams).toEqual([]);
-    act(() => result.current.change('list', rank(2)));
-    rerender({ event: '2027ONE ' });
-    expect(result.current.record.lists[0]!.teams).toEqual([1]);
+    act(() => result.current.change('list', rank(1, 2)));
+    expect(result.current.record).toMatchObject({
+      eventKey: '2027one',
+      lists: [{ teams: [1, 2] }],
+    });
+
+    act(() => result.current.undo());
+    act(() => result.current.undo());
+    act(() => result.current.setNote(5, 'Fast'));
+    expect(result.current.record.eventKey).toBe('2027two');
   });
 
   it('says when a change could not be saved, and when saving works again', () => {
@@ -100,15 +111,15 @@ describe('pick lists on this device', () => {
     const { result } = open();
     act(() => result.current.change('list', rank(1)));
     act(() => {
-      localStorage.removeItem(pickListKey('2027test'));
-      window.dispatchEvent(new StorageEvent('storage', { key: pickListKey('2027test') }));
+      localStorage.removeItem(PICK_LISTS_KEY);
+      window.dispatchEvent(new StorageEvent('storage', { key: PICK_LISTS_KEY }));
     });
     expect(result.current.record.lists[0]!.teams).toEqual([]);
   });
 
   it('starts over if the saved data is damaged', () => {
     for (const damaged of ['{', 'null', '{"record":{"lists":[],"selection":{}}}']) {
-      localStorage.setItem(pickListKey('2027test'), damaged);
+      localStorage.setItem(PICK_LISTS_KEY, damaged);
       const { record } = open().result.current;
       expect(record.lists).toHaveLength(1);
       expect(record.selection.alliances).toHaveLength(8);

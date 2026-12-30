@@ -47,7 +47,7 @@ export const ClearAllDataDialog = ({
                 <li>• {stats.scoutGameDataCount} scout profile entries</li>
                 <li>• {stats.apiDataCount} API data items</li>
                 <li>• {stats.matchDataCount} match schedule entries</li>
-                <li>• Pick lists and alliances for {stats.pickListEvents.length} {stats.pickListEvents.length === 1 ? "event" : "events"}</li>
+                {stats.hasPickLists && <li>• Pick lists and alliances</li>}
                 {stats.hasMatchPlan && <li>• The match plan</li>}
                 <li>• All settings and preferences</li>
                 <li>• All cached data</li>

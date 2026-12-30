@@ -12,7 +12,8 @@ const DATA = 'matchData';
 const EVENT = 'matchDataEventKey';
 export const SCHEDULE_KEYS: readonly string[] = [DATA, EVENT];
 
-const isSameEvent = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+export const isSameEvent = (a: string, b: string): boolean =>
+  a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** Replaces the saved schedule. The event is written last, so a failed save reads as none. */
 export function saveSchedule(matches: unknown, eventKey: string): MatchScheduleTransferEntry[] {

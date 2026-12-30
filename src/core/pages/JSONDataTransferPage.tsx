@@ -71,11 +71,9 @@ const TYPES_WITHOUT_CSV: ExportType[] = ['pitScoutingImagesOnly', 'pickLists'];
 const JSONDataTransferPage = () => {
   const [mode, setMode] = useState<'select' | 'upload'>('select');
   const [searchParams] = useSearchParams();
-  // The Pick Lists page links here with its event.
-  const linkedPickListEvent =
-    searchParams.get('type') === 'pick-lists' ? searchParams.get('event') : null;
+  // The Pick Lists page links here.
   const [dataType, setDataType] = useState<ExportType>(
-    linkedPickListEvent ? 'pickLists' : 'scouting'
+    searchParams.get('type') === 'pick-lists' ? 'pickLists' : 'scouting'
   );
   const [activeDownload, setActiveDownload] = useState<'json' | 'csv' | null>(null);
   const remoteConnection = loadRemoteSyncConnection();
@@ -439,11 +437,10 @@ const JSONDataTransferPage = () => {
           break;
         }
         case 'pickLists': {
-          const eventKey = linkedPickListEvent ?? localStorage.getItem('eventKey') ?? '';
-          const payload = createPickListsPayload(eventKey);
+          const payload = createPickListsPayload();
 
           if (!payload) {
-            alert(eventKey ? `No pick lists found for ${eventKey}.` : 'Select an event first.');
+            alert('No pick lists found.');
             return;
           }
 

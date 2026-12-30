@@ -1,37 +1,27 @@
 import {
   addToHistory,
+  isStarted,
   loadPickLists,
-  pickListKey,
+  PICK_LISTS_KEY,
   savePickLists,
   type PickListRecord,
-  type SavedPickLists,
 } from '@/core/lib/pickListStorage';
 import { useEffect, useRef, useState } from 'react';
 
-interface EventPickLists extends SavedPickLists {
-  eventKey: string;
-}
-
-const load = (eventKey: string): EventPickLists => ({ eventKey, ...loadPickLists(eventKey) });
-
-/** Holds one event's pick lists and alliances, saves every change on the device, and undoes them. */
+/**
+ * Holds the pick lists and alliances, saves every change on the device, and undoes them.
+ * @param eventKey The selected event. New lists are for this one.
+ */
 export function usePickLists(eventKey: string) {
-  const [state, setState] = useState(() => load(eventKey));
+  const [state, setState] = useState(loadPickLists);
   const [isSaved, setIsSaved] = useState(true);
-  /** What storage already holds, so that only looking at an event saves nothing. */
+  /** What storage already holds, so that only looking saves nothing. */
   const stored = useRef(state);
-
-  if (state.eventKey !== eventKey) {
-    const loaded = load(eventKey);
-    stored.current = loaded;
-    setState(loaded);
-  }
 
   useEffect(() => {
     if (state === stored.current) return;
-    const { eventKey: event, record, history } = state;
     try {
-      savePickLists(event, { record, history });
+      savePickLists(state);
       stored.current = state;
       setIsSaved(true);
     } catch {
@@ -39,27 +29,32 @@ export function usePickLists(eventKey: string) {
     }
   }, [state]);
 
-  // Another tab changed this event, or cleared it.
+  // Another tab changed them, or cleared them.
   useEffect(() => {
     const reload = ({ key }: StorageEvent) => {
-      if (key !== null && key !== pickListKey(eventKey)) return;
-      stored.current = load(eventKey);
+      if (key !== null && key !== PICK_LISTS_KEY) return;
+      stored.current = loadPickLists();
       setState(stored.current);
     };
     window.addEventListener('storage', reload);
     return () => window.removeEventListener('storage', reload);
-  }, [eventKey]);
+  }, []);
+
+  /** Whatever is added first decides which event it's for. */
+  const forEvent = (before: PickListRecord, after: PickListRecord): PickListRecord =>
+    isStarted(before) ? after : { ...after, eventKey };
 
   return {
     record: state.record,
     /** False if the last change couldn't be saved. */
     isSaved,
-    /** Makes a change that can be undone. `label` is what Undo says it takes back. */
-    change: (label: string, update: (record: PickListRecord) => PickListRecord) =>
+    /** Makes a change that can be undone. `name` is what Undo says it takes back. */
+    change: (name: string, update: (record: PickListRecord) => PickListRecord) =>
       setState(current => {
-        const record = update(current.record);
-        const history = addToHistory(current.history, label, current.record, record);
-        return history === current.history ? current : { ...current, record, history };
+        const updated = update(current.record);
+        if (addToHistory([], name, current.record, updated).length === 0) return current;
+        const record = forEvent(current.record, updated);
+        return { record, history: addToHistory(current.history, name, current.record, record) };
       }),
     /** Undo skips notes, because they are saved with every letter. */
     setNote: (team: number, note: string) =>
@@ -71,8 +66,10 @@ export function usePickLists(eventKey: string) {
           return notes;
         };
         return {
-          ...current,
-          record: { ...current.record, notes: write(current.record.notes) },
+          record: forEvent(current.record, {
+            ...current.record,
+            notes: write(current.record.notes),
+          }),
           // Taking back received notes must not take back what was written since.
           history: current.history.map(change =>
             change.before.notes
@@ -88,7 +85,6 @@ export function usePickLists(eventKey: string) {
         const last = current.history.at(-1);
         if (!last) return current;
         return {
-          ...current,
           record: { ...current.record, ...last.before },
           history: current.history.slice(0, -1),
         };

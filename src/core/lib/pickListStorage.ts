@@ -1,6 +1,5 @@
 import { createSelection, type AllianceSelection } from '@/core/lib/allianceSelection';
-import { isDemoEvent } from '@/core/lib/demoEvent';
-import { getEventHistory } from '@/core/lib/tba/eventDataUtils';
+import { isSameEvent } from '@/core/lib/matchScheduleStorage';
 
 export interface PickList {
   id: string;
@@ -11,8 +10,10 @@ export interface PickList {
   teams: number[];
 }
 
-/** Everything the Pick Lists page knows about one event. */
+/** Everything on the Pick Lists page. A device has only one, because lists are used once. */
 export interface PickListRecord {
+  /** The event it is for. Empty until something is added. */
+  eventKey: string;
   /** The main list is always here, and comes first. */
   lists: PickList[];
   selection: AllianceSelection;
@@ -38,7 +39,8 @@ export interface SavedPickLists {
 export const MAIN_LIST_ID = 'main';
 export const isMainList = ({ id }: Pick<PickList, 'id'>) => id === MAIN_LIST_ID;
 
-const createRecord = (): PickListRecord => ({
+export const createRecord = (): PickListRecord => ({
+  eventKey: '',
   lists: [{ id: MAIN_LIST_ID, name: 'Primary Pick List', role: null, teams: [] }],
   selection: createSelection(),
   notes: {},
@@ -46,32 +48,19 @@ const createRecord = (): PickListRecord => ({
   backups: [],
 });
 
-const KEY_PREFIX = 'pickList_';
-export const pickListKey = (eventKey: string) => `${KEY_PREFIX}${eventKey.trim().toLowerCase()}`;
+export const PICK_LISTS_KEY = 'pickLists';
 
-/** Every event with anything saved for it. */
-export const pickListEvents = (): string[] =>
-  Object.keys(localStorage)
-    .filter(key => key.startsWith(KEY_PREFIX))
-    .map(key => key.slice(KEY_PREFIX.length))
-    .sort();
+/** Whether there is anything to lose. */
+export const isStarted = (record: PickListRecord): boolean =>
+  record.lists.some(({ teams }) => teams.length > 0) ||
+  record.selection.alliances.flat().some(Boolean) ||
+  record.doNotPick.length + record.backups.length + Object.keys(record.notes).length > 0;
 
-/** Whether anyone has started on lists or alliances. */
-export const isStarted = ({ lists, selection }: PickListRecord): boolean =>
-  lists.some(({ teams }) => teams.length > 0) || selection.alliances.flat().some(Boolean);
-
-/** Another event with lists, for when the selected one has none. Practice lists don't count. */
-export function findOtherLists(eventKey: string): string | null {
-  const others = pickListEvents().filter(
-    event =>
-      pickListKey(event) !== pickListKey(eventKey) &&
-      !isDemoEvent(event) &&
-      isStarted(loadPickLists(event).record)
-  );
-  // The event used last is the likeliest one.
-  const recent = getEventHistory().map(event => event.eventKey.trim().toLowerCase());
-  return recent.find(event => others.includes(event)) ?? others[0] ?? null;
-}
+/** The event the lists were made for, if that isn't this one. */
+export const otherEventOf = (record: PickListRecord, eventKey: string): string | null =>
+  isStarted(record) && record.eventKey && !isSameEvent(record.eventKey, eventKey)
+    ? record.eventKey
+    : null;
 
 const MAX_UNDO = 20;
 
@@ -93,10 +82,10 @@ export function addToHistory(
   return [...history, { label, before: changed }].slice(-MAX_UNDO);
 }
 
-export function loadPickLists(eventKey: string): SavedPickLists {
+export function loadPickLists(): SavedPickLists {
   const empty = createRecord();
   try {
-    const saved = JSON.parse(localStorage.getItem(pickListKey(eventKey)) ?? '{}');
+    const saved = JSON.parse(localStorage.getItem(PICK_LISTS_KEY) ?? '{}');
     const { lists, selection } = saved.record ?? {};
     return {
       record: {
@@ -114,9 +103,10 @@ export function loadPickLists(eventKey: string): SavedPickLists {
 }
 
 /** Throws if the browser's storage is full. */
-export function savePickLists(eventKey: string, saved: SavedPickLists): void {
-  localStorage.setItem(pickListKey(eventKey), JSON.stringify(saved));
-}
+export const savePickLists = (saved: SavedPickLists): void =>
+  localStorage.setItem(PICK_LISTS_KEY, JSON.stringify(saved));
+
+export const clearPickLists = (): void => localStorage.removeItem(PICK_LISTS_KEY);
 
 export interface FormedAlliance {
   number: number;
@@ -125,9 +115,12 @@ export interface FormedAlliance {
 }
 
 /** The event's alliances that have a captain and at least one pick. */
-export const loadFormedAlliances = (eventKey: string): FormedAlliance[] =>
-  loadPickLists(eventKey).record.selection.alliances.flatMap((teams, index) =>
+export function loadFormedAlliances(eventKey: string): FormedAlliance[] {
+  const { record } = loadPickLists();
+  if (!isSameEvent(record.eventKey, eventKey)) return [];
+  return record.selection.alliances.flatMap((teams, index) =>
     teams[0] && teams[1]
       ? [{ number: index + 1, teams: teams.filter(team => team !== null) as number[] }]
       : []
   );
+}

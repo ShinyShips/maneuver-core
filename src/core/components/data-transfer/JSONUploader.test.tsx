@@ -1,7 +1,7 @@
 import { db, pitDB } from '@/core/db/database';
 import { loadSchedule } from '@/core/lib/matchScheduleStorage';
 import { createMatchSchedulePayload } from '@/core/lib/matchScheduleTransfer';
-import { pickListEvents } from '@/core/lib/pickListStorage';
+import { isStarted, loadPickLists } from '@/core/lib/pickListStorage';
 import {
   persistedOfflineDataFixture as fixture,
   resetTestHarnessState,
@@ -21,7 +21,7 @@ const counts = async () => ({
   scouts: await gamificationDB.scouts.count(),
   predictions: await gamificationDB.predictions.count(),
   scheduled: loadSchedule(SCHEDULE_EVENT).length,
-  pickLists: pickListEvents().length,
+  pickLists: Number(isStarted(loadPickLists().record)),
 });
 const nothing = {
   matchReports: 0,

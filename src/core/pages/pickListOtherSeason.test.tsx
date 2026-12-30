@@ -82,7 +82,7 @@ it('needs no change to the screens for a season with other stats', async () => {
   press('New list');
   press('Bridge');
   press('Create List');
-  expect(loadPickLists(EVENT).record.lists[1]).toMatchObject({ name: 'Bridge', role: 'bridge' });
+  expect(loadPickLists().record.lists[1]).toMatchObject({ name: 'Bridge', role: 'bridge' });
 
   // During selection, that need puts the best at it first.
   fireEvent.mouseDown(screen.getByRole('tab', { name: 'Alliances' }), { button: 0 });

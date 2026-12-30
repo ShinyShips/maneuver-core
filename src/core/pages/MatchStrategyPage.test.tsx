@@ -179,8 +179,8 @@ describe('getting teams in', () => {
     );
     // Round 1 is over, and then the pick is corrected.
     selection = placeTeam(selection, 1114, { alliance: 1, pick: 1 });
-    const saved = loadPickLists('2027test');
-    savePickLists('2027test', { ...saved, record: { ...saved.record, selection } });
+    const saved = loadPickLists();
+    savePickLists({ ...saved, record: { ...saved.record, eventKey: '2027test', selection } });
     savePlan({ teams: [1, 2, 3, 4, 5, 6] });
     open();
     const trigger = await slot(/Choose an alliance for Blue/);

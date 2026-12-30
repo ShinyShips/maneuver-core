@@ -25,7 +25,9 @@ Round 1 goes up, round 2 goes down, and an optional round 3 goes up. In round 1,
 
 ## The event
 
-The page follows the app's selected event. If that event has no lists but another one does, a notice offers to switch to it. Lists for the demo event are never offered. If no event is selected, the page asks for one first and offers the events this device has lists or scouting data for. It never picks one by itself.
+A device has one set of pick lists, because they are used once. The teams and stats come from the app's selected event, and the lists remember which event they were started for. If that is a different one, a notice offers to **Start new**, which can be undone, or to **Keep them** for the selected event. Nothing is replaced until one is chosen.
+
+If no event is selected, the page asks for one first and offers the events this device has lists or scouting data for. It never picks one by itself.
 
 ## What is saved
 
@@ -33,17 +35,17 @@ Everything is in `localStorage`, on this device only. Remote Sync doesn't send i
 
 | Key | Holds |
 | --- | --- |
-| `pickList_<event>` | One event's lists, alliances, turn, declined teams, notes, marks, backup teams and undo history |
+| `pickLists` | The lists, the event they are for, alliances, turn, declined teams, notes, marks, backup teams and undo history |
 | `myTeamNumber` | Your team, for "You" and the countdown to your pick |
 | `pickListNeed`, `pickListSort` | The last need and sort order chosen |
 
-`src/core/lib/pickListStorage.ts` loads and saves the record, and `usePickLists(eventKey)` holds it for the page. Match Strategy reads the alliances with `loadFormedAlliances(eventKey)`, so it always shows the latest correction.
+`src/core/lib/pickListStorage.ts` loads and saves the record, and `usePickLists(eventKey)` holds it for the page. Match Strategy reads the alliances with `loadFormedAlliances(eventKey)`, so it always shows the latest correction. It gets none if they are for another event.
 
-[Clear Data](CLEAR_DATA.md) can clear one event's lists or all of them.
+[Clear Data](CLEAR_DATA.md) can clear them alone, or with everything else from their event.
 
 ## Sending lists
 
-**List options** sends an event's lists, notes and marks by QR code or as a file. Alliances aren't sent, because they change with every pick. The rules for receiving them are in [QR_DATA_TRANSFER.md](QR_DATA_TRANSFER.md#pick-lists).
+**List options** sends the lists, notes and marks by QR code or as a file. Alliances aren't sent, because they change with every pick. The rules for receiving them are in [QR_DATA_TRANSFER.md](QR_DATA_TRANSFER.md#pick-lists).
 
 ## What a season sets
 

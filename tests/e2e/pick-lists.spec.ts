@@ -18,7 +18,8 @@ async function open(page: Page, teams: number[], record?: object, tab = 'Allianc
       localStorage.setItem('myTeamNumber', String(teams[2]));
       localStorage.setItem(`tba_event_teams_${event}`, JSON.stringify({ teamNumbers: teams }));
       if (record) {
-        localStorage.setItem(`pickList_${event}`, JSON.stringify({ record, history: [] }));
+        const lists = { record: { eventKey: event, ...record }, history: [] };
+        localStorage.setItem('pickLists', JSON.stringify(lists));
       }
     },
     { event: EVENT, teams, record }
@@ -42,10 +43,7 @@ const add = (page: Page, team: number, alliance: number, pick: string) =>
   tap(page, `Add team ${team} to Alliance ${alliance}, ${pick}`);
 
 const alliances = (page: Page) =>
-  page.evaluate(
-    event => JSON.parse(localStorage.getItem(`pickList_${event}`)!).record.selection.alliances,
-    EVENT
-  );
+  page.evaluate(() => JSON.parse(localStorage.getItem('pickLists')!).record.selection.alliances);
 
 test.describe('pick lists', () => {
   for (const [width, height] of [
@@ -220,11 +218,9 @@ test.describe('pick lists', () => {
       await other.getByRole('button', { name: 'Add Pick Lists' }).click();
       await expect(other.getByText(message)).toBeVisible();
     }
-    const saved = await other.evaluate(
-      event => JSON.parse(localStorage.getItem(`pickList_${event}`)!).record,
-      EVENT
-    );
+    const saved = await other.evaluate(() => JSON.parse(localStorage.getItem('pickLists')!).record);
     expect(saved).toMatchObject({
+      eventKey: EVENT,
       lists: [
         { name: 'Primary Pick List', role: null, teams: [3, 1] },
         { name: 'Defense', role: 'defense', teams: [2] },

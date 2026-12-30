@@ -8,7 +8,7 @@ import { useEventSwitch } from '@/core/hooks/useEventSwitch';
 import { usePickLists } from '@/core/hooks/usePickLists';
 import { adoptEvent, loadSchedule } from '@/core/lib/matchScheduleStorage';
 import { getStoredEventTeams } from '@/core/lib/tba';
-import { findOtherLists, isStarted, MAIN_LIST_ID } from '@/core/lib/pickListStorage';
+import { createRecord, MAIN_LIST_ID, otherEventOf } from '@/core/lib/pickListStorage';
 import { cn } from '@/core/lib/utils';
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -29,8 +29,8 @@ const PickListPage = () => {
   const { teamStats } = useAllTeamStats();
 
   const pickLists = usePickLists(eventKey);
-  const isEmpty = !isStarted(pickLists.record);
-  const listEvent = useMemo(() => (isEmpty ? findOtherLists(eventKey) : null), [isEmpty, eventKey]);
+  const { change } = pickLists;
+  const listEvent = otherEventOf(pickLists.record, eventKey);
 
   const stats = useMemo(
     () => teamStats.filter(team => normalize(team.eventKey) === normalize(eventKey)),
@@ -60,7 +60,7 @@ const PickListPage = () => {
     setEventKey(event);
   };
 
-  // Lists are saved by event, so without one they would be out of sight later.
+  // The teams and their stats come from the event.
   if (!eventKey) {
     return (
       <>
@@ -81,7 +81,7 @@ const PickListPage = () => {
       className={cn(
         'mb-(--bottom-nav-height) flex h-[calc(100dvh-var(--header-height)-var(--bottom-nav-height,0px))] w-full flex-col gap-3 px-3 pt-2 pb-2.5 md:px-6 2xl:h-[calc(100dvh-var(--header-height)-1rem)] cramped:gap-2 cramped:pt-1.5',
         // The notice needs room of its own.
-        listEvent ? 'min-h-[600px]' : 'min-h-[520px]'
+        listEvent ? 'min-h-[640px]' : 'min-h-[520px]'
       )}
     >
       <h1 className="sr-only">Pick Lists</h1>
@@ -99,7 +99,8 @@ const PickListPage = () => {
         <OtherEventNotice
           listEvent={listEvent}
           selectedEvent={eventKey}
-          onShow={() => showEvent(listEvent)}
+          onStartNew={() => change('new lists', () => ({ ...createRecord(), eventKey }))}
+          onKeep={() => change('kept lists', record => ({ ...record, eventKey }))}
         />
       )}
       {tab === 'alliances' ? (

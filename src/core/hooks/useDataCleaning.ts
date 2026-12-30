@@ -1,4 +1,4 @@
-import { clearSchedule, loadSchedule } from '@/core/lib/matchScheduleStorage';
+import { clearSchedule, isSameEvent, loadSchedule } from '@/core/lib/matchScheduleStorage';
 import { useCallback } from "react";
 import { toast } from "sonner";
 import { clearAllScoutingData, db, pitDB } from "@/core/db/database";
@@ -18,7 +18,7 @@ import {
 import { canonicalDocumentQueue } from "@/core/sync/canonicalDocumentQueue";
 import { loadRemoteSyncConnection } from "@/core/sync/remoteSyncConnection";
 import { createScoutRemoteSyncClientForConnection } from "@/core/sync/remoteSyncClientFactory";
-import { pickListEvents, pickListKey } from "@/core/lib/pickListStorage";
+import { clearPickLists, loadPickLists } from "@/core/lib/pickListStorage";
 import { clearStoredEventTeams, clearStoredNexusData } from "@/core/lib/tba";
 
 /** @param refreshData Counts what is left. It runs after every change. */
@@ -72,11 +72,11 @@ export const useDataCleaning = (refreshData: () => Promise<void>) => {
       `tba_match_data_${normalizedEventKey}`,
       `matchResults_${normalizedEventKey}`,
       `stakesAwarded_${normalizedEventKey}`,
-      pickListKey(normalizedEventKey),
     ];
 
     directKeys.forEach(key => localStorage.removeItem(key));
     if (loadSchedule(normalizedEventKey).length) clearSchedule();
+    if (isSameEvent(loadPickLists().record.eventKey, normalizedEventKey)) clearPickLists();
 
     removeEventFromArrayStorage('eventsList', normalizedEventKey);
     removeEventFromArrayStorage('customEventsList', normalizedEventKey);
@@ -161,10 +161,10 @@ export const useDataCleaning = (refreshData: () => Promise<void>) => {
   }, [refreshData]);
 
   const handleClearPickLists = useCallback(async () => {
-    pickListEvents().forEach(event => localStorage.removeItem(pickListKey(event)));
+    clearPickLists();
     await refreshData();
     window.dispatchEvent(new Event('dataChanged'));
-    toast.success("Cleared all pick lists");
+    toast.success("Cleared the pick lists");
   }, [refreshData]);
 
   const handleClearMatchPlan = useCallback(async () => {

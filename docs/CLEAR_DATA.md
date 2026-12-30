@@ -16,7 +16,7 @@ Clear one kind of data and keep the rest:
 | **Scout Profile Data** | Scouts, stakes, achievements and predictions |
 | **TBA & Nexus API Data** | Everything downloaded: teams, matches, pit maps, the schedule, and xP, EPA and OPR. Also pit assignments and the selected event |
 | **Match Schedule Data** | The schedule, downloaded match results and match validation results |
-| **Pick Lists** | Pick lists, team notes and alliances for every event |
+| **Pick Lists** | Pick lists, team notes and alliances |
 | **Match Plan** | The plan on the Match Strategy page: teams, drawings, robots and picked autos |
 
 **Clear All Data** also deletes settings, the Remote Sync connection and anything waiting to be sent.
@@ -29,8 +29,8 @@ Clear one kind of data and keep the rest:
 ### 3. Event-Specific Clearing
 - Option to clear data for specific events only
 - Preserves data from other competitions
-- Includes the event's reports, team stats, predictions, pick lists, alliances, pit assignments and
-  downloaded data
+- Includes the event's reports, team stats, predictions, pit assignments and
+  downloaded data, and the pick lists and alliances if they are for that event
 - Keeps the match plan and the season's xP and OPR, which don't belong to one event
 
 ## Architecture

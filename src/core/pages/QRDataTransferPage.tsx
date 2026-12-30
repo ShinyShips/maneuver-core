@@ -54,6 +54,7 @@ import {
     isPickListsPayload,
     receivePickLists
 } from "@/core/lib/pickListTransfer";
+import { loadPickLists } from "@/core/lib/pickListStorage";
 import { ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 
@@ -274,7 +275,7 @@ const QRDataTransferPage = () => {
     }, [dataType]);
 
     const pitAssignmentEventKey = (linkedType === 'pit-assignments' && linkedEventKey) || getPitAssignmentShareEventKey();
-    const pickListEventKey = (linkedType === 'pick-lists' && linkedEventKey) || (localStorage.getItem('eventKey') ?? '').trim();
+    const pickListEventKey = loadPickLists().record.eventKey;
 
     // Configuration for each data type
     const dataTypeConfigs: Record<DataType, DataTypeConfig> = {
@@ -367,7 +368,7 @@ const QRDataTransferPage = () => {
             packetType: 'pit-assignments_fountain_packet'
         },
         'pick-lists': {
-            loadData: async () => createPickListsPayload(pickListEventKey),
+            loadData: async () => createPickListsPayload(),
             saveData: async (data: unknown) => {
                 if (!isPickListsPayload(data) || !(await confirmEvent(data.eventKey))) return false;
                 toast.success(receivePickLists(data));
@@ -379,9 +380,7 @@ const QRDataTransferPage = () => {
             description: pickListEventKey
                 ? `Share every list, note and Do not pick mark for ${pickListEventKey}`
                 : 'Transfer pick lists between devices',
-            noDataMessage: pickListEventKey
-                ? `No pick lists found for ${pickListEventKey}. Create them on the Pick Lists page first!`
-                : 'Select an event first.',
+            noDataMessage: 'No pick lists found. Create them on the Pick Lists page first!',
             completionMessage: 'Pick lists received!',
             packetType: 'pick-lists_fountain_packet'
         },

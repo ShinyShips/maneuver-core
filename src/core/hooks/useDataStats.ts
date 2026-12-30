@@ -2,7 +2,7 @@ import { pitDB } from '@/core/db/database';
 import { loadApiData } from '@/core/lib/apiData';
 import { hasMatchPlan, MATCH_PLAN_KEYS } from '@/core/lib/matchPlan';
 import { loadAnySchedule } from '@/core/lib/matchScheduleStorage';
-import { pickListEvents, pickListKey } from '@/core/lib/pickListStorage';
+import { isStarted, loadPickLists, PICK_LISTS_KEY } from '@/core/lib/pickListStorage';
 import { loadScoutingData } from '@/core/lib/scoutingDataUtils';
 import { gamificationDB as gameDB } from '@/game-template/gamification';
 import { useCallback, useEffect, useState } from 'react';
@@ -25,8 +25,7 @@ const EMPTY_STATS = {
   matchDataCount: 0,
   scoutGameDataCount: 0,
   apiDataCount: 0,
-  /** The events that have pick lists or alliances. */
-  pickListEvents: [] as string[],
+  hasPickLists: false,
   hasMatchPlan: false,
   scoutingDataSize: '0 B',
   pitScoutingDataSize: '0 B',
@@ -61,8 +60,8 @@ const LOADERS: (() => Partial<DataStats> | Promise<Partial<DataStats>>)[] = [
     return { matchDataCount: schedule.length, matchDataSize: sizeOf(schedule) };
   },
   () => {
-    const events = pickListEvents();
-    return { pickListEvents: events, pickListSize: sizeOfKeys(events.map(pickListKey)) };
+    const hasPickLists = isStarted(loadPickLists().record);
+    return { hasPickLists, pickListSize: sizeOfKeys(hasPickLists ? [PICK_LISTS_KEY] : []) };
   },
   () => {
     const isSaved = hasMatchPlan();

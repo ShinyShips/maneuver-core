@@ -60,6 +60,7 @@ const teams = [...Object.keys(LEFT).map(Number), ...(TAKEN.flat().filter(Boolean
   team => ({ team, stats: stats(team) })
 );
 const sample: PickListRecord = {
+  eventKey: '2027test',
   lists: [
     {
       id: 'main',

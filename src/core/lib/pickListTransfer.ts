@@ -2,8 +2,10 @@ import { count } from '@/core/lib/allianceBoard';
 import { adoptEvent } from '@/core/lib/matchScheduleStorage';
 import {
   addToHistory,
+  createRecord,
   isMainList,
   loadPickLists,
+  otherEventOf,
   savePickLists,
   type PickList,
   type PickListRecord,
@@ -22,8 +24,8 @@ export interface PickListsPayload {
 }
 
 /** Null if there is nothing to send. */
-export function createPickListsPayload(eventKey: string): PickListsPayload | null {
-  const { lists, notes, doNotPick } = loadPickLists(eventKey).record;
+export function createPickListsPayload(): PickListsPayload | null {
+  const { eventKey, lists, notes, doNotPick } = loadPickLists().record;
   const filled = lists.filter(({ teams }) => teams.length > 0);
   if (!eventKey.trim()) return null;
   if (filled.length + doNotPick.length + Object.keys(notes).length === 0) return null;
@@ -143,22 +145,29 @@ export function mergePickLists(
 
 /**
  * Saves what was received, with one Undo on Pick Lists, and selects its event so that it shows.
+ * It is added to lists for the same event, and replaces lists for another one.
  * Returns what to tell the user. Throws if the storage is full.
  */
 export function receivePickLists(payload: PickListsPayload): string {
   const eventKey = payload.eventKey.trim();
-  const saved = loadPickLists(eventKey);
-  const { record, added } = mergePickLists(saved.record, payload);
-  const isNew = record !== saved.record;
+  const saved = loadPickLists();
+  const otherEvent = otherEventOf(saved.record, eventKey);
+  const own = otherEvent ? createRecord() : saved.record;
+  const { record: merged, added } = mergePickLists(own, payload);
+  const isNew = merged !== own;
   if (isNew) {
-    savePickLists(eventKey, {
+    const record = { ...merged, eventKey };
+    savePickLists({
       record,
       history: addToHistory(saved.history, 'received lists', saved.record, record),
     });
   }
   const what = added.length > 0 ? added.join(', ') : 'notes and Do not pick marks';
   const message = isNew
-    ? `Added ${what} for ${eventKey}.`
+    ? `Added ${what} for ${eventKey}.` +
+      (otherEvent
+        ? ` Your lists for ${otherEvent} were replaced. Undo on Pick Lists brings them back.`
+        : '')
     : `You already have these pick lists for ${eventKey}.`;
   return adoptEvent(eventKey) ? `${message} Your event was changed to match.` : message;
 }

@@ -27,9 +27,9 @@ const defense = (teams: number[]): PickList => ({
   role: 'defense',
   teams,
 });
+const record = () => loadPickLists().record;
 const save = (parts: Partial<PickListRecord>) =>
-  savePickLists(EVENT, { record: { ...loadPickLists(EVENT).record, ...parts }, history: [] });
-const record = () => loadPickLists(EVENT).record;
+  savePickLists({ record: { ...record(), eventKey: EVENT, ...parts }, history: [] });
 const summary = (lists = record().lists) => lists.map(({ name, teams }) => [name, teams]);
 
 /** What the other device sends. */
@@ -42,7 +42,7 @@ beforeEach(() => {
     backups: [7],
   });
   // Through JSON, as a file or QR code would.
-  payload = JSON.parse(JSON.stringify(createPickListsPayload(EVENT)));
+  payload = JSON.parse(JSON.stringify(createPickListsPayload()));
   localStorage.clear();
 });
 
@@ -64,8 +64,7 @@ describe('sending', () => {
   });
 
   it('is nothing without lists, notes or marks', () => {
-    expect(createPickListsPayload(EVENT)).toBeNull();
-    expect(createPickListsPayload('')).toBeNull();
+    expect(createPickListsPayload()).toBeNull();
   });
 });
 
@@ -98,9 +97,9 @@ describe('receiving', () => {
     save({ lists: [main([3, 2])] });
     localStorage.setItem('eventKey', EVENT);
     receivePickLists(payload);
-    const before = JSON.stringify(loadPickLists(EVENT));
+    const before = JSON.stringify(loadPickLists());
     expect(receivePickLists(payload)).toBe(`You already have these pick lists for ${EVENT}.`);
-    expect(JSON.stringify(loadPickLists(EVENT))).toBe(before);
+    expect(JSON.stringify(loadPickLists())).toBe(before);
 
     const newer = { ...payload, lists: [{ ...payload.lists[0]!, teams: [2, 1, 3] }] };
     receivePickLists(newer);
@@ -118,12 +117,36 @@ describe('receiving', () => {
   it('is one change to undo', () => {
     save({ lists: [main([3])] });
     receivePickLists(payload);
-    const { history } = loadPickLists(EVENT);
+    const { history } = loadPickLists();
     expect(history).toHaveLength(1);
     expect(history[0]).toMatchObject({
       label: 'received lists',
       before: { lists: [{ teams: [3] }], notes: {}, doNotPick: [] },
     });
+  });
+
+  it('replaces lists for another event, until undone', () => {
+    save({ eventKey: '2027old', lists: [main([3]), defense([8])], notes: { 8: 'Old' } });
+    localStorage.setItem('eventKey', EVENT);
+    expect(receivePickLists(payload)).toBe(
+      `Added Primary Pick List, Defense for ${EVENT}. Your lists for 2027old were replaced. Undo on Pick Lists brings them back.`
+    );
+    expect(record()).toMatchObject({ eventKey: EVENT, notes: { 4: 'Tippy' } });
+    expect(summary()).toEqual([
+      ['Primary Pick List', [1, 2, 3]],
+      ['Defense', [4, 5]],
+    ]);
+    expect(loadPickLists().history.at(-1)!.before).toMatchObject({
+      eventKey: '2027old',
+      lists: [{ teams: [3] }, { teams: [8] }],
+      notes: { 8: 'Old' },
+    });
+  });
+
+  it('keeps lists for another event if nothing arrived', () => {
+    save({ eventKey: '2027old', lists: [main([3])] });
+    receivePickLists({ ...payload, lists: [], notes: {}, doNotPick: [] });
+    expect(record()).toMatchObject({ eventKey: '2027old', lists: [{ teams: [3] }] });
   });
 
   it('selects the event of the lists, even if they were here already', () => {

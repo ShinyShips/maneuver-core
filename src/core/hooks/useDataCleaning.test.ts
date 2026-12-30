@@ -1,12 +1,7 @@
 import { db, pitDB, saveScoutingEntries } from '@/core/db/database';
 import { loadDemoData } from '@/core/lib/demoData';
 import { emptyPlan, hasMatchPlan, saveMatchPlan } from '@/core/lib/matchPlan';
-import {
-  loadPickLists,
-  pickListEvents,
-  pickListKey,
-  savePickLists,
-} from '@/core/lib/pickListStorage';
+import { createRecord, loadPickLists, savePickLists } from '@/core/lib/pickListStorage';
 import { statSourceDB } from '@/core/lib/statSourceData';
 import { getStrategySnapshots } from '@/core/lib/strategySnapshotCache';
 import { tbaCacheDB } from '@/core/lib/tbaCache';
@@ -19,8 +14,9 @@ import { useDataStats } from './useDataStats';
 
 const databases = [db, pitDB, gamificationDB, tbaCacheDB, statSourceDB];
 
-const saveLists = (...events: string[]) =>
-  events.forEach(event => savePickLists(event, loadPickLists(event)));
+const saveLists = (eventKey: string) =>
+  savePickLists({ record: { ...createRecord(), eventKey, doNotPick: [9] }, history: [] });
+const listEvent = () => loadPickLists().record.eventKey;
 
 const saveRatings = (...ids: string[]) =>
   statSourceDB.rows.bulkPut(ids.map(id => ({ id, fetchedAt: 1, teams: { 1: { xp: 5 } } })));
@@ -63,22 +59,24 @@ beforeEach(async () => {
 });
 
 describe('pick lists', () => {
-  it("clears one event's and leaves the others", async () => {
-    saveLists('2027one', '2027two');
+  it("go with their event's data, and stay when another event's is cleared", async () => {
+    saveLists('2027one');
     const page = await openPage();
+    await act(() => page.current.handleClearEventData('2027two'));
+    expect(listEvent()).toBe('2027one');
     await act(() => page.current.handleClearEventData('2027ONE'));
-    expect(pickListEvents()).toEqual(['2027two']);
+    expect(listEvent()).toBe('');
   });
 
-  it('counts the events and clears them all, but not the settings', async () => {
-    saveLists('2027one', '2027two');
+  it('can be cleared alone, without the settings', async () => {
+    saveLists('2027one');
     localStorage.setItem('pickListSort', 'opr');
     const page = await openPage();
-    await waitFor(() => expect(page.current.stats.pickListEvents).toEqual(['2027one', '2027two']));
+    await waitFor(() => expect(page.current.stats.hasPickLists).toBe(true));
     await act(() => page.current.handleClearPickLists());
-    expect(localStorage.getItem(pickListKey('2027one'))).toBeNull();
+    expect(listEvent()).toBe('');
     expect(localStorage.getItem('pickListSort')).toBe('opr');
-    expect(page.current.stats.pickListEvents).toEqual([]);
+    expect(page.current.stats.hasPickLists).toBe(false);
   });
 });
 
@@ -103,7 +101,7 @@ it('counts and clears downloaded data that is only in the databases', async () =
   await act(() => page.current.handleClearApiData());
   expect(page.current.stats.apiDataCount).toBe(0);
   expect(await tbaCacheDB.validationResults.count()).toBe(0);
-  expect(pickListEvents()).toEqual(['2027one']);
+  expect(listEvent()).toBe('2027one');
 });
 
 it('clears downloaded match results and rewards', async () => {

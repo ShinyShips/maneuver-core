@@ -7,7 +7,7 @@ import { ClearAllDataDialog } from "@/core/components/data-management/ClearCompo
 import { DataClearCard } from "@/core/components/data-management/ClearComponents/DataClearCard";
 import { EventDataClearCard } from "@/core/components/data-management/ClearComponents/EventDataClearCard";
 import { db, pitDB } from "@/core/db/database";
-import { pickListEvents } from "@/core/lib/pickListStorage";
+import { loadPickLists } from "@/core/lib/pickListStorage";
 import { gamificationDB as gameDB } from "@/game-template/gamification";
 
 
@@ -82,9 +82,7 @@ const ClearDataPage = () => {
       }
     });
 
-    // Their names are saved in lowercase, so an event may be here already.
-    const known = new Set([...keys].map(key => key.toLowerCase()));
-    pickListEvents().filter(event => !known.has(event)).forEach(addIfValid);
+    addIfValid(loadPickLists().record.eventKey);
 
     return keys;
   }, []);
@@ -138,7 +136,7 @@ const ClearDataPage = () => {
     stats.scoutGameDataCount,
     stats.apiDataCount,
     stats.matchDataCount,
-    stats.pickListEvents,
+    stats.hasPickLists,
   ]);
 
   return (
@@ -211,12 +209,12 @@ const ClearDataPage = () => {
 
           <DataClearCard
             title="Pick Lists"
-            description="Pick lists, team notes and alliances for every event"
-            entryCount={stats.pickListEvents.length}
-            entryLabel={stats.pickListEvents.length === 1 ? "event" : "events"}
+            description="Pick lists, team notes and alliances"
+            entryCount={stats.hasPickLists ? 1 : 0}
+            entryLabel={stats.hasPickLists ? "set" : "sets"}
             storageSize={stats.pickListSize}
             onClear={handleClearPickLists}
-            warningMessage={`This will permanently delete the pick lists, team notes and alliances for ${stats.pickListEvents.join(", ")}.`}
+            warningMessage="This will permanently delete the pick lists, team notes and alliances."
           />
 
           <DataClearCard

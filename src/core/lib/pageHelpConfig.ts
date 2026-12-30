@@ -120,7 +120,7 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
     title: "Pick Lists",
     useDialog: true,
     content: [
-      "Rank the teams you'd like to play with, then follow alliance selection as it happens. Everything is saved on this device for the selected event, and works without internet.",
+      "Rank the teams you'd like to play with, then follow alliance selection as it happens. Everything is saved on this device, and works without internet.",
       "",
       "**Before selection:**",
       "1. **Available Teams** has every team at the event. Sort or search it, then tap **Add** to put a team on the list you have open",
@@ -137,7 +137,7 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
       "6. **Look up** finds any team, and shows who has defended it",
       "",
       "**Sharing:**",
-      "• Open **List options** to send your lists by QR code or as a file. Received lists are added beside yours and never replace them",
+      "• Open **List options** to send your lists by QR code or as a file. Received lists are added beside yours, or replace them if yours are for another event",
       "• Alliances aren't sent. Match Strategy on this device can use them",
       "",
       "Picked teams stay on your lists, crossed out, so you can see how far down you are."
@@ -154,7 +154,7 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
       "3. 'Upload JSON Data' - Import scouting data from other devices or restore from backup",
       "4. JSON files maintain full data structure while CSV is optimized for spreadsheet analysis",
       "5. When you upload, 'Smart Merge' keeps what you have and asks about differences. 'Replace All Data' deletes it first",
-      "6. Pick lists are only ever added beside your own. A match schedule replaces the one you have",
+      "6. Pick lists are added beside your own, or replace them if yours are for another event. A match schedule replaces the one you have",
       "7. If the file is for another event, it asks before switching to it",
       "Pro tip: Use JSON for device-to-device transfers and CSV for data analysis in spreadsheet tools."
     ]
@@ -250,7 +250,7 @@ export const PAGE_HELP_CONFIG: Record<string, PageHelpConfig> = {
     title: "Clear Data",
     content: [
       "Delete one kind of data, such as match reports, pick lists or the match plan, and keep the rest.",
-      "**Delete Specific Event Data** removes one event's reports, pick lists and downloaded data, and keeps your other events.",
+      "**Delete Specific Event Data** removes one event's reports and downloaded data, and your pick lists if they are for it. It keeps your other events.",
       "**Clear All Data** resets this device, including its settings.",
       "Nothing here can be undone, so export what you need from JSON Transfer first.",
       "Useful for starting fresh at new competitions or clearing test data."

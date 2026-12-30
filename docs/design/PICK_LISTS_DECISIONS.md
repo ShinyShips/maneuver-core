@@ -137,12 +137,15 @@ has no space, so teams are chosen from the list instead.
 Left for later: choosing which needs show, "New since last night", likely captain labels, match video
 links, and pick lists in Remote Sync.
 
-A device that receives lists switches to their event and shows them, as a received schedule does. Trying
-it, lists for another event arrived out of sight and looked lost. Lists are saved by event so that last
-week's don't show up this week, and practicing with the demo event can't touch real ones. The page has no
-event choice. It follows the app's event, and if that has no lists but another event does, a notice
-offers to switch to it. Only when no event is selected does the page ask for one, because lists made
-without one would be lost from sight as soon as an event is selected.
+A device has one set of lists. They were first saved separately for each event, but people use a list
+once and never need it again, and lists for another event arrived out of sight and looked lost. The
+lists remember their event, so that last week's aren't taken for this week's: if the selected event is
+another one, a notice offers to start new ones or keep them. Practicing with the demo event uses the
+same lists. Starting new ones can be undone, but only for the next 20 changes.
+
+A device that receives lists switches to their event, as a received schedule does. Received lists are
+added to lists for the same event, and replace lists for another one. The page has no event choice. It
+follows the app's event, and only asks for one if none is selected.
 
 A list that is still empty is filled by a received one with the same name, so a device without lists
 gets the primary list as its primary list. **Swap with Primary Pick List** in List options lets a team
