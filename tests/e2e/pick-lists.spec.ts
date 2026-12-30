@@ -30,13 +30,16 @@ async function open(page: Page, teams: number[], record?: object, tab = 'Allianc
 const spot = (page: Page, alliance: number, pick: string, team: number | 'open') =>
   page.getByRole('button', { name: `Alliance ${alliance}, ${pick}: ${team}`, exact: true });
 
-/** The + beside a team, checking which spot it says it will fill. */
-async function add(page: Page, team: number, alliance: number, pick: string) {
+/** For a button that may have just moved under the finger. */
+async function tap(page: Page, name: string) {
   // The page takes a faster tap for an accidental double tap, and ignores it.
   await page.waitForTimeout(500);
-  const name = `Add team ${team} to Alliance ${alliance}, ${pick}`;
   await page.getByRole('button', { name, exact: true }).click({ timeout: 5000 });
 }
+
+/** The + beside a team, checking which spot it says it will fill. */
+const add = (page: Page, team: number, alliance: number, pick: string) =>
+  tap(page, `Add team ${team} to Alliance ${alliance}, ${pick}`);
 
 const alliances = (page: Page) =>
   page.evaluate(
@@ -131,7 +134,7 @@ test.describe('pick lists', () => {
     await spot(page, 6, 'Captain', 'open').click();
     await add(page, 106, 6, 'Captain');
     await spot(page, 5, 'Captain', 105).click();
-    await page.getByRole('button', { name: /Alliance 4 picks captain 105/ }).click();
+    await tap(page, 'Alliance 4 picks captain 105');
     await expect(spot(page, 5, 'Captain', 106)).toBeVisible();
     await add(page, 115, 5, 'Pick 1');
 
@@ -160,7 +163,7 @@ test.describe('pick lists', () => {
 
     // 8 really picked 130, which doesn't change whose turn it is.
     await spot(page, 8, 'Pick 2', 119).click();
-    await page.getByRole('button', { name: 'Change this pick' }).click();
+    await tap(page, 'Change this pick');
     await add(page, 130, 8, 'Pick 2');
     await add(page, 124, 4, 'Pick 2');
     await add(page, 125, 3, 'Pick 2');
