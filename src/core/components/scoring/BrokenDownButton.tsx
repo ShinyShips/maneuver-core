@@ -1,15 +1,12 @@
 import { useEffect } from 'react';
 import { Button } from '@/core/components/ui/button';
+import { isTyping } from '@/core/lib/isTyping';
 import { TriangleAlert } from 'lucide-react';
 
 interface BrokenDownButtonProps {
   isDown: boolean;
   onToggle: () => void;
 }
-
-const isTyping = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
-  (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
 /** Press when the robot can't drive, and again if it starts driving. The X key does the same. */
 export function BrokenDownButton({ isDown, onToggle }: BrokenDownButtonProps) {

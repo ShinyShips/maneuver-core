@@ -36,6 +36,7 @@ import {
     type ScoutingDataCollection
 } from "@/core/lib/dataFiltering";
 import { useConflictResolution } from "@/core/hooks/useConflictResolution";
+import { useEventSwitch } from "@/core/hooks/useEventSwitch";
 import ConflictResolutionDialog from "@/core/components/data-transfer/ConflictResolutionDialog";
 import { BatchConflictDialog } from "@/core/components/data-transfer/BatchConflictDialog";
 import type { ScoutingEntryBase } from "@/core/types/scouting-entry";
@@ -47,10 +48,23 @@ import {
     getPitAssignmentShareEventKey,
     isPitAssignmentTransferPayload
 } from "@/core/lib/pitAssignmentTransfer";
+import {
+    createPickListsPayload,
+    describePayload,
+    isPickListsPayload,
+    receivePickLists
+} from "@/core/lib/pickListTransfer";
+import { loadPickLists } from "@/core/lib/pickListStorage";
 import { ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 
-type DataType = 'scouting' | 'match' | 'scout' | 'combined' | 'pit-scouting' | 'pit-assignments';
+type DataType = 'scouting' | 'match' | 'scout' | 'combined' | 'pit-scouting' | 'pit-assignments' | 'pick-lists';
+
+/** Pages that link here with their event, which opens that event's QR code. */
+const LINKED_FROM: Partial<Record<DataType, string>> = {
+    'pit-assignments': '/pit-assignments',
+    'pick-lists': '/pick-list?tab=lists'
+};
 
 interface DataTypeConfig extends ReceivableData {
     loadData: () => Promise<unknown>;
@@ -61,10 +75,10 @@ interface DataTypeConfig extends ReceivableData {
 const QRDataTransferPage = () => {
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
-    // The Pit Assignments page links here with its event, which opens that event's QR code.
-    const linkedPitEventKey = searchParams.get('type') === 'pit-assignments' ? searchParams.get('event') : null;
-    const [mode, setMode] = useState<'select' | 'generate' | 'scan'>(linkedPitEventKey ? 'generate' : 'select');
-    const [dataType, setDataType] = useState<DataType>(linkedPitEventKey ? 'pit-assignments' : 'scouting');
+    const linkedType = (Object.keys(LINKED_FROM) as DataType[]).find(type => type === searchParams.get('type'));
+    const linkedEventKey = linkedType ? searchParams.get('event') : null;
+    const [mode, setMode] = useState<'select' | 'generate' | 'scan'>(linkedEventKey ? 'generate' : 'select');
+    const [dataType, setDataType] = useState<DataType>((linkedEventKey && linkedType) || 'scouting');
     const [filters, setFilters] = useState<DataFilters>(createDefaultFilters());
     const [filterPreviewData, setFilterPreviewData] = useState<ScoutingDataCollection | null>(null);
     const [pitFilterPreviewData, setPitFilterPreviewData] = useState<Awaited<ReturnType<typeof loadPitScoutingData>> | null>(null);
@@ -80,6 +94,8 @@ const QRDataTransferPage = () => {
         startImport: startPitAssignmentImport,
         finishImport: finishPitAssignmentImport
     } = usePitAssignmentImport({ onImported: () => navigate('/pit-scouting') });
+
+    const { confirmEvent, eventSwitchDialog } = useEventSwitch('Nothing was saved.');
 
     // Use conflict resolution hook
     const {
@@ -258,7 +274,8 @@ const QRDataTransferPage = () => {
         };
     }, [dataType]);
 
-    const pitAssignmentEventKey = linkedPitEventKey || getPitAssignmentShareEventKey();
+    const pitAssignmentEventKey = (linkedType === 'pit-assignments' && linkedEventKey) || getPitAssignmentShareEventKey();
+    const pickListEventKey = loadPickLists().record.eventKey;
 
     // Configuration for each data type
     const dataTypeConfigs: Record<DataType, DataTypeConfig> = {
@@ -331,10 +348,11 @@ const QRDataTransferPage = () => {
                 return payload.assignments.length > 0 ? payload : null;
             },
             saveData: async (data: unknown) => {
-                if (!isPitAssignmentTransferPayload(data)) return;
+                if (!isPitAssignmentTransferPayload(data) || !(await confirmEvent(data.eventKey))) return false;
                 // Leave the scanner first: its completion screen would say the import is done.
                 setMode('select');
                 startPitAssignmentImport(data);
+                return true;
             },
             validateData: isPitAssignmentTransferPayload,
             getDataSummary: (data: unknown) =>
@@ -349,6 +367,23 @@ const QRDataTransferPage = () => {
             completionMessage: 'Pit assignments received!',
             packetType: 'pit-assignments_fountain_packet'
         },
+        'pick-lists': {
+            loadData: async () => createPickListsPayload(),
+            saveData: async (data: unknown) => {
+                if (!isPickListsPayload(data) || !(await confirmEvent(data.eventKey))) return false;
+                toast.success(receivePickLists(data));
+                return true;
+            },
+            validateData: isPickListsPayload,
+            getDataSummary: (data: unknown) => (isPickListsPayload(data) ? describePayload(data) : ''),
+            title: 'Pick Lists',
+            description: pickListEventKey
+                ? `Share every list, note and Do not pick mark for ${pickListEventKey}`
+                : 'Transfer pick lists between devices',
+            noDataMessage: 'No pick lists found. Create them on the Pick Lists page first!',
+            completionMessage: 'Pick lists received!',
+            packetType: 'pick-lists_fountain_packet'
+        },
         'match': {
             loadData: async () => {
                 const eventKey = localStorage.getItem('eventKey') || '';
@@ -359,16 +394,18 @@ const QRDataTransferPage = () => {
                 // Earlier versions didn't send the event, so it's taken to be the one selected here.
                 const eventKey = (typeof sentEvent === 'string' && sentEvent.trim())
                     || (localStorage.getItem('eventKey') ?? '').trim();
-                if (!Array.isArray(matches)) return;
+                if (!Array.isArray(matches)) return false;
                 if (!eventKey) {
                     // Not saved, so it must not say Received.
                     toast.error('Select an event first, then scan the schedule again.');
                     throw new Error('The schedule does not say which event it is for.');
                 }
+                if (!(await confirmEvent(eventKey))) return false;
                 const { schedule, changedEvent } = adoptSchedule(matches, eventKey);
                 toast.success(
                     `Imported ${schedule.length} matches for ${eventKey}${changedEvent ? '. Your event was changed to match.' : ''}`
                 );
+                return true;
             },
             validateData: (data: unknown): boolean => {
                 const matchData = data as { matches?: unknown[] };
@@ -466,7 +503,7 @@ const QRDataTransferPage = () => {
     };
 
     const config = dataTypeConfigs[dataType];
-    const isSharingLinkedEvent = Boolean(linkedPitEventKey) && dataType === 'pit-assignments';
+    const linkedPage = linkedEventKey && dataType === linkedType ? LINKED_FROM[dataType] : undefined;
     const supportsFilters = dataType === 'scouting' || dataType === 'combined' || dataType === 'pit-scouting' || dataType === 'scout';
 
     // What will be sent, so it's clear even while the filters are folded away.
@@ -508,14 +545,14 @@ const QRDataTransferPage = () => {
     const loadData = useCallback(
         async () => (filterError ? null : config.loadData()),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [dataType, filters, filterError, pitAssignmentEventKey]
+        [dataType, filters, filterError, pitAssignmentEventKey, pickListEventKey]
     );
 
     if (mode === 'generate') {
         return (
             <UniversalFountainGenerator
-                onBack={() => isSharingLinkedEvent ? navigate('/pit-assignments') : setMode('select')}
-                autoStart={isSharingLinkedEvent}
+                onBack={() => linkedPage ? navigate(linkedPage) : setMode('select')}
+                autoStart={linkedPage !== undefined}
                 onSwitchToScanner={() => setMode('scan')}
                 dataType={dataType}
                 loadData={loadData}
@@ -570,6 +607,8 @@ const QRDataTransferPage = () => {
                     accepts={Object.values(dataTypeConfigs)}
                 />
 
+                {eventSwitchDialog}
+
                 {/* Conflict Resolution Dialogs */}
                 <BatchConflictDialog
                     isOpen={showBatchDialog}
@@ -611,6 +650,7 @@ const QRDataTransferPage = () => {
                                 <SelectItem value="scouting">Scouting Data</SelectItem>
                                 <SelectItem value="pit-scouting">Pit Scouting Data</SelectItem>
                                 <SelectItem value="pit-assignments">Pit Assignments</SelectItem>
+                                <SelectItem value="pick-lists">Pick Lists</SelectItem>
                                 <SelectItem value="match">Match Schedule Data</SelectItem>
                                 <SelectItem value="scout">Scout Profiles</SelectItem>
                             </SelectContent>

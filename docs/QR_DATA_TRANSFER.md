@@ -49,6 +49,7 @@ The QR Data Transfer page can send and receive:
 | Scouting Data | match scouting entries |
 | Pit Scouting Data | pit reports without photos |
 | Pit Assignments | one event's pit assignments, from the lead to scouts |
+| Pick Lists | the lists, notes and Do not pick marks, but not its alliances |
 | Match Schedule | the selected event's schedule. The other device switches to that event |
 | Scout Profiles | profiles, predictions and achievements |
 
@@ -67,6 +68,24 @@ The QR Data Transfer page can send and receive:
 **Share by QR** on the Pit Assignments page opens the code for that event directly, using the link `/qr-transfer?type=pit-assignments&event={eventKey}`. When Pit Assignments is chosen on the QR page instead, it sends the active event's assignments.
 
 After scanning, the app may ask who is scouting, or whether to replace or merge existing assignments. The scanned data is kept until the scout answers or cancels. See [PIT_ASSIGNMENTS.md](./PIT_ASSIGNMENTS.md) for the steps.
+
+### Changing the event
+
+Match schedules, pit assignments and pick lists belong to one event, and the receiving device switches to it. If another event is selected there, it shows the app's **Switch Event?** warning. Nothing is saved until the switch is confirmed, and **Cancel** saves nothing. JSON uploads of schedules and pick lists ask too. The event picker uses the same warning. Anything new that changes the selected event should call `useEventSwitch` first.
+
+### Pick lists
+
+**Share by QR** in **List options** on the Pick Lists page opens the code directly, using the link `/qr-transfer?type=pick-lists&event={eventKey}`. Choosing Pick Lists on the QR page sends the same lists.
+
+The other device switches to the lists' event, even if it already had them, so they are there when Pick Lists is opened. If it has another event selected, it [asks first](#changing-the-event). The scan ends on the same **Received** screen as any other. Lists this device has for another event are replaced, and the message says so. Otherwise, the received lists are only ever added:
+
+- A list with the same name gets "(received)" after it. If this device's list is still empty, it is filled instead.
+- An identical list isn't added twice.
+- If both devices have a note on a team, both notes are kept.
+
+**Undo** on Pick Lists takes everything back out, and brings back lists that were replaced.
+
+The rules are in `src/core/lib/pickListTransfer.ts`, and JSON files follow them too.
 
 ## Scanning with no internet
 

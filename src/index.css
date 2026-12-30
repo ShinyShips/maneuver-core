@@ -93,6 +93,8 @@
 @custom-variant dark (&:is(.dark *));
 /* A phone held sideways. */
 @custom-variant short (@media (max-height: 500px));
+/* A small phone, where a full screen of rows only just fits. */
+@custom-variant cramped (@media (max-height: 700px));
 
 :root {
   font-family: "Titillium Web", system-ui, Avenir, Helvetica, Arial, sans-serif;

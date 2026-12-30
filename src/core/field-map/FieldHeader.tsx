@@ -16,6 +16,7 @@ import {
   Minimize2,
   MoreVertical,
   RotateCw,
+  Shield,
   TriangleAlert,
   Undo2,
 } from 'lucide-react';
@@ -32,6 +33,8 @@ interface FieldHeaderProps {
   actionSlot?: ReactNode;
   isBrokenDown: boolean;
   onBrokenDownToggle?: () => void;
+  defenseCount: number;
+  onDefense?: () => void;
   onNoShow?: () => Promise<unknown>;
   canUndo: boolean;
   onUndo?: () => void;
@@ -124,6 +127,18 @@ export function FieldHeader(props: FieldHeaderProps) {
 
       {props.actionSlot}
       {props.onNoShow && <NoShowButton onConfirm={props.onNoShow} />}
+      {props.onDefense && (
+        <Button
+          variant="outline"
+          aria-label={props.defenseCount > 0 ? `Defense, ${props.defenseCount} so far` : 'Defense'}
+          disabled={props.isBrokenDown}
+          onClick={props.onDefense}
+        >
+          <Shield />
+          <span className="hidden sm:inline">Defense</span>
+          {props.defenseCount > 0 && props.defenseCount}
+        </Button>
+      )}
       {props.onBrokenDownToggle && (
         <Button
           variant={props.isBrokenDown ? 'destructive' : 'outline'}

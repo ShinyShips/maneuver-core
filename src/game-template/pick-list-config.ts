@@ -5,8 +5,24 @@
  * Sort options are derived from the strategy config columns for consistency.
  */
 
+import type { PickListConfig } from "@/core/types/pick-list-config";
 import type { TeamStats } from "@/core/types/team-stats";
 import { strategyConfig } from "./strategy-config";
+
+/**
+ * What the Pick Lists page shows for this game.
+ */
+export const pickListConfig: PickListConfig = {
+    // Two or three is best, because phones have little room. The main scoring stat comes first.
+    stats: ["totalPoints", "endgame.option1Rate"],
+
+    // What a role list can be for, and what Look up shows first when a team needs that role.
+    roles: [
+        { key: "defense", label: "Defense", first: "defense" },
+        { key: "scoring", label: "Scoring", first: "totalPoints" },
+        { key: "endgame", label: "Endgame", first: "endgame.option1Rate" },
+    ],
+};
 
 /**
  * Get sort options from strategy config columns.
@@ -96,12 +112,14 @@ export function getSortValue(team: TeamStats, sortOption: PickListSortOption): n
 
 /**
  * Returns true if the sort option should be in ascending order (low to high).
- * By default, "teamNumber" is ascending, all others are descending (high is better).
+ * That is "teamNumber", and columns with `lowerIsBetter`.
  */
 export function isAscendingSort(sortOption: PickListSortOption): boolean {
-    return sortOption === "teamNumber";
+    return (
+        sortOption === "teamNumber" ||
+        strategyConfig.columns.some((column) => column.key === sortOption && column.lowerIsBetter)
+    );
 }
 
 // Export year-specific components
-export { TeamCardStats } from './components/pick-list/TeamCardStats';
 export { TeamStatsDialog } from './components/pick-list/TeamStatsDialog';

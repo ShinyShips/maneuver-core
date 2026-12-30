@@ -6,7 +6,9 @@ import {
   savePitScoutingEntry,
   saveScoutingEntry,
 } from '@/core/db/database';
+import { defenseIn } from '@/core/lib/defense';
 import { clearDemoData, hasDemoData, loadDemoData, loadDemoSchedule } from '@/core/lib/demoData';
+import { createRecord, loadPickLists, savePickLists } from '@/core/lib/pickListStorage';
 import { DEMO_EVENT_KEY, DEMO_SCOUTS, isDemoRecord, isDemoScout } from '@/core/lib/demoEvent';
 import { loadSchedule, saveSchedule } from '@/core/lib/matchScheduleStorage';
 import { getCachedTBAEventMatches } from '@/core/lib/tbaCache';
@@ -235,10 +237,12 @@ describe('with Remote Sync', () => {
 
   it('sends none of it, but does send what a person scouts there', async () => {
     await loadDemoData(season);
-    await saveReportedAuto(
-      { teamNumber: 1000, eventKey: DEMO_EVENT_KEY, scoutName: 'Casey' },
-      { id: 'a', name: 'Auto', updatedAt: 1, path: [] } as never
-    );
+    await saveReportedAuto({ teamNumber: 1000, eventKey: DEMO_EVENT_KEY, scoutName: 'Casey' }, {
+      id: 'a',
+      name: 'Auto',
+      updatedAt: 1,
+      path: [],
+    } as never);
     await settle();
     expect(await queued()).toEqual([]);
 
@@ -286,4 +290,35 @@ describe('with Remote Sync', () => {
 it('knows its own scouts however the name was typed', () => {
   expect(isDemoScout(' demo riley ')).toBe(true);
   expect(isDemoScout('Riley')).toBe(false);
+});
+
+it('has robots that defended an opponent from their own match', async () => {
+  await loadDemoData(season);
+  const entries = await db.scoutingData.toArray();
+  const defenders = entries.filter(entry => defenseIn(entry).length > 0);
+  expect(defenders.length).toBeGreaterThan(0);
+  for (const defender of defenders) {
+    const opponents = entries
+      .filter(
+        ({ eventKey, matchKey, allianceColor }) =>
+          eventKey === defender.eventKey &&
+          matchKey === defender.matchKey &&
+          allianceColor !== defender.allianceColor
+      )
+      .map(({ teamNumber }) => teamNumber);
+    // The later events only have two teams, so their opponents weren't scouted.
+    if (defender.eventKey !== DEMO_EVENT_KEY) continue;
+    for (const { team } of defenseIn(defender)) expect(opponents).toContain(team);
+  }
+});
+
+it('clears practice pick lists, but not real ones', async () => {
+  const save = (eventKey: string) =>
+    savePickLists({ record: { ...createRecord(), eventKey, doNotPick: [9] }, history: [] });
+  save('demo');
+  await clearDemoData();
+  expect(loadPickLists().record.doNotPick).toEqual([]);
+  save('2027test');
+  await clearDemoData();
+  expect(loadPickLists().record.doNotPick).toEqual([9]);
 });

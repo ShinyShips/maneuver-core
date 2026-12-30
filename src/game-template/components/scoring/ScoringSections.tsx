@@ -99,9 +99,12 @@ interface ScoringSectionsProps {
   scoutOptions?: Record<string, unknown>;
   // Set when this page is where a no-show gets recorded
   onNoShow?: () => Promise<unknown>;
-  // The page has its own Broken Down button. Full-screen implementations need to show one too.
+  // The page has its own Broken Down and Defense buttons. Full-screen implementations need to show
+  // them too. Defense is only there in teleop.
   isBrokenDown?: boolean;
   onBrokenDownToggle?: () => void;
+  defenseCount?: number;
+  onDefense?: () => void;
 }
 
 /**

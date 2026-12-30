@@ -6,6 +6,7 @@ import {
   savePitScoutingEntry,
   saveScoutingEntries,
 } from '@/core/db/database';
+import type { DefensePlay, DefenseResult } from '@/core/lib/defense';
 import {
   DEMO_EVENT_KEY,
   DEMO_EVENT_KEYS,
@@ -15,6 +16,7 @@ import {
 } from '@/core/lib/demoEvent';
 import { buildMatchKey, type MatchType } from '@/core/lib/matchKeys';
 import type { Alliance } from '@/core/lib/matchLineup';
+import { clearPickLists, loadPickLists } from '@/core/lib/pickListStorage';
 import { adoptSchedule, clearSchedule, loadSchedule } from '@/core/lib/matchScheduleStorage';
 import {
   clearCurrentEvent,
@@ -201,6 +203,18 @@ const PIT_NOTES: Record<Tier, string> = {
   developing: 'New team, learning as they go.',
 };
 
+/** Robots that score less are the ones that defend. Every season's demo gets this. */
+function createDefense({ tier }: TeamSkillProfile, opponents: readonly number[]): DefensePlay[] {
+  const chance = { elite: 0, strong: 0.05, average: 0.25, developing: 0.3 }[tier];
+  if (Math.random() >= chance) return [];
+  const results: DefenseResult[] =
+    tier === 'developing' ? ['somewhat', 'not', 'not'] : ['very', 'somewhat', 'somewhat', 'not'];
+  return Array.from({ length: Math.random() > 0.7 ? 2 : 1 }, () => ({
+    team: pick(opponents),
+    result: pick(results),
+  }));
+}
+
 function createEntries(
   matches: readonly DemoMatch[],
   teams: ReadonlyMap<number, TeamSkillProfile>,
@@ -215,6 +229,10 @@ function createEntries(
           .map((teamNumber): DemoEntry => {
             const team = teams.get(teamNumber)!;
             const matchKey = keyOf(match);
+            const data = gameData
+              ? gameData(team, { eventKey, matchKey, alliance })
+              : generateRandomGameData({ auto: team.autoAccuracy, teleop: team.teleopAccuracy });
+            const defense = createDefense(team, match[alliance === 'red' ? 'blue' : 'red']);
             return {
               id: `${eventKey}::${matchKey}::${teamNumber}::${alliance}`,
               teamNumber,
@@ -225,9 +243,9 @@ function createEntries(
               eventKey,
               timestamp: now - week * WEEK - (matches.length - index) * 8 * MINUTE,
               ...(Math.random() > 0.7 && { comments: pick(COMMENTS[team.tier]) }),
-              gameData: gameData
-                ? gameData(team, { eventKey, matchKey, alliance })
-                : generateRandomGameData({ auto: team.autoAccuracy, teleop: team.teleopAccuracy }),
+              gameData: defense.length
+                ? { ...data, teleop: { ...(data.teleop as object), defense } }
+                : data,
             };
           })
       )
@@ -480,6 +498,7 @@ export async function loadDemoSchedule(): Promise<void> {
 export async function clearDemoData(): Promise<void> {
   await removeDemoRecords();
   if (DEMO_EVENT_KEYS.some(eventKey => loadSchedule(eventKey).length > 0)) clearSchedule();
+  if (isDemoEvent(loadPickLists().record.eventKey)) clearPickLists();
 
   const withoutDemoEvents = (events: string[]) => events.filter(event => !isDemoEvent(event));
   changeStoredList('eventsList', withoutDemoEvents);
@@ -495,7 +514,8 @@ export async function clearDemoData(): Promise<void> {
   }
   // Such as pit_assignments_demo.
   for (const key of Object.keys(localStorage)) {
-    if (DEMO_EVENT_KEYS.some(eventKey => key.endsWith(`_${eventKey}`))) localStorage.removeItem(key);
+    if (DEMO_EVENT_KEYS.some(eventKey => key.endsWith(`_${eventKey}`)))
+      localStorage.removeItem(key);
   }
   announceChange();
 }

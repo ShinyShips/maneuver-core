@@ -106,3 +106,14 @@ export async function refreshRows(list: StatList, key: string): Promise<SavedRow
 }
 
 export const forgetAttempts = (): void => attempts.clear();
+
+/** One event's numbers, or everything. The season's numbers aren't part of any event. */
+export async function clearStatSources(eventKey?: string): Promise<void> {
+  if (eventKey === undefined) await statSourceDB.rows.clear();
+  else {
+    const event = eventKey.trim().toLowerCase();
+    await statSourceDB.rows.bulkDelete([`match13Event:${event}`, `statbotics:${event}`]);
+  }
+  // So that they can be downloaded again right away.
+  forgetAttempts();
+}

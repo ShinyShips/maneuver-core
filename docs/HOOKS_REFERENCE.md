@@ -39,10 +39,11 @@ Quick reference for all custom React hooks in maneuver-core.
 | `useAllTeamStats` | Stats | [TEAM_STATS.md](./TEAM_STATS.md) |
 | `useChartData` | Stats | [STRATEGY_OVERVIEW.md](./STRATEGY_OVERVIEW.md) |
 | **Pick List Hooks** |||
-| `usePickList` | Pick Lists | [PICK_LISTS.md](./PICK_LISTS.md) |
+| `usePickLists` | Pick Lists | [PICK_LISTS.md](./PICK_LISTS.md) |
 | **Data Management Hooks** |||
 | `useDataCleaning` | Data | [CLEAR_DATA.md](./CLEAR_DATA.md) |
 | `useDataStats` | Data | [DEV_UTILITIES.md](./DEV_UTILITIES.md) |
+| `useEventSwitch` | Data | [QR_DATA_TRANSFER.md](./QR_DATA_TRANSFER.md#changing-the-event) |
 
 ## Hook Categories
 

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/core/components/ui/card";
 import { Button } from "@/core/components/ui/button";
@@ -8,7 +8,12 @@ import { ArrowRight } from "lucide-react";
 import { ScoringSections, StatusToggles } from "@/game-template/components";
 import { useWorkflowNavigation } from "@/core/hooks/useWorkflowNavigation";
 import { BrokenDownButton } from "@/core/components/scoring/BrokenDownButton";
+import { DefenseButton } from "@/core/components/scoring/DefenseButton";
+import { DefenseSheet } from "@/core/components/scoring/DefenseSheet";
 import { useBrokenDown } from "@/core/hooks/useBrokenDown";
+import { useDefense } from "@/core/hooks/useDefense";
+import type { DefensePlay } from "@/core/lib/defense";
+import { scheduledTeams } from "@/core/lib/matchLineup";
 import { afterSubmit } from "@/core/lib/scoutingFlow";
 import { submitMatchData } from "@/core/lib/submitMatch";
 import { useGame } from "@/core/contexts/GameContext";
@@ -41,6 +46,24 @@ const TeleopScoringPage = () => {
   const [robotStatus, setRobotStatus] = useState(getSavedStatus());
   const [undoHistory, setUndoHistory] = useState(getSavedHistory());
   const brokenDown = useBrokenDown('teleop');
+  const defense = useDefense();
+  const [isDefenseOpen, setIsDefenseOpen] = useState(false);
+  const inputs = states?.inputs;
+  const opponents = useMemo(
+    () =>
+      inputs?.alliance
+        ? scheduledTeams(
+            {
+              eventKey: inputs.eventKey ?? '',
+              matchType: inputs.matchType ?? 'qm',
+              matchNumber: String(inputs.matchNumber ?? ''),
+            },
+            inputs.alliance === 'red' ? 'blue' : 'red',
+            !!inputs.isPractice
+          )
+        : [],
+    [inputs]
+  );
 
   // Save state to localStorage whenever actions change
   useEffect(() => {
@@ -76,6 +99,12 @@ const TeleopScoringPage = () => {
     setUndoHistory((history: any) => [...history, { type: 'brokenDown', data: before }]);
   };
 
+  const addDefense = (play: DefensePlay) => {
+    const before = defense.add(play);
+    setUndoHistory((history: any) => [...history, { type: 'defense', data: before, team: play.team }]);
+    setIsDefenseOpen(false);
+  };
+
   const undoLastAction = () => {
     if (undoHistory.length === 0) {
       toast.error("No changes to undo");
@@ -92,6 +121,8 @@ const TeleopScoringPage = () => {
       setRobotStatus(lastChange.data);
     } else if (lastChange.type === 'brokenDown') {
       brokenDown.undo(lastChange.data);
+    } else if (lastChange.type === 'defense') {
+      defense.undo(lastChange.data);
     }
 
     // Remove from undo history
@@ -167,6 +198,8 @@ const TeleopScoringPage = () => {
             scoutOptions={states?.inputs?.scoutOptions}
             isBrokenDown={brokenDown.isDown}
             onBrokenDownToggle={toggleBrokenDown}
+            defenseCount={defense.plays.length}
+            onDefense={() => setIsDefenseOpen(true)}
           />
 
           {/* Action Buttons - Mobile Only */}
@@ -233,7 +266,11 @@ const TeleopScoringPage = () => {
                         </>
                       ) : (
                         <span className="text-blue-600 dark:text-blue-400">
-                          {change.type === 'brokenDown' ? 'Broken Down' : 'Status Change'}
+                          {change.type === 'brokenDown'
+                            ? 'Broken Down'
+                            : change.type === 'defense'
+                              ? `Defended ${change.team}`
+                              : 'Status Change'}
                         </span>
                       )}
                     </span>
@@ -267,6 +304,18 @@ const TeleopScoringPage = () => {
             </Card>
           )}
 
+          <DefenseButton
+            count={defense.plays.length}
+            isDisabled={brokenDown.isDown}
+            onPress={() => setIsDefenseOpen(true)}
+          />
+          <DefenseSheet
+            isOpen={isDefenseOpen}
+            isDisabled={brokenDown.isDown}
+            onOpenChange={setIsDefenseOpen}
+            opponents={opponents}
+            onSave={addDefense}
+          />
           <BrokenDownButton isDown={brokenDown.isDown} onToggle={toggleBrokenDown} />
 
           {/* Undo Button */}

@@ -127,7 +127,7 @@ export const toggles = {
     teleop: {
         teleopToggle: {
             label: "Teleop Toggle",
-            description: "Example: Played Defense",
+            description: "Example: Fed Another Robot",
         },
     },
     endgame: {
@@ -173,6 +173,7 @@ export const toggles = {
 /**
  * Strategy columns define what's shown in the Strategy Overview table.
  * Uses dot notation to reference nested stat values.
+ * Add `lowerIsBetter: true` to a number such as cycle time, so Pick Lists puts the lowest first.
  */
 export const strategyColumns = {
     // Team info (always visible)
@@ -408,6 +409,7 @@ export function generateStrategyColumns(): Array<{
     visible: boolean;
     numeric: boolean;
     percentage?: boolean;
+    lowerIsBetter?: boolean;
 }> {
     const columns: Array<{
         key: string;
@@ -416,6 +418,7 @@ export function generateStrategyColumns(): Array<{
         visible: boolean;
         numeric: boolean;
         percentage?: boolean;
+        lowerIsBetter?: boolean;
     }> = [];
 
     Object.entries(strategyColumns).forEach(([category, cols]) => {
@@ -427,6 +430,7 @@ export function generateStrategyColumns(): Array<{
                 visible: config.visible,
                 numeric: config.numeric,
                 percentage: 'percentage' in config ? config.percentage : undefined,
+                lowerIsBetter: 'lowerIsBetter' in config ? config.lowerIsBetter === true : undefined,
             });
         });
     });

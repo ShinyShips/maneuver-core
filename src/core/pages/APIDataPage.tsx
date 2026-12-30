@@ -3,6 +3,7 @@ import React, { useState, useEffect } from 'react';
 // Import hooks and components
 import { useTBAData } from '@/core/hooks/useTBAData';
 import { useTBAMatchData } from '@/core/hooks/useTBAMatchData';
+import { useEventSwitch } from '@/core/hooks/useEventSwitch';
 import { ProcessingResults } from '@/core/components/tba';
 import {
   MatchDataLoader,
@@ -14,7 +15,6 @@ import {
 import {
   DataTypeSelector,
   EventConfigurationCard,
-  EventSwitchConfirmDialog,
   EventTeamsDisplay,
   type TBADataType
 } from '@/core/components/tba/EventConfiguration';
@@ -22,7 +22,8 @@ import {
 // import { ValidationTesting } from '@/core/components/tba/ValidationTesting';
 import { DataAttribution } from '@/core/components/DataAttribution';
 import { getNexusPitData, storePitData, getStoredPitData, getNexusEvents, extractAndStoreTeamsFromPitAddresses, type NexusPitAddresses, type NexusPitMap } from '@/core/lib/tba';
-import { clearEventData, hasStoredEventData, setCurrentEvent, getCurrentEvent, isDifferentEvent } from '@/core/lib/tba';
+import { clearEventData, hasStoredEventData } from '@/core/lib/tba';
+import { adoptEvent } from '@/core/lib/matchScheduleStorage';
 import { processPredictionRewardsForMatches } from '@/core/lib/predictionRewards';
 import { toast } from 'sonner';
 
@@ -48,9 +49,7 @@ const APIDataPage: React.FC = () => {
   const [clearingEventData, setClearingEventData] = useState(false);
   const [storedDataExists, setStoredDataExists] = useState(false);
 
-  // Event switch confirmation
-  const [showEventSwitchDialog, setShowEventSwitchDialog] = useState(false);
-  const [pendingAction, setPendingAction] = useState<() => void>(() => { });
+  const { confirmEvent, eventSwitchDialog } = useEventSwitch();
 
   // Processing results state
   const [processedResults, setProcessedResults] = useState<ProcessingResult[]>([]);
@@ -108,30 +107,6 @@ const APIDataPage: React.FC = () => {
     }
   }, [eventKey]);
 
-  // Check if event has changed and prompt user
-  const executeWithConfirmation = (action: () => void) => {
-    const currentEvent = getCurrentEvent();
-    if (eventKey && currentEvent && isDifferentEvent(eventKey)) {
-      setPendingAction(() => action);
-      setShowEventSwitchDialog(true);
-    } else {
-      action();
-    }
-  };
-
-  const handleConfirmEventSwitch = () => {
-    setShowEventSwitchDialog(false);
-    if (pendingAction) {
-      pendingAction();
-      setPendingAction(() => { });
-    }
-  };
-
-  const handleCancelEventSwitch = () => {
-    setShowEventSwitchDialog(false);
-    setPendingAction(() => { });
-  };
-
   const handleClearAllEventData = async () => {
     if (!eventKey.trim()) {
       toast.error('Please enter an event key');
@@ -153,121 +128,99 @@ const APIDataPage: React.FC = () => {
     }
   };
 
-  const handleLoadMatchData = async () => {
+  /** Every load is for the event on this page. Another tab may have selected a different one since. */
+  const selectEvent = async (): Promise<boolean> => {
     if (!eventKey.trim()) {
       toast.error('Please enter an event key');
-      return;
+      return false;
     }
+    if (!(await confirmEvent(eventKey))) return false;
+    adoptEvent(eventKey);
+    return true;
+  };
 
-    executeWithConfirmation(async () => {
-      await fetchMatchDataFromTBA(apiKey, eventKey, false, () => { });
+  const handleLoadMatchData = async () => {
+    if (!(await selectEvent())) return;
 
-      // Update current event in localStorage after successful load
-      setCurrentEvent(eventKey.trim());
-    });
+    await fetchMatchDataFromTBA(apiKey, eventKey, false, () => { });
   };
 
   const handleLoadMatchResults = async () => {
-    if (!eventKey.trim()) {
-      toast.error('Please enter an event key');
-      return;
-    }
+    if (!(await selectEvent())) return;
 
     await loadMatchResults(apiKey, eventKey, false, () => { });
   };
 
   const handleLoadValidationData = async () => {
-    if (!eventKey.trim()) {
-      toast.error('Please enter an event key');
-      return;
-    }
+    if (!(await selectEvent())) return;
 
-    executeWithConfirmation(async () => {
-      await fetchValidationMatches(eventKey, apiKey, false);
-
-      // Update current event in localStorage after successful load
-      setCurrentEvent(eventKey.trim());
-    });
+    await fetchValidationMatches(eventKey, apiKey, false);
   };
 
   const handleLoadEventTeams = async () => {
-    if (!eventKey.trim()) {
-      toast.error('Please enter an event key');
-      return;
-    }
+    if (!(await selectEvent())) return;
 
     await loadEventTeams(apiKey, eventKey, false, () => { });
   };
 
   const handleLoadPitData = async () => {
-    if (!eventKey.trim()) {
-      toast.error('Please enter an event key');
-      return;
-    }
+    if (!(await selectEvent())) return;
 
-    executeWithConfirmation(async () => {
-      setPitDataLoading(true);
-      try {
-        // First check if pit data is already stored
-        const storedData = getStoredPitData(eventKey);
-        if (storedData.addresses || storedData.map) {
-          setPitData(storedData);
-          toast.success('Loaded pit data from local storage');
+    setPitDataLoading(true);
+    try {
+      // First check if pit data is already stored
+      const storedData = getStoredPitData(eventKey);
+      if (storedData.addresses || storedData.map) {
+        setPitData(storedData);
+        toast.success('Loaded pit data from local storage');
 
-          // Update current event in localStorage after successful load
-          setCurrentEvent(eventKey.trim());
-
-          setPitDataLoading(false);
-          return;
-        }
-
-        // If not stored, fetch from Nexus API
-        const fetchedData = await getNexusPitData(eventKey, nexusApiKey);
-        setPitData(fetchedData);
-
-        // Store the data locally
-        storePitData(eventKey, fetchedData.addresses, fetchedData.map);
-
-        // Update current event in localStorage after successful load
-        setCurrentEvent(eventKey.trim());
-
-        // Extract and store teams from pit addresses for pit assignments
-        let extractedTeamCount = 0;
-        if (fetchedData.addresses && Object.keys(fetchedData.addresses).length > 0) {
-          try {
-            const extractedTeams = extractAndStoreTeamsFromPitAddresses(eventKey, fetchedData.addresses);
-            extractedTeamCount = extractedTeams.length;
-            console.log(`Extracted ${extractedTeamCount} teams from pit addresses for pit assignments`);
-          } catch (error) {
-            console.warn('Failed to extract teams from pit addresses:', error);
-          }
-        }
-
-        const addressCount = fetchedData.addresses ? Object.keys(fetchedData.addresses).length : 0;
-        const hasMap = fetchedData.map !== null;
-
-        if (addressCount > 0 && hasMap) {
-          const message = extractedTeamCount > 0
-            ? `Loaded pit data: ${addressCount} addresses, pit map, and extracted ${extractedTeamCount} teams for pit assignments`
-            : `Loaded pit data: ${addressCount} addresses and pit map`;
-          toast.success(message);
-        } else if (addressCount > 0) {
-          const message = extractedTeamCount > 0
-            ? `Loaded ${addressCount} pit addresses and extracted ${extractedTeamCount} teams for pit assignments (no map available)`
-            : `Loaded ${addressCount} pit addresses (no map available)`;
-          toast.success(message);
-        } else if (hasMap) {
-          toast.warning('Loaded pit map but no team addresses found');
-        } else {
-          toast.warning('No pit data available for this event');
-        }
-      } catch (error) {
-        console.error('Error loading pit data:', error);
-        toast.error(error instanceof Error ? error.message : 'Failed to load pit data');
-      } finally {
         setPitDataLoading(false);
+        return;
       }
-    });
+
+      // If not stored, fetch from Nexus API
+      const fetchedData = await getNexusPitData(eventKey, nexusApiKey);
+      setPitData(fetchedData);
+
+      // Store the data locally
+      storePitData(eventKey, fetchedData.addresses, fetchedData.map);
+
+      // Extract and store teams from pit addresses for pit assignments
+      let extractedTeamCount = 0;
+      if (fetchedData.addresses && Object.keys(fetchedData.addresses).length > 0) {
+        try {
+          const extractedTeams = extractAndStoreTeamsFromPitAddresses(eventKey, fetchedData.addresses);
+          extractedTeamCount = extractedTeams.length;
+          console.log(`Extracted ${extractedTeamCount} teams from pit addresses for pit assignments`);
+        } catch (error) {
+          console.warn('Failed to extract teams from pit addresses:', error);
+        }
+      }
+
+      const addressCount = fetchedData.addresses ? Object.keys(fetchedData.addresses).length : 0;
+      const hasMap = fetchedData.map !== null;
+
+      if (addressCount > 0 && hasMap) {
+        const message = extractedTeamCount > 0
+          ? `Loaded pit data: ${addressCount} addresses, pit map, and extracted ${extractedTeamCount} teams for pit assignments`
+          : `Loaded pit data: ${addressCount} addresses and pit map`;
+        toast.success(message);
+      } else if (addressCount > 0) {
+        const message = extractedTeamCount > 0
+          ? `Loaded ${addressCount} pit addresses and extracted ${extractedTeamCount} teams for pit assignments (no map available)`
+          : `Loaded ${addressCount} pit addresses (no map available)`;
+        toast.success(message);
+      } else if (hasMap) {
+        toast.warning('Loaded pit map but no team addresses found');
+      } else {
+        toast.warning('No pit data available for this event');
+      }
+    } catch (error) {
+      console.error('Error loading pit data:', error);
+      toast.error(error instanceof Error ? error.message : 'Failed to load pit data');
+    } finally {
+      setPitDataLoading(false);
+    }
   };
 
   const handleDebugNexus = async () => {
@@ -482,15 +435,7 @@ const APIDataPage: React.FC = () => {
       )} */}
 
       {/* Event Switch Confirmation Dialog */}
-      <EventSwitchConfirmDialog
-        open={showEventSwitchDialog}
-        onOpenChange={setShowEventSwitchDialog}
-        onConfirm={handleConfirmEventSwitch}
-        onCancel={handleCancelEventSwitch}
-        currentEvent={getCurrentEvent()}
-        newEvent={eventKey}
-        hasStoredData={getCurrentEvent() ? hasStoredEventData(getCurrentEvent()) : false}
-      />
+      {eventSwitchDialog}
     </div>
   );
 };

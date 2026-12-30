@@ -169,7 +169,13 @@ describe('receiving entries that differ from the ones on this device', () => {
 });
 
 /** Scans data on a device that already has the fixture's records. */
-async function scanOnto(fixture: TestHarnessFixture, dataType: string, data: unknown) {
+async function scanOnto(
+  fixture: TestHarnessFixture,
+  dataType: string,
+  data: unknown,
+  /** The button to choose when it asks about switching events. */
+  answer?: string
+) {
   const encoder = createEncoder(new TextEncoder().encode(JSON.stringify(data)), 520);
   const nextBlock = createCodeStream(encoder);
   const shell = await renderFrameworkShell({
@@ -185,19 +191,28 @@ async function scanOnto(fixture: TestHarnessFixture, dataType: string, data: unk
       packetId,
       data: fromUint8Array(blockToBinary(nextBlock())),
     });
-    await act(() => qr.onScan!([{ rawValue }]));
+    // Not awaited, because the last one may wait for an answer.
+    await act(async () => void qr.onScan!([{ rawValue }]));
   }
-  expect(await screen.findByText('Received')).toBeInTheDocument();
+  if (answer) await userEvent.click(await screen.findByRole('button', { name: answer }));
+  if (answer === 'Cancel') {
+    // Back at the start, so that the camera doesn't read the same codes again.
+    expect(await screen.findByRole('button', { name: 'Scan' })).toBeInTheDocument();
+  } else expect(await screen.findByText('Received')).toBeInTheDocument();
   shell.unmount();
 }
 
 describe('receiving a match schedule', () => {
   const matches = [{ matchNum: 1, redAlliance: ['1', '2', '3'], blueAlliance: ['4', '5', '6'] }];
 
-  it('keeps its event, and switches to it', async () => {
+  it('keeps its event, and asks before switching to it', async () => {
     const payload = createMatchSchedulePayload(matches, '2027txho');
-    // The page selects the event of the fixture first.
-    await scanOnto(persistedOfflineDataFixture, 'match', payload);
+    const fixture = { localStorage: { eventKey: '2027txda' } };
+    await scanOnto(fixture, 'match', payload, 'Cancel');
+    expect(localStorage.getItem('eventKey')).toBe('2027txda');
+    expect(loadSchedule('2027txho')).toEqual([]);
+
+    await scanOnto(fixture, 'match', payload, 'Switch to 2027txho');
     expect(localStorage.getItem('eventKey')).toBe('2027txho');
     expect(loadSchedule('2027txho')).toEqual(matches);
   });
@@ -244,14 +259,14 @@ describe('receiving pit reports for a team this device already scouted', () => {
       'pit-scouting',
       { entries: [{ ...sent, id: 'their-id', notes: 'theirs', timestamp: 3_000 }] }
     );
-    expect(await reports()).toEqual([
-      { ...mine, id: 'second', notes: 'theirs', timestamp: 3_000 },
-    ]);
+    expect(await reports()).toEqual([{ ...mine, id: 'second', notes: 'theirs', timestamp: 3_000 }]);
   });
 
   it('never replaces a newer report with an older one', async () => {
     await scanOnto({ pitScoutingEntries: [mine] }, 'pit-scouting', {
-      entries: [{ ...sent, id: 'their-id', notes: 'old', programmingLanguage: 'Java', timestamp: 1_000 }],
+      entries: [
+        { ...sent, id: 'their-id', notes: 'old', programmingLanguage: 'Java', timestamp: 1_000 },
+      ],
     });
     expect(await reports()).toEqual([{ ...mine, programmingLanguage: 'Java' }]);
   });
@@ -261,11 +276,18 @@ describe('receiving an older copy of a scout profile', () => {
   const [scout] = persistedOfflineDataFixture.scouts ?? [];
   const [prediction] = persistedOfflineDataFixture.predictions ?? [];
   const [achievement] = persistedOfflineDataFixture.achievements ?? [];
-  const mine = { ...scout!, stakes: 90, totalPredictions: 9, lastUpdated: scout!.lastUpdated + 1_000 };
+  const mine = {
+    ...scout!,
+    stakes: 90,
+    totalPredictions: 9,
+    lastUpdated: scout!.lastUpdated + 1_000,
+  };
   const old = { ...scout!, stakes: 10, totalPredictions: 1 };
   const device: TestHarnessFixture = {
     scouts: [mine],
-    predictions: [{ ...prediction!, timestamp: prediction!.timestamp + 1_000, predictedWinner: 'blue' }],
+    predictions: [
+      { ...prediction!, timestamp: prediction!.timestamp + 1_000, predictedWinner: 'blue' },
+    ],
     achievements: [achievement!],
   };
   const oldProfile = {
@@ -283,13 +305,20 @@ describe('receiving an older copy of a scout profile', () => {
   ])('keeps newer totals and adds what is missing (%s)', async (dataType, data) => {
     await scanOnto(device, dataType, data);
 
-    expect(await gamificationDB.scouts.get(mine.name)).toMatchObject({ stakes: 90, totalPredictions: 9 });
+    expect(await gamificationDB.scouts.get(mine.name)).toMatchObject({
+      stakes: 90,
+      totalPredictions: 9,
+    });
     expect(await gamificationDB.scouts.get('New Scout')).toMatchObject({ stakes: 10 });
     const predictions = await gamificationDB.predictions.toArray();
-    expect(
-      predictions.map(item => [item.matchNumber, item.predictedWinner]).sort()
-    ).toEqual([[1, 'blue'], [7, 'red']]);
+    expect(predictions.map(item => [item.matchNumber, item.predictedWinner]).sort()).toEqual([
+      [1, 'blue'],
+      [7, 'red'],
+    ]);
     const achievements = await gamificationDB.scoutAchievements.toArray();
-    expect(achievements.map(item => item.achievementId).sort()).toEqual(['another', 'first-prediction']);
+    expect(achievements.map(item => item.achievementId).sort()).toEqual([
+      'another',
+      'first-prediction',
+    ]);
   });
 });

@@ -300,8 +300,8 @@ export async function clearMatchCache(matchKey: string): Promise<void> {
  * @param eventKey - TBA event key
  */
 export async function clearEventCache(eventKey: string): Promise<void> {
-  await db.matches.where('eventKey').equals(eventKey).delete();
-  await db.metadata.delete(eventKey);
+  await db.matches.where('eventKey').equalsIgnoreCase(eventKey).delete();
+  await db.metadata.where('eventKey').equalsIgnoreCase(eventKey).delete();
 }
 
 /**
@@ -324,11 +324,12 @@ export async function clearExpiredCache(): Promise<number> {
 }
 
 /**
- * Clear all TBA cache data
+ * Clear all TBA cache data, and the validation results that were worked out from it
  */
 export async function clearAllTBACache(): Promise<void> {
   await db.matches.clear();
   await db.metadata.clear();
+  await clearAllValidationResults();
 }
 
 /**
@@ -445,8 +446,15 @@ export async function clearEventValidationResults(
 ): Promise<void> {
   await db.validationResults
     .where('eventKey')
-    .equals(eventKey)
+    .equalsIgnoreCase(eventKey)
     .delete();
+}
+
+/**
+ * Clear validation results for every event
+ */
+export async function clearAllValidationResults(): Promise<void> {
+  await db.validationResults.clear();
 }
 
 /**

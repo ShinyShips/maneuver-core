@@ -2,19 +2,24 @@
 
 ## Overview
 
-The Clear Data page provides a safe interface for clearing various types of data from the application's IndexedDB storage. It includes confirmation dialogs and selective clearing options.
+The Clear Data page provides a safe interface for clearing various types of data that the app saves on this device. It includes confirmation dialogs and selective clearing options.
 
 ## Features
 
 ### 1. Selective Data Clearing
-Clear specific data types independently:
+Clear one kind of data and keep the rest:
 
-| Data Type | Description | Impact |
-|-----------|-------------|--------|
-| **Scouting Data** | Match performance records | Removes all collected match data |
-| **Pit Scouting** | Technical specifications | Removes pit data and images |
-| **Scout Profiles** | Gamification data | Removes stakes, achievements, predictions |
-| **All Data** | Complete reset | Nuclear option - removes everything |
+| Card | What it deletes |
+|------|-----------------|
+| **Scouting Data** | Match reports, the team stats worked out from them, and match validation results |
+| **Pit Scouting Data** | Pit reports and their photos |
+| **Scout Profile Data** | Scouts, stakes, achievements and predictions |
+| **TBA & Nexus API Data** | Everything downloaded: teams, matches, pit maps, the schedule, and xP, EPA and OPR. Also pit assignments and the selected event |
+| **Match Schedule Data** | The schedule, downloaded match results and match validation results |
+| **Pick Lists** | Pick lists, team notes and alliances |
+| **Match Plan** | The plan on the Match Strategy page: teams, drawings, robots and picked autos |
+
+**Clear All Data** also deletes settings, the Remote Sync connection and anything waiting to be sent.
 
 ### 2. Confirmation Dialogs
 - Requires explicit confirmation for each action
@@ -24,6 +29,9 @@ Clear specific data types independently:
 ### 3. Event-Specific Clearing
 - Option to clear data for specific events only
 - Preserves data from other competitions
+- Includes the event's reports, team stats, predictions, pit assignments and
+  downloaded data, and the pick lists and alliances if they are for that event
+- Keeps the match plan and the season's xP and OPR, which don't belong to one event
 
 ## Architecture
 
@@ -36,51 +44,28 @@ Clear specific data types independently:
                                  │
                                  ▼
 ┌─────────────────────────────────────────────────────────────────────┐
-│                     Database Operations                             │
-│  - clearAllScoutingData()                                           │
-│  - clearAllPitScoutingData()                                        │
-│  - clearGamificationData()                                          │
+│                           Hooks                                     │
+│  - useDataStats: what is saved                                      │
+│  - useDataCleaning: clears one kind, one event or everything        │
 └─────────────────────────────────────────────────────────────────────┘
 ```
 
-## Database Functions
+## Adding New Data
 
-**Location:** `src/core/db/database.ts`
+Anything new that is saved on the device needs a way to be cleared here:
 
-```typescript
-// Clear scouting data
-await clearAllScoutingData();
+- `src/core/hooks/useDataStats.ts` counts each kind of data for the cards
+- `src/core/hooks/useDataCleaning.ts` clears one kind, one event or everything
+- `src/core/lib/apiData.ts` decides what counts as downloaded data
 
-// Clear pit scouting data
-await clearAllPitScoutingData();
-
-// Clear gamification data (scouts, achievements, predictions)
-await clearGamificationData();
-
-// Get counts before clearing (for confirmation display)
-const stats = await getDBStats();
-```
+**Clear All Data** empties `localStorage` by itself. A new IndexedDB table has to be added to
+`handleClearAllData`. If the data belongs to an event, add it to `handleClearEventData` too.
+`useDataCleaning.test.ts` checks that nothing is left behind. Add new databases to its list.
 
 ## Safety Features
 
-### Confirmation Dialog
-
-```typescript
-const confirmClear = () => {
-    if (window.confirm(
-        `Are you sure you want to delete ${entryCount} scouting entries? This cannot be undone.`
-    )) {
-        performClear();
-    }
-};
-```
-
-### Data Preview
-
-Before clearing, users see:
-- Number of entries to be deleted
-- Last update timestamp
-- Event keys affected
+Every button asks again before it deletes anything, and says what will go. Each card shows how much is
+saved and how much space it takes. A card with nothing to delete has its button turned off.
 
 ## Best Practices
 
@@ -106,7 +91,7 @@ To recover data:
 
 ---
 
-**Last Updated:** January 2026
+**Last Updated:** December 2026
 **Related Docs:**
 - `docs/DATABASE.md` - Database structure
 - `docs/JSON_DATA_TRANSFER.md` - Backup/export procedures

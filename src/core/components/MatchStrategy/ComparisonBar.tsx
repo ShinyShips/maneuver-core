@@ -5,7 +5,7 @@ import {
   DropdownMenuTrigger,
 } from '@/core/components/ui/dropdown-menu';
 import { Popover, PopoverAnchor, PopoverContent } from '@/core/components/ui/popover';
-import type { Alliance } from '@/core/lib/allianceTypes';
+import type { FormedAlliance } from '@/core/lib/pickListStorage';
 import { slotName, type StrategyPhase } from '@/core/lib/matchPlan';
 import { addUp, formatPoints, type TeamNumbers } from '@/core/lib/strategyStats';
 import { cn } from '@/core/lib/utils';
@@ -38,7 +38,7 @@ interface ComparisonBarProps {
   matchCounts?: number[];
   phase: StrategyPhase;
   availableTeams: number[];
-  alliances: Alliance[];
+  alliances: FormedAlliance[];
   /** By slot. The name of its auto, or null. */
   autoNames: (string | null)[];
   /** The field is turned around, so Red is on the left. */
@@ -50,7 +50,7 @@ interface ComparisonBarProps {
   onOpenSlotChange: (slot: number | null) => void;
   renderAutos: (slot: number, view: { onBack: () => void; onClose: () => void }) => ReactNode;
   onTeamChange: (slot: number, team: number | null) => void;
-  onAllianceChange: (side: Side, alliance: Alliance) => void;
+  onAllianceChange: (side: Side, alliance: FormedAlliance) => void;
 }
 
 /** Both alliances' points, side by side, and the way to change each team. */
@@ -134,13 +134,13 @@ export function ComparisonBar({
             <DropdownMenuContent align={side === 'red' ? 'end' : 'start'}>
               {alliances.map(alliance => (
                 <DropdownMenuItem
-                  key={alliance.id}
+                  key={alliance.number}
                   className="min-h-11"
                   onClick={() => onAllianceChange(side, alliance)}
                 >
-                  Alliance {alliance.allianceNumber}
+                  Alliance {alliance.number}
                   <span className="text-muted-foreground">
-                    {[alliance.captain, alliance.pick1, alliance.pick2].filter(Boolean).join(', ')}
+                    {alliance.teams.slice(0, 3).join(', ')}
                   </span>
                 </DropdownMenuItem>
               ))}

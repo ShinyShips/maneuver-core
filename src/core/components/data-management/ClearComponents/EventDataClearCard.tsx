@@ -4,13 +4,7 @@ import { Alert, AlertDescription } from "@/core/components/ui/alert";
 import { Badge } from "@/core/components/ui/badge";
 import { Button } from "@/core/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/core/components/ui/card";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/core/components/ui/select";
+import { GenericSelector } from "@/core/components/ui/generic-selector";
 
 interface EventDataClearCardProps {
   eventKeys: string[];
@@ -26,6 +20,9 @@ export const EventDataClearCard = ({ eventKeys, onClearEventData }: EventDataCle
     () => [...eventKeys].sort((a, b) => a.localeCompare(b)),
     [eventKeys]
   );
+
+  const isCurrentEvent =
+    selectedEventKey.trim().toLowerCase() === (localStorage.getItem("eventKey") ?? "").trim().toLowerCase();
 
   const handleConfirmDelete = async () => {
     if (!selectedEventKey) return;
@@ -54,18 +51,14 @@ export const EventDataClearCard = ({ eventKeys, onClearEventData }: EventDataCle
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <Select value={selectedEventKey} onValueChange={setSelectedEventKey}>
-          <SelectTrigger>
-            <SelectValue placeholder={sortedEventKeys.length > 0 ? "Select an event" : "No events found"} />
-          </SelectTrigger>
-          <SelectContent>
-            {sortedEventKeys.map((eventKey) => (
-              <SelectItem key={eventKey} value={eventKey}>
-                {eventKey}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <GenericSelector
+          label="Event to delete"
+          value={selectedEventKey}
+          onValueChange={setSelectedEventKey}
+          availableOptions={sortedEventKeys}
+          placeholder={sortedEventKeys.length > 0 ? "Select an event" : "No events found"}
+          disabled={sortedEventKeys.length === 0}
+        />
 
         {!showConfirm ? (
           <Button
@@ -81,7 +74,8 @@ export const EventDataClearCard = ({ eventKeys, onClearEventData }: EventDataCle
             <Alert>
               <AlertTriangle className="h-5 w-5" color="red" />
               <AlertDescription>
-                This will permanently delete all stored scouting and cached API data for <strong>{selectedEventKey}</strong>.
+                This will permanently delete all scouting data, pit reports, predictions, pick lists, alliances, pit assignments and downloaded data for <strong>{selectedEventKey}</strong>.
+                {isCurrentEvent && " It is your selected event, so no event will be selected afterwards."}
               </AlertDescription>
             </Alert>
             <div className="flex gap-2">

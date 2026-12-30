@@ -7,7 +7,7 @@ This directory contains all **Game-Specific Implementation** code. When setting 
 ```
 game-template/
 ├── components/              # UI Components customized for the game
-│   ├── pick-list/           # Pick list team cards and stats dialog
+│   ├── pick-list/           # The stats window that View Stats opens
 │   ├── team-stats/          # MatchStatsDialog, PerformanceAnalysis
 │   └── [other UI]           # Game-specific UI components
 ├── gamification/            # Achievement and prediction system
@@ -22,7 +22,7 @@ game-template/
 ├── scoring.ts               # Scoring calculation logic
 ├── strategy-config.ts       # Strategy Overview page configuration
 ├── transformation.ts        # Raw data → database counters
-├── pick-list-config.ts      # Pick list sorting and components
+├── pick-list-config.ts      # Pick Lists stats, roles, sorting and filters
 └── README.md                # This file
 ```
 
@@ -65,7 +65,7 @@ export const actions: ActionDefinition[] = [
 
 export const toggles: ToggleDefinition[] = [
     { key: 'toggle1', label: 'Mobility', defaultValue: false },
-    { key: 'toggle2', label: 'Played Defense', defaultValue: false },
+    { key: 'toggle2', label: 'Fed Another Robot', defaultValue: false },
 ];
 
 export const endgameOptions: EndgameOption[] = [
@@ -137,9 +137,19 @@ export const strategyConfig = {
 
 ### 5. Pick List Configuration (`pick-list-config.ts`)
 
-Configures pick list sorting and display:
+Configures what the Pick Lists page shows, and how it sorts:
 
 ```typescript
+export const pickListConfig: PickListConfig = {
+    // By strategy column key. The main scoring stat comes first.
+    stats: ["totalPoints", "endgame.option1Rate"],
+    // What a role list can be for, and what Look up shows first for that role
+    roles: [
+        { key: "defense", label: "Defense", first: "defense" },
+        { key: "scoring", label: "Scoring", first: "totalPoints" },
+    ],
+};
+
 // Sort options (auto-derived from strategy columns)
 export const sortOptions = [
     { value: "teamNumber", label: "Team Number" },
@@ -149,7 +159,6 @@ export const sortOptions = [
 ];
 
 // Re-export components
-export { TeamCardStats } from './components/pick-list/TeamCardStats';
 export { TeamStatsDialog } from './components/pick-list/TeamStatsDialog';
 ```
 
@@ -181,8 +190,7 @@ export const achievements: Achievement[] = [
 - **`PerformanceAnalysis.tsx`** - Team performance summary
 
 ### `pick-list/`
-- **`TeamCardStats.tsx`** - Stats shown on pick list cards
-- **`TeamStatsDialog.tsx`** - Detailed stats dialog for pick lists
+- **`TeamStatsDialog.tsx`** - Detailed stats window, opened with View Stats on Pick Lists
 
 ### Other Components
 - **Field Selectors** - Auto start position selection

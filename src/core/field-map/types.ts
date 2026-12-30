@@ -32,8 +32,11 @@ export interface FieldElement extends Point {
   iconClassName?: string;
   /** A key in `config.actions`. */
   type: string;
-  /** 'tap' saves right away. 'place' asks the scout to tap or draw where it happened. */
-  input: 'tap' | 'place';
+  /**
+   * 'tap' saves right away. 'place' asks the scout to tap or draw where it happened. 'defense' opens
+   * core's own form, which asks who the robot is defending. It only shows in teleop.
+   */
+  input: 'tap' | 'place' | 'defense';
   /** Share of the field, like the position. Small ones still get a size that is easy to tap. */
   width?: number;
   height?: number;

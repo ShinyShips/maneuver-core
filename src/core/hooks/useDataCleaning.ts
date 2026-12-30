@@ -1,21 +1,28 @@
-import { clearSchedule, loadSchedule, SCHEDULE_KEYS } from '@/core/lib/matchScheduleStorage';
+import { clearSchedule, isSameEvent, loadSchedule } from '@/core/lib/matchScheduleStorage';
 import { useCallback } from "react";
 import { toast } from "sonner";
 import { clearAllScoutingData, db, pitDB } from "@/core/db/database";
 import { clearGamificationData as clearGameData } from "@/game-template/gamification";
 import { gamificationDB as gameDB } from "@/game-template/gamification";
 import { clearAllPitScoutingData } from "@/core/lib/pitScoutingUtils";
-import { clearAllTBACache, clearEventCache, clearEventValidationResults } from "@/core/lib/tbaCache";
+import { clearApiData } from "@/core/lib/apiData";
+import { clearMatchPlan } from "@/core/lib/matchPlan";
+import { clearStatSources } from "@/core/lib/statSourceData";
+import { clearEventStrategySnapshots } from "@/core/lib/strategySnapshotCache";
+import {
+  clearAllTBACache,
+  clearAllValidationResults,
+  clearEventCache,
+  clearEventValidationResults,
+} from "@/core/lib/tbaCache";
 import { canonicalDocumentQueue } from "@/core/sync/canonicalDocumentQueue";
 import { loadRemoteSyncConnection } from "@/core/sync/remoteSyncConnection";
 import { createScoutRemoteSyncClientForConnection } from "@/core/sync/remoteSyncClientFactory";
+import { clearPickLists, loadPickLists } from "@/core/lib/pickListStorage";
 import { clearStoredEventTeams, clearStoredNexusData } from "@/core/lib/tba";
 
-export const useDataCleaning = (
-  refreshData: () => Promise<void>,
-  resetStats: () => void,
-  updateMatchData?: (matchData: string | null) => void
-) => {
+/** @param refreshData Counts what is left. It runs after every change. */
+export const useDataCleaning = (refreshData: () => Promise<void>) => {
   const removeEventFromArrayStorage = useCallback((storageKey: string, eventKey: string) => {
     const raw = localStorage.getItem(storageKey);
     if (!raw) return;
@@ -69,36 +76,32 @@ export const useDataCleaning = (
 
     directKeys.forEach(key => localStorage.removeItem(key));
     if (loadSchedule(normalizedEventKey).length) clearSchedule();
+    if (isSameEvent(loadPickLists().record.eventKey, normalizedEventKey)) clearPickLists();
 
     removeEventFromArrayStorage('eventsList', normalizedEventKey);
     removeEventFromArrayStorage('customEventsList', normalizedEventKey);
     removeEventFromArrayStorage('event_history', normalizedEventKey);
 
-    const currentEventKey = localStorage.getItem('eventKey');
-    if (currentEventKey && currentEventKey.trim().toLowerCase() === normalizedEventKey.toLowerCase()) {
-      localStorage.removeItem('eventKey');
-      localStorage.removeItem('current_event');
-      if (updateMatchData) {
-        updateMatchData(null);
+    // Wherever this event is still the selected one.
+    for (const key of ['eventKey', 'current_event', 'eventName', 'matchStrategyEventFilter']) {
+      if (localStorage.getItem(key)?.trim().toLowerCase() === normalizedEventKey.toLowerCase()) {
+        localStorage.removeItem(key);
       }
     }
-  }, [removeEventFromArrayStorage, updateMatchData]);
+  }, [removeEventFromArrayStorage]);
 
   const handleClearScoutingData = useCallback(async () => {
     try {
       await clearAllScoutingData();
-      localStorage.setItem("scoutingData", JSON.stringify({ data: [] }));
-
-      await refreshData();
-      window.dispatchEvent(new Event('dataChanged'));
+      // They compared these entries with the official scores.
+      await clearAllValidationResults();
       toast.success("Cleared all scouting data");
     } catch (error) {
       console.error("Error clearing scouting data:", error);
-      localStorage.setItem("scoutingData", JSON.stringify({ data: [] }));
-      await refreshData();
-      window.dispatchEvent(new Event('dataChanged'));
-      toast.success("Cleared all scouting data");
+      toast.error("Failed to clear scouting data");
     }
+    await refreshData();
+    window.dispatchEvent(new Event('dataChanged'));
   }, [refreshData]);
 
   const handleClearPitScoutingData = useCallback(async () => {
@@ -126,7 +129,6 @@ export const useDataCleaning = (
 
       await refreshData();
       toast.success("Cleared all scout profile data");
-      console.log("ClearDataPage - Scout profile data cleared successfully");
     } catch (error) {
       console.error("Error clearing scout profile data:", error);
       toast.error("Failed to clear scout profile data");
@@ -134,46 +136,42 @@ export const useDataCleaning = (
   }, [refreshData]);
 
   const handleClearMatchData = useCallback(async () => {
-    clearSchedule();
-    await clearAllTBACache();
-    if (updateMatchData) {
-      updateMatchData(null);
+    try {
+      clearSchedule();
+      await clearAllTBACache();
+      await refreshData();
+      window.dispatchEvent(new Event('dataChanged'));
+      toast.success("Cleared match schedule data");
+    } catch (error) {
+      console.error("Error clearing match schedule data:", error);
+      toast.error("Failed to clear match schedule data");
     }
-    window.dispatchEvent(new Event('dataChanged'));
-    toast.success("Cleared match schedule data");
-  }, [updateMatchData]);
+  }, [refreshData]);
 
   const handleClearApiData = useCallback(async () => {
     try {
-      const allKeys = Object.keys(localStorage);
-      const apiKeys = allKeys.filter(key =>
-        key.includes('tba_') ||
-        key.startsWith('tba_') ||
-        key.includes('nexus_') ||
-        key.startsWith('nexus_') ||
-        SCHEDULE_KEYS.includes(key) ||
-        key === 'eventsList' ||
-        key === 'eventKey' ||
-        key.includes('matchResults_') ||
-        key.includes('stakesAwarded_') ||
-        key.includes('pit_assignments_')
-      );
-
-      console.log('Clearing API data keys:', apiKeys);
-
-      apiKeys.forEach(key => {
-        localStorage.removeItem(key);
-      });
-
-      await clearAllTBACache();
-
+      await clearApiData();
       await refreshData();
       window.dispatchEvent(new Event('dataChanged'));
-      toast.success(`Cleared all API data (${apiKeys.length} items)`);
+      toast.success("Cleared all API data");
     } catch (error) {
       console.error("Error clearing API data:", error);
       toast.error("Failed to clear API data");
     }
+  }, [refreshData]);
+
+  const handleClearPickLists = useCallback(async () => {
+    clearPickLists();
+    await refreshData();
+    window.dispatchEvent(new Event('dataChanged'));
+    toast.success("Cleared the pick lists");
+  }, [refreshData]);
+
+  const handleClearMatchPlan = useCallback(async () => {
+    clearMatchPlan();
+    await refreshData();
+    window.dispatchEvent(new Event('dataChanged'));
+    toast.success("Cleared the match plan");
   }, [refreshData]);
 
   const handleClearEventData = useCallback(async (eventKey: string) => {
@@ -203,6 +201,8 @@ export const useDataCleaning = (
       await Promise.all([
         clearEventCache(normalizedEventKey),
         clearEventValidationResults(normalizedEventKey),
+        clearEventStrategySnapshots(normalizedEventKey),
+        clearStatSources(normalizedEventKey),
       ]);
 
       clearEventLocalStorageData(normalizedEventKey);
@@ -222,8 +222,6 @@ export const useDataCleaning = (
 
   const handleClearAllData = useCallback(async () => {
     try {
-      console.log("localStorage before clearing:", Object.keys(localStorage));
-
       const remoteSyncConnection = loadRemoteSyncConnection();
       let cleanupAuthorityRemovalFailed = false;
       if (remoteSyncConnection) {
@@ -246,15 +244,15 @@ export const useDataCleaning = (
 
       await clearAllScoutingData();
       await clearAllPitScoutingData();
+      await pitDB.heldPhotos.clear();
       await clearGameData();
       await clearAllTBACache();
+      await clearStatSources();
       await canonicalDocumentQueue.clear();
 
       localStorage.clear();
 
-      console.log("localStorage after clearing:", Object.keys(localStorage));
-
-      resetStats();
+      await refreshData();
 
       window.dispatchEvent(new CustomEvent('scoutDataCleared'));
       window.dispatchEvent(new CustomEvent('allDataCleared'));
@@ -273,7 +271,7 @@ export const useDataCleaning = (
       console.error("Error clearing all data:", error);
       toast.error("Failed to clear all data");
     }
-  }, [resetStats]);
+  }, [refreshData]);
 
   return {
     handleClearScoutingData,
@@ -281,6 +279,8 @@ export const useDataCleaning = (
     handleClearScoutGameData,
     handleClearMatchData,
     handleClearApiData,
+    handleClearPickLists,
+    handleClearMatchPlan,
     handleClearEventData,
     handleClearAllData,
   };

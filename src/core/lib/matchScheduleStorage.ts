@@ -12,7 +12,8 @@ const DATA = 'matchData';
 const EVENT = 'matchDataEventKey';
 export const SCHEDULE_KEYS: readonly string[] = [DATA, EVENT];
 
-const isSameEvent = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+export const isSameEvent = (a: string, b: string): boolean =>
+  a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** Replaces the saved schedule. The event is written last, so a failed save reads as none. */
 export function saveSchedule(matches: unknown, eventKey: string): MatchScheduleTransferEntry[] {
@@ -33,6 +34,10 @@ export function loadSchedule(eventKey: string): MatchScheduleTransferEntry[] {
     return [];
   }
 }
+
+/** The saved schedule, whichever event it is for. */
+export const loadAnySchedule = (): MatchScheduleTransferEntry[] =>
+  loadSchedule(localStorage.getItem(EVENT) ?? '');
 
 export function clearSchedule(): void {
   localStorage.removeItem(DATA);
@@ -60,16 +65,27 @@ function addToEventsList(eventKey: string): void {
   }
 }
 
+/** The selected event, if this is a different one. Null if none is selected. */
+export function eventToLeave(eventKey: string): string | null {
+  const selected = (localStorage.getItem('eventKey') ?? '').trim();
+  return selected && eventKey.trim() && !isSameEvent(selected, eventKey) ? selected : null;
+}
+
+/** Selects the event of something that was just received. Returns whether that was a change. */
+export function adoptEvent(eventKey: string): boolean {
+  const event = eventKey.trim();
+  const isChange = !isSameEvent(localStorage.getItem('eventKey') ?? '', event);
+  if (isChange) localStorage.setItem('eventKey', event);
+  setCurrentEvent(event);
+  addToEventsList(event);
+  return isChange;
+}
+
 /** Saves a schedule that was just loaded or received, and selects its event. */
 export function adoptSchedule(
   matches: unknown,
   eventKey: string
 ): { schedule: MatchScheduleTransferEntry[]; changedEvent: boolean } {
-  const event = eventKey.trim();
-  const changedEvent = !isSameEvent(localStorage.getItem('eventKey') ?? '', event);
-  const schedule = saveSchedule(matches, event);
-  if (changedEvent) localStorage.setItem('eventKey', event);
-  setCurrentEvent(event);
-  addToEventsList(event);
-  return { schedule, changedEvent };
+  const schedule = saveSchedule(matches, eventKey);
+  return { schedule, changedEvent: adoptEvent(eventKey) };
 }

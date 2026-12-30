@@ -56,7 +56,8 @@ export interface ReceivableData {
   title: string;
   completionMessage: string;
   validateData: (data: unknown) => boolean;
-  saveData: (data: unknown) => void | Promise<void>;
+  /** Returns false if the user decided not to save it, which leaves the scanner. */
+  saveData: (data: unknown) => void | boolean | Promise<void | boolean>;
   getDataSummary: (data: unknown) => string;
   decompressData?: (compressedData: Uint8Array) => unknown;
 }
@@ -109,12 +110,12 @@ export const UniversalFountainScanner = ({
   const transferRef = useRef<IncomingTransfer | null>(null);
 
   // STABLE REFS PATTERN: Ensure handleQRScan never changes to prevent Scanner re-init
-  const propsRef = useRef({ accepts, onPacketRead });
+  const propsRef = useRef({ accepts, onPacketRead, onBack });
 
   // Update props ref on render
   useEffect(() => {
-    propsRef.current = { accepts, onPacketRead };
-  }, [accepts, onPacketRead]);
+    propsRef.current = { accepts, onPacketRead, onBack };
+  }, [accepts, onPacketRead, onBack]);
 
   const handleQRScan = useCallback(async (result: { rawValue: string; }[]) => {
     const { accepts, onPacketRead } = propsRef.current;
@@ -188,7 +189,11 @@ export const UniversalFountainScanner = ({
         }
         if (!dataKind.validateData(receivedData)) throw new Error('The received data is not valid');
 
-        await dataKind.saveData(receivedData);
+        if ((await dataKind.saveData(receivedData)) === false) {
+          // The camera would otherwise read the same codes and ask again.
+          propsRef.current.onBack();
+          return;
+        }
         // The user may have started over while it was saving.
         if (transferRef.current !== transfer) return;
         setReceivedData(receivedData);

@@ -128,6 +128,7 @@ export function MaintenanceControls({
           <Label htmlFor="operator-revocation-target">Device to disconnect</Label>
           <ManagementSelect
             id="operator-revocation-target"
+            sheetTitle="Device to disconnect"
             value={state.revocationTargetDeviceId}
             placeholder="Select a joined device"
             disabled={busy}

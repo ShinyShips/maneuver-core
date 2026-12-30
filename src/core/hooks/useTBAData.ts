@@ -3,7 +3,6 @@ import { toast } from 'sonner';
 import {
   type TBAMatch,
   type TBATeam,
-  getMatchResult,
   getEventTeams,
   storeEventTeams,
   getStoredEventTeams,
@@ -122,18 +121,6 @@ export const useTBAData = () => {
 
       // Update current event in localStorage after successful load
       setCurrentEvent(tbaEventKey.trim());
-
-      // Store match results in localStorage for stakes calculation
-      const matchResults = qualMatches.map((match: TBAMatch) => ({
-        eventKey: tbaEventKey.trim(),
-        matchNumber: match.match_number,
-        winner: getMatchResult(match).winner,
-        redScore: getMatchResult(match).redScore,
-        blueScore: getMatchResult(match).blueScore
-      }));
-
-      localStorage.setItem('matchResults', JSON.stringify(matchResults));
-      localStorage.setItem('currentEventKey', tbaEventKey.trim());
 
       // Clear API key from memory if not remembering for session
       if (!rememberForSession) {

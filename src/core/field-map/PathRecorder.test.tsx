@@ -135,9 +135,6 @@ describe('the 2026 game from a config alone', () => {
     expect(
       within(screen.getAllByRole('button', { name: /Steal/ })[0]!).getByText('2')
     ).toBeVisible();
-    press(/Defense/);
-    fireEvent.change(screen.getByLabelText('Team defended'), { target: { value: '254' } });
-    press('Very effective');
     press('Alliance');
     press(/Climb/);
     press('Level 3');
@@ -147,9 +144,51 @@ describe('the 2026 game from a config alone', () => {
     ).toEqual([
       ['steal', undefined, undefined, undefined],
       ['steal', undefined, undefined, undefined],
-      ['defense', undefined, undefined, { defendedTeamNumber: 254, defenseEffectiveness: 'very' }],
       ['climb', undefined, undefined, { climbLevel: 3, climbResult: 'fail' }],
     ]);
+  });
+
+  it('has a Defense button in every teleop zone, which opens the form that core owns', () => {
+    const onDefense = vi.fn();
+    render(<Recorder phase="teleop" defenseCount={2} onDefense={onDefense} />);
+    for (const zone of ['Alliance', 'Neutral', 'Opponent']) {
+      press(zone);
+      // Only the one on the field, not another above it.
+      const buttons = screen.getAllByRole('button', { name: /Defense/ });
+      expect(buttons).toHaveLength(1);
+      expect(within(buttons[0]!).getByText('2')).toBeVisible();
+      press(/Defense/);
+    }
+    expect(onDefense).toHaveBeenCalledTimes(3);
+    expect(saved).toEqual([]);
+  });
+
+  it('leaves Defense out of auto and reported autos, and shows it above a field without one', () => {
+    const onDefense = vi.fn();
+    const teleop = render(<Recorder phase="teleop" />);
+    press('Neutral');
+    expect(isShown(/Defense/)).toBe(false);
+    teleop.unmount();
+    const reported = render(<Recorder mode="reported" startPosition={3} onDefense={onDefense} />);
+    expect(isShown(/Defense/)).toBe(false);
+    reported.unmount();
+
+    const { phases } = fieldMap2026;
+    const neutral = ['pass'];
+    const teleopPhase = {
+      ...phases.teleop,
+      elements: { ...phases.teleop.elements, neutral },
+    };
+    render(
+      <Recorder
+        phase="teleop"
+        config={{ ...fieldMap2026, phases: { ...phases, teleop: teleopPhase } }}
+        onDefense={onDefense}
+      />
+    );
+    press('Neutral');
+    press('Defense');
+    expect(onDefense).toHaveBeenCalledTimes(1);
   });
 
   it('follows the scout options', () => {

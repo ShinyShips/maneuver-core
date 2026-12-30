@@ -131,14 +131,6 @@ export const hasStoredEventData = (eventKey: string): boolean => {
 };
 
 /**
- * Check if the event key is different from the currently stored event
- */
-export const isDifferentEvent = (newEventKey: string): boolean => {
-  const currentEvent = getCurrentEvent();
-  return !!(currentEvent && currentEvent !== newEventKey && newEventKey.trim() !== '');
-};
-
-/**
  * Clear all event-related data from localStorage
  * This includes TBA teams, Nexus pit data, and match schedule
  */

@@ -37,6 +37,7 @@ At robotics competitions, teams use multiple devices (tablets, phones) to collec
 | **Scout Profiles** | Gamification data (achievements, predictions, stakes) | ✅ | ✅ |
 | **Pit Scouting** | Technical specifications collected in pit area | ✅ | ✅ |
 | **Images Only** | Robot photos for existing pit scouting entries | ❌ | ✅ |
+| **Pick Lists** | The lists, notes and Do not pick marks. Uploading adds to your own for the same event, with the same rules as [QR transfer](QR_DATA_TRANSFER.md#pick-lists) | ❌ | ✅ |
 
 ---
 

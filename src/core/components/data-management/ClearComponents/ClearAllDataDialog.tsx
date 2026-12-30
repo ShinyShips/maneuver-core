@@ -8,27 +8,20 @@ import {
 } from "@/core/components/ui/dialog";
 import { Button } from "@/core/components/ui/button";
 import { AlertTriangle } from "lucide-react";
+import type { DataStats } from "@/core/hooks/useDataStats";
 
 interface ClearAllDataDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
-  scoutingDataCount: number;
-  pitScoutingDataCount: number;
-  scoutGameDataCount: number;
-  apiDataCount: number;
-  matchDataCount: number;
+  stats: DataStats;
 }
 
 export const ClearAllDataDialog = ({
   open,
   onOpenChange,
   onConfirm,
-  scoutingDataCount,
-  pitScoutingDataCount,
-  scoutGameDataCount,
-  apiDataCount,
-  matchDataCount,
+  stats,
 }: ClearAllDataDialogProps) => {
   const handleConfirm = () => {
     onOpenChange(false);
@@ -49,11 +42,13 @@ export const ClearAllDataDialog = ({
                 This will permanently delete ALL data from this device:
               </p>
               <ul className="text-sm space-y-1 ml-4">
-                <li>• {scoutingDataCount} scouting entries</li>
-                <li>• {pitScoutingDataCount} pit scouting entries</li>
-                <li>• {scoutGameDataCount} scout profile entries</li>
-                <li>• {apiDataCount} API data items</li>
-                <li>• {matchDataCount} match schedule entries</li>
+                <li>• {stats.scoutingDataCount} scouting entries</li>
+                <li>• {stats.pitScoutingDataCount} pit scouting entries</li>
+                <li>• {stats.scoutGameDataCount} scout profile entries</li>
+                <li>• {stats.apiDataCount} API data items</li>
+                <li>• {stats.matchDataCount} match schedule entries</li>
+                {stats.hasPickLists && <li>• Pick lists and alliances</li>}
+                {stats.hasMatchPlan && <li>• The match plan</li>}
                 <li>• All settings and preferences</li>
                 <li>• All cached data</li>
               </ul>

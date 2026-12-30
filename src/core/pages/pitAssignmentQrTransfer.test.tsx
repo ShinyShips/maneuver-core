@@ -131,6 +131,26 @@ describe('sharing pit assignments by QR code', () => {
     expect(within(sheet).queryByText('Team 3314')).not.toBeInTheDocument();
   });
 
+  it('asks before it changes the event', async () => {
+    const user = userEvent.setup();
+    await renderFrameworkShell({
+      fixture: { localStorage: { currentScout: 'Alex', eventKey: '2027other' } },
+      initialEntries: ['/qr-transfer'],
+      online: false,
+    });
+    await user.click(await screen.findByRole('button', { name: 'Scan' }));
+    await screen.findByTestId('camera');
+    for (const rawValue of codes) {
+      if (screen.queryByRole('dialog')) break;
+      // Not awaited, because the last one waits for an answer.
+      await act(async () => void (qr.onScan as ScanHandler)([{ rawValue }]));
+    }
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByRole('button', { name: 'Scan' })).toBeInTheDocument();
+    expect(teamsFor()).toEqual([]);
+    expect(localStorage.getItem('eventKey')).toBe('2027other');
+  });
+
   it.each([
     ['Replace', [254, 1678, 3314], 'Alex', '/pit-scouting'],
     ['Merge', [111, 254, 1678, 3314], 'Alex', '/pit-scouting'],
@@ -138,16 +158,18 @@ describe('sharing pit assignments by QR code', () => {
   ])('asks about existing assignments and applies %s', async (choice, teams, scoutFor254, path) => {
     const { router, user } = await receive(codes, existing);
 
-    const dialog = await screen.findByRole('alertdialog', { name: 'Pit Assignments Already Exist' });
+    const dialog = await screen.findByRole('alertdialog', {
+      name: 'Pit Assignments Already Exist',
+    });
     expect(teamsFor()).toEqual([111, 254]);
     await user.click(within(dialog).getByRole('button', { name: choice }));
 
     await waitFor(() => expect(router.state.location.pathname).toBe(path));
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     expect(teamsFor()).toEqual(teams);
-    expect(
-      loadPitAssignmentsForEvent(EVENT).find(item => item.teamNumber === 254)?.scoutName
-    ).toBe(scoutFor254);
+    expect(loadPitAssignmentsForEvent(EVENT).find(item => item.teamNumber === 254)?.scoutName).toBe(
+      scoutFor254
+    );
   });
 
   it('keeps the scanned data while the scout chooses who they are', async () => {

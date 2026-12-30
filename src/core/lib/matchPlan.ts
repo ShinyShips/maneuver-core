@@ -108,6 +108,15 @@ export function saveMatchPlan({ matchNumber, teams, phases }: MatchPlan): void {
   }
 }
 
+export const MATCH_PLAN_KEYS: readonly string[] = [STORAGE_KEY, ...STRATEGY_PHASES.map(drawingKey)];
+
+/** False if the page was only opened, which saves an empty plan. */
+export const hasMatchPlan = (): boolean =>
+  JSON.stringify(loadMatchPlan()) !== JSON.stringify(emptyPlan());
+
+export const clearMatchPlan = (): void =>
+  MATCH_PLAN_KEYS.forEach(key => localStorage.removeItem(key));
+
 export interface FieldLayout {
   BLUE_ALLIANCE_X_POSITION: number;
   RED_ALLIANCE_X_POSITION: number;
